@@ -9,7 +9,8 @@ use soroban_sdk::{
 };
 
 use crate::{
-    ProviderCategory, ProviderStatus, Registry, RegistryClient, RegistryError, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
+    ProviderCategory, ProviderStatus, Registry, RegistryClient, RegistryError, MAX_PRICE_JUMP,
+    MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
 };
 
 mod admin;

@@ -420,7 +420,17 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         .unwrap();
     assert_eq!(err, VoucherError::PriceChanged);
 
-    // The old entry point is unchanged: it funds at the current price.
+    // The old entry point is unchanged: it funds at the current price. Put the
+    // price back to the quoted one first so the funded amount is at price (the
+    // plain entry point still enforces the overpayment ceiling). Re-list the
+    // service to raise the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
+    );
     let id = fund(&f);
     assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
     assert!(f.token.balance(&f.funder) > 0);
@@ -849,6 +859,15 @@ fn cannot_fund_above_max_overpayment() {
 #[test]
 fn overpayment_limit_rejects_overflowing_price_math() {
     let f = setup();
+    // Lift the max-amount ceiling out of the way so the overpayment
+    // multiplication (price * MAX_OVERPAY_BPS) is what overflows, not the
+    // earlier max-amount guard.
+    let effective_at = START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS;
+    f.voucher
+        .schedule_max_amount(&f.admin, &i128::MAX, &effective_at);
+    advance(&f.env, MAX_AMOUNT_CHANGE_DELAY_SECS);
+    f.voucher.activate_max_amount();
+
     f.registry.remove_service(&f.provider, &CONSULT);
     f.registry.upsert_service(
         &f.provider,
@@ -865,7 +884,7 @@ fn overpayment_limit_rejects_overflowing_price_math() {
             &f.provider,
             &CONSULT,
             &i128::MAX,
-            &(START_TIME + 1000),
+            &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS + 30 * 24 * 60 * 60),
         )
         .err()
         .unwrap()
@@ -4381,7 +4400,17 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
     let f = setup();
     assert_eq!(f.voucher.get_presence_threshold(), 0);
 
-    // With no threshold configured, an expensive voucher needs no proof.
+    // With no threshold configured, an expensive voucher needs no proof. Price
+    // the service at the high amount so it funds at price: the 20% overpayment
+    // ceiling still applies regardless of the presence threshold. Re-list to
+    // raise the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &(CONSULT_PRICE * 10),
+    );
     let id = fund_overpaid(&f, CONSULT_PRICE * 10);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
 }
@@ -4389,6 +4418,17 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
 #[test]
 fn presence_threshold_requires_a_commitment_above_it() {
     let f = setup();
+    // Price the service so the high-value threshold sits inside the overpayment
+    // band (price 55M, ceiling 66M): a funder can reach a 60M threshold without
+    // tripping the 20% overpayment limit. Re-list to raise the price, since a
+    // straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &55_000_000,
+    );
     let threshold = 2 * CONSULT_PRICE;
     f.voucher.set_presence_threshold(&f.admin, &threshold);
     assert_eq!(f.voucher.get_presence_threshold(), threshold);
@@ -4698,7 +4738,8 @@ fn updated_ledger_is_stamped_by_every_transition() {
     let mut sequence = f.env.ledger().sequence();
 
     set_ledger(&f.env, sequence);
-    let id = fund_overpaid(&f, 2 * CONSULT_PRICE);
+    // Fund at the top of the overpayment band so there is headroom to reduce.
+    let id = fund_overpaid(&f, MAX_OVERPAID);
     assert_updated(&f, id, sequence);
 
     sequence += 1;
@@ -5450,6 +5491,16 @@ fn reducing_a_voucher_lowers_the_clinics_exposure() {
 #[test]
 fn maximum_voucher_amount_is_inclusive() {
     let f = setup();
+    // Price the service at the ceiling so the funded amount is tested against
+    // the max-amount boundary, not the overpayment ceiling. Re-list to raise
+    // the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &DEFAULT_MAX_VOUCHER_AMOUNT,
+    );
     let id = fund_overpaid(&f, DEFAULT_MAX_VOUCHER_AMOUNT);
     assert_eq!(
         f.voucher.get_voucher(&id).amount,
@@ -5525,6 +5576,16 @@ fn max_amount_change_obeys_its_notice_period() {
     assert_eq!(f.voucher.get_config().max_amount, new_max);
     assert_eq!(f.voucher.get_pending_max_amount(), None);
 
+    // Price the service at the new ceiling so funding it stays within the
+    // overpayment band and the max-amount guard is what rejects new_max + 1.
+    // Re-list to raise the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &new_max,
+    );
     let id = fund_overpaid(&f, new_max);
     assert_eq!(f.voucher.get_voucher(&id).amount, new_max);
     let err = f

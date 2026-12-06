@@ -162,26 +162,23 @@ pub(crate) fn reduce_committed_for_provider(
     let mut found = false;
     for _i in (0..vec.len()).rev() {
         let idx = vec.iter().position(|(p, _)| p == *provider);
-        match idx {
-            Some(_) => {
-                // Soroban Vec does not support indexing, so we drain and rebuild.
-                let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
-                for entry in vec.iter() {
-                    let (p, a) = entry.clone();
-                    if p == *provider {
-                        found = true;
-                        let new_a = a.checked_sub(amount).unwrap_or(0);
-                        if new_a > 0 {
-                            remaining.push_back((provider.clone(), new_a));
-                        }
-                        // If new_a == 0, the entry is removed (not re-added)
-                    } else {
-                        remaining.push_back(entry);
+        if idx.is_some() {
+            // Soroban Vec does not support indexing, so we drain and rebuild.
+            let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
+            for entry in vec.iter() {
+                let (p, a) = entry.clone();
+                if p == *provider {
+                    found = true;
+                    let new_a = a.checked_sub(amount).unwrap_or(0);
+                    if new_a > 0 {
+                        remaining.push_back((provider.clone(), new_a));
                     }
+                    // If new_a == 0, the entry is removed (not re-added)
+                } else {
+                    remaining.push_back(entry);
                 }
-                *vec = remaining;
             }
-            None => {}
+            *vec = remaining;
         }
     }
     if found {

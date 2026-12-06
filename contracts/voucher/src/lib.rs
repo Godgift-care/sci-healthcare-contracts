@@ -522,11 +522,7 @@ impl VoucherEscrow {
     /// confirmed delivery there is a real payout to make, and a never-claimed
     /// or already-settled voucher has nothing to release. No money moves — the
     /// amount stays in escrow against the funder's voucher.
-    pub fn release_claim(
-        env: Env,
-        provider: Address,
-        voucher_id: u64,
-    ) -> Result<(), VoucherError> {
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
         provider.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
