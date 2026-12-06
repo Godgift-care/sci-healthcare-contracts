@@ -54,6 +54,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         min_voucher_age_secs: 0,
         eligible_countries: soroban_sdk::Vec::new(env),
         eligible_service_codes: soroban_sdk::Vec::new(env),
+        eligible_providers: soroban_sdk::Vec::new(env),
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -119,10 +120,7 @@ pub(crate) fn write_totals(env: &Env, totals: &Totals) {
 }
 
 /// Return the committed value for a given provider, if any.
-pub(crate) fn committed_for_provider(
-    account: &SponsorAccount,
-    provider: &Address,
-) -> i128 {
+pub(crate) fn committed_for_provider(account: &SponsorAccount, provider: &Address) -> i128 {
     for (p, amount) in &account.committed_per_provider {
         if p.eq(provider) {
             return amount;
