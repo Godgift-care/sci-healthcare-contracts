@@ -146,8 +146,8 @@ jobs:
       - name: Audit dependencies
         run: cargo deny check
 
-  build-wasm:
-    name: build-wasm
+  unused-deps:
+    name: unused-deps
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
