@@ -47,7 +47,7 @@ jobs:
       - name: Install cargo-mutants
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-mutants@0.3.1
+          tool: cargo-mutants@27.1.0
 
       - name: Run mutation tests on fee and settlement arithmetic
         id: mutants
