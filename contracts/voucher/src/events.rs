@@ -5,7 +5,7 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
 
 #[contractevent]
