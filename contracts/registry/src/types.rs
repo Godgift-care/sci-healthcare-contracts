@@ -152,6 +152,21 @@ pub enum DataKey {
     Verifier(Address),
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// The voucher contract allowed to record attester outcomes.
+    VoucherContract,
+    /// An attester's `AttesterStats`.
+    AttesterStats(Address),
+}
+
+/// An attester's track record, counted from voucher outcomes.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttesterStats {
+    /// Attestations made.
+    pub attestations: u32,
+    /// Disputes the admin resolved fully in the funder's favour on a voucher
+    /// this attester had attested.
+    pub disputes_upheld: u32,
 }
 
 /// Storage keys of the shared service category catalogue.

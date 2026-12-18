@@ -8,8 +8,9 @@ use soroban_sdk::{
 };
 
 use crate::{
-    Provider, ProviderCategory, ProviderStatus, Registry, RegistryClient, RegistryError,
-    ServiceItem, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
+    AttesterStats, Provider, ProviderCategory, ProviderStatus, Registry, RegistryClient,
+    RegistryError, ServiceItem, MAX_NAME_LEN, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE,
+    MIN_PRICE_NOTICE_SECS,
 };
 
 mod admin;
@@ -229,6 +230,15 @@ fn new_admin_addr(f: &AuthFixture) -> Address {
     f.new_admin.clone()
 }
 
+/// Uploads the smallest wasm the host accepts — a header and the environment
+/// metadata section — for calls that only need a hash that is on the ledger.
+fn empty_wasm(env: &Env) -> BytesN<32> {
+    let mut wasm = std::vec::Vec::from(*b"\0asm\x01\0\0\0\0\x1e\x11contractenvmetav0");
+    wasm.extend([0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 0, 0]);
+    env.deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(env, &wasm))
+}
+
 /// Every public function of the registry, in declaration order.
 const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
@@ -246,6 +256,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "register_provider",
         auth: signer("`owner`", new_provider_addr),
+    },
+    AuthCase {
+        function: "update_provider",
+        auth: signer("`owner`", provider_addr),
     },
     AuthCase {
         function: "update_provider_category",
@@ -360,6 +374,70 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
+        function: "add_category",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "deprecate_category",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "set_category_gate",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "get_category",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "is_category_active",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "add_verifier",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "remove_verifier",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "is_verifier",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "set_voucher_contract",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "get_voucher_contract",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "record_attestation",
+        auth: signer("`voucher`", provider_addr),
+    },
+    AuthCase {
+        function: "record_dispute_upheld",
+        auth: signer("`voucher`", provider_addr),
+    },
+    AuthCase {
+        function: "attester_stats",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_storage_version",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "upgrade",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "migrate",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "version",
         auth: Auth::Free("none (view)"),
     },
@@ -425,6 +503,62 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &label("NG"),
                 &ProviderCategory::Clinic,
             );
+        }
+        "update_provider" => {
+            activate(&f.f, &f.provider);
+            client.update_provider(&f.provider, &label("Renamed Clinic"), &label("KE"));
+        }
+        "add_category" => {
+            client.add_category(&f.f.admin, &1, &label("Consultation"));
+        }
+        "deprecate_category" => {
+            client.add_category(&f.f.admin, &1, &label("Consultation"));
+            client.deprecate_category(&f.f.admin, &1);
+        }
+        "set_category_gate" => {
+            client.set_category_gate(&f.f.admin, &true);
+        }
+        "get_category" => {
+            client.get_category(&1);
+        }
+        "is_category_active" => {
+            client.is_category_active(&1);
+        }
+        "add_verifier" => {
+            client.add_verifier(&f.f.admin, &f.new_provider);
+        }
+        "remove_verifier" => {
+            client.add_verifier(&f.f.admin, &f.new_provider);
+            client.remove_verifier(&f.f.admin, &f.new_provider);
+        }
+        "is_verifier" => {
+            client.is_verifier(&f.provider);
+        }
+        "set_voucher_contract" => {
+            client.set_voucher_contract(&f.f.admin, &f.provider);
+        }
+        "get_voucher_contract" => {
+            client.get_voucher_contract();
+        }
+        "record_attestation" => {
+            client.set_voucher_contract(&f.f.admin, &f.provider);
+            client.record_attestation(&f.provider, &f.new_provider, &1);
+        }
+        "record_dispute_upheld" => {
+            client.set_voucher_contract(&f.f.admin, &f.provider);
+            client.record_dispute_upheld(&f.provider, &f.new_provider, &1);
+        }
+        "attester_stats" => {
+            client.attester_stats(&f.provider);
+        }
+        "get_storage_version" => {
+            client.get_storage_version();
+        }
+        "upgrade" => {
+            client.upgrade(&f.f.admin, &empty_wasm(env));
+        }
+        "migrate" => {
+            client.migrate(&f.f.admin);
         }
         "update_provider_category" => {
             activate(&f.f, &f.provider);
@@ -1891,4 +2025,202 @@ fn verifier_removed_event_snapshot() {
 
     let e = one_event(&f);
     assert_layout(&e, "verifier_removed", &[ScVal::from(&verifier)], &[]);
+}
+
+// ----- attester track record -----
+
+#[test]
+fn attester_stats_count_outcomes_and_are_rebuilt_from_events() {
+    let f = setup();
+    let voucher = Address::generate(&f.env);
+    let attester = Address::generate(&f.env);
+    f.client.set_voucher_contract(&f.admin, &voucher);
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "voucher_contract_set",
+        &[ScVal::from(&f.admin)],
+        &["voucher"],
+    );
+    assert_eq!(f.client.get_voucher_contract(), Some(voucher.clone()));
+    assert_eq!(f.client.attester_stats(&attester), AttesterStats::default());
+
+    let topics = [ScVal::from(&attester)];
+    let mut rebuilt = AttesterStats::default();
+    for id in 1..=3u64 {
+        f.client.record_attestation(&voucher, &attester, &id);
+        let e = one_event(&f);
+        assert_layout(
+            &e,
+            "attestation_recorded",
+            &topics,
+            &["voucher_id", "attestations"],
+        );
+        assert_eq!(field_u64(&e, "voucher_id"), id);
+        rebuilt.attestations += 1;
+        assert_eq!(field_u32(&e, "attestations"), rebuilt.attestations);
+    }
+    f.client.record_dispute_upheld(&voucher, &attester, &2);
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "dispute_upheld_recorded",
+        &topics,
+        &["voucher_id", "disputes_upheld"],
+    );
+    rebuilt.disputes_upheld += 1;
+    assert_eq!(field_u32(&e, "disputes_upheld"), rebuilt.disputes_upheld);
+
+    assert_eq!(f.client.attester_stats(&attester), rebuilt);
+    // Another attester's record is untouched.
+    assert_eq!(f.client.attester_stats(&voucher), AttesterStats::default());
+}
+
+#[test]
+fn only_the_named_voucher_contract_records_outcomes() {
+    let f = setup();
+    let voucher = Address::generate(&f.env);
+    let attester = Address::generate(&f.env);
+
+    // Nobody can before it is named, and nobody else can afterwards — the
+    // admin and the attester included.
+    let refused = |caller: &Address| {
+        assert_eq!(
+            f.client.try_record_attestation(caller, &attester, &1),
+            Err(Ok(RegistryError::NotAuthorized))
+        );
+        assert_eq!(
+            f.client.try_record_dispute_upheld(caller, &attester, &1),
+            Err(Ok(RegistryError::NotAuthorized))
+        );
+    };
+    refused(&voucher);
+    f.client.set_voucher_contract(&f.admin, &voucher);
+    refused(&f.admin);
+    refused(&attester);
+    assert_eq!(
+        f.client.try_set_voucher_contract(&attester, &attester),
+        Err(Ok(RegistryError::NotAuthorized))
+    );
+    assert_eq!(f.client.attester_stats(&attester), AttesterStats::default());
+}
+
+// ----- upgrade -----
+
+#[test]
+fn only_the_admin_upgrades_and_migrates() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let hash = empty_wasm(&f.env);
+    assert_eq!(
+        f.client.try_upgrade(&stranger, &hash),
+        Err(Ok(RegistryError::NotAuthorized))
+    );
+    assert_eq!(
+        f.client.try_migrate(&stranger),
+        Err(Ok(RegistryError::NotAuthorized))
+    );
+    assert_eq!(f.client.get_storage_version(), 0);
+    f.client.migrate(&f.admin);
+    assert_eq!(f.client.get_storage_version(), 1);
+}
+
+// ----- provider updates -----
+
+#[test]
+fn moving_an_active_provider_updates_the_country_index() {
+    let f = setup();
+    let moving = register_active_provider(&f);
+    let staying = register_active_provider(&f);
+    let ng = String::from_str(&f.env, "NG");
+    let ke = String::from_str(&f.env, "KE");
+
+    f.client
+        .update_provider(&moving, &String::from_str(&f.env, "Nairobi Clinic"), &ke);
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "provider_updated",
+        &[ScVal::from(&moving)],
+        &["name", "country"],
+    );
+
+    let in_ng = f.client.providers_in(&ng, &0, &10);
+    assert_eq!(in_ng.len(), 1);
+    assert_eq!(in_ng.get_unchecked(0).owner, staying);
+    let in_ke = f.client.providers_in(&ke, &0, &10);
+    assert_eq!(in_ke.len(), 1);
+    assert_eq!(in_ke.get_unchecked(0).owner, moving);
+}
+
+#[test]
+fn over_long_names_and_labels_are_refused() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let long = String::from_str(&f.env, &"x".repeat(MAX_NAME_LEN as usize + 1));
+    let ng = String::from_str(&f.env, "NG");
+    let too_long = Err(Ok(RegistryError::ValueTooLong));
+
+    let other = Address::generate(&f.env);
+    assert_eq!(
+        f.client
+            .try_register_provider(&other, &long, &ng, &ProviderCategory::Clinic),
+        too_long
+    );
+    assert_eq!(
+        f.client.try_update_provider(&provider, &long, &ng),
+        too_long
+    );
+    assert_eq!(
+        f.client.try_upsert_service(&provider, &1, &long, &PRICE),
+        too_long
+    );
+}
+
+// ----- registration deposits -----
+
+#[test]
+fn registration_deposit_returns_on_activation_and_is_forfeited_on_rejection() {
+    let f = setup();
+    let name = String::from_str(&f.env, "Lagos Clinic");
+    let ng = String::from_str(&f.env, "NG");
+
+    for (status, returned) in [(ProviderStatus::Active, 5), (ProviderStatus::Suspended, 0)] {
+        let owner = Address::generate(&f.env);
+        let token = configure_deposit(&f, &owner, 5);
+        let fee_account = f.client.registration_deposit().unwrap().fee_account;
+        f.client
+            .register_provider(&owner, &name, &ng, &ProviderCategory::Clinic);
+        assert_eq!(token.balance(&owner), 0);
+        assert_eq!(token.balance(&f.client.address), 5);
+
+        f.client
+            .set_provider_status(&f.admin, &owner, &status, &REASON_VERIFIED);
+        assert_eq!(token.balance(&f.client.address), 0);
+        assert_eq!(token.balance(&owner), returned);
+        assert_eq!(token.balance(&fee_account), 5 - returned);
+    }
+}
+
+#[test]
+fn deposit_configuration_and_funding_errors() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    let token = configure_deposit(&f, &owner, 5);
+    assert_eq!(
+        f.client
+            .try_set_registration_deposit(&f.admin, &token.address, &-1, &owner),
+        Err(Ok(RegistryError::InvalidDepositAmount))
+    );
+    // This owner has no tokens, so the deposit cannot be taken.
+    let broke = Address::generate(&f.env);
+    assert_eq!(
+        f.client.try_register_provider(
+            &broke,
+            &String::from_str(&f.env, "Lagos Clinic"),
+            &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
+        ),
+        Err(Ok(RegistryError::TokenTransferFailed))
+    );
 }

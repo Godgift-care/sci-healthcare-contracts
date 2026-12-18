@@ -118,7 +118,6 @@ run mkdir -p "$(dirname "$OUT")"
 
 capture ADMIN_ADDR stellar keys address "$ADMIN"
 capture ISSUER_ADDR stellar keys address "$ISSUER"
-capture SPONSOR_ADDR stellar keys address "$SPONSOR"
 
 # Public-network safeguard: mainnet requires explicit operator confirmation.
 # --dry-run is still allowed (it sends no transactions), but an interactive
@@ -156,7 +155,7 @@ echo "  USDC: $USDC_ID"
 
 # Contracts deploy in dependency order: registry and receipt own no
 # references, voucher points at both, sponsor depends on both.
-say "Deploying sponsor desk"
+say "Deploying registry"
 capture REGISTRY_ID stellar contract deploy \
   --wasm "$WASM_DIR/sci_registry.wasm" \
   --source-account "$ADMIN" --network "$NETWORK"
@@ -197,6 +196,13 @@ run stellar contract invoke --id "$VOUCHER_ID" --source-account "$ADMIN" \
   --fee_bps "$FEE_BPS" \
   --attester_share_bps "$ATTESTER_SHARE_BPS" \
   --fee_account "$ADMIN_ADDR"
+
+# Until the registry knows the voucher contract it refuses to count
+# attestations and upheld disputes, and those outcomes are not counted later.
+say "Letting the voucher escrow record attester outcomes"
+run stellar contract invoke --id "$REGISTRY_ID" --source-account "$ADMIN" \
+  --network "$NETWORK" -- set_voucher_contract \
+  --admin "$ADMIN_ADDR" --voucher "$VOUCHER_ID"
 
 say "Deploying sponsor desk"
 capture SPONSOR_ID stellar contract deploy \

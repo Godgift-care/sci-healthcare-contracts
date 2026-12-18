@@ -26,13 +26,14 @@ use sci_common as common;
 use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
 
 pub use events::{
-    AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, Initialized,
-    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
-    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
-    VerificationEvidenceSet, VerifierAdded, VerifierRemoved,
+    AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
+    CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
+    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
+    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
+    VerifierAdded, VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
-    Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
     RegistrationDepositConfig, RegistryError, ServiceItem,
 };
 
@@ -792,6 +793,65 @@ impl Registry {
         Self::get_category(env, code).is_some_and(|c| c.active)
     }
 
+    /// Names the voucher contract that may record attester outcomes. Admin only.
+    ///
+    /// Until this is set nothing is counted: `record_attestation` and
+    /// `record_dispute_upheld` refuse every caller.
+    pub fn set_voucher_contract(
+        env: Env,
+        admin: Address,
+        voucher: Address,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        storage::write_voucher_contract(&env, &voucher);
+        extend_instance(&env);
+        VoucherContractSet { admin, voucher }.publish(&env);
+        Ok(())
+    }
+
+    /// Counts an attestation. Only the voucher contract, from `attest`.
+    pub fn record_attestation(
+        env: Env,
+        voucher: Address,
+        attester: Address,
+        voucher_id: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_voucher_contract(&env, &voucher)?;
+        let mut stats = storage::read_attester_stats(&env, &attester);
+        stats.attestations = stats.attestations.saturating_add(1);
+        storage::write_attester_stats(&env, &attester, &stats);
+        extend_instance(&env);
+        AttestationRecorded {
+            attester,
+            voucher_id,
+            attestations: stats.attestations,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Counts a dispute upheld against an attester. Only the voucher contract,
+    /// when the admin refunds the funder of an attested voucher in full.
+    pub fn record_dispute_upheld(
+        env: Env,
+        voucher: Address,
+        attester: Address,
+        voucher_id: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_voucher_contract(&env, &voucher)?;
+        let mut stats = storage::read_attester_stats(&env, &attester);
+        stats.disputes_upheld = stats.disputes_upheld.saturating_add(1);
+        storage::write_attester_stats(&env, &attester, &stats);
+        extend_instance(&env);
+        DisputeUpheldRecorded {
+            attester,
+            voucher_id,
+            disputes_upheld: stats.disputes_upheld,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Grants verifier rights. Admin only.
     pub fn add_verifier(env: Env, admin: Address, verifier: Address) -> Result<(), RegistryError> {
         Self::require_admin(&env, &admin)?;
@@ -962,6 +1022,18 @@ impl Registry {
         read_attester(&env, &addr)
     }
 
+    /// An attester's track record: attestations made and disputes upheld
+    /// against them. All zero for an address with no record. Kept after the
+    /// attester is removed.
+    pub fn attester_stats(env: Env, attester: Address) -> AttesterStats {
+        storage::read_attester_stats(&env, &attester)
+    }
+
+    /// The voucher contract allowed to record attester outcomes, if set.
+    pub fn get_voucher_contract(env: Env) -> Option<Address> {
+        storage::read_voucher_contract(&env)
+    }
+
     /// Attesters in addition order, paged by `start` and `limit`.
     pub fn list_attesters(env: Env, start: u32, limit: u32) -> Vec<Address> {
         storage::list_attesters(&env, start, limit)
@@ -1124,6 +1196,14 @@ impl Registry {
             Some(moved) if moved == expected => Ok(()),
             _ => Err(RegistryError::TokenAmountMismatch),
         }
+    }
+
+    fn require_voucher_contract(env: &Env, voucher: &Address) -> Result<(), RegistryError> {
+        if storage::read_voucher_contract(env).as_ref() != Some(voucher) {
+            return Err(RegistryError::NotAuthorized);
+        }
+        voucher.require_auth();
+        Ok(())
     }
 
     fn require_admin(env: &Env, admin: &Address) -> Result<(), RegistryError> {

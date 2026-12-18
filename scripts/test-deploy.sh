@@ -151,6 +151,8 @@ grep -q '^USDC_CONTRACT_ID=CUSDCCONTRACTID$' "$env_file" ||
   fail "env file has the wrong token id"
 grep -q -- '--max_amount 1000000000' "$STELLAR_LOG" ||
   fail "voucher initialization did not receive the default maximum amount"
+grep -q -- '--id CREGISTRYCONTRACTID .* set_voucher_contract .*--voucher CVOUCHERCONTRACTID' "$STELLAR_LOG" ||
+  fail "the registry was not told which voucher contract records attester outcomes"
 grep -q 'Saved to ' "$TMP/first.out" || fail "first run has no summary"
 pass "first run deploys and writes the env file"
 

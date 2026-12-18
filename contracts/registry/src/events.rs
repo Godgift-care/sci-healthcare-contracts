@@ -126,6 +126,36 @@ pub struct AttesterRemoved {
     pub attester: Address,
 }
 
+/// The admin named the voucher contract that may record attester outcomes.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherContractSet {
+    #[topic]
+    pub admin: Address,
+    pub voucher: Address,
+}
+
+/// One more attestation for this attester. `attestations` is the new total.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttestationRecorded {
+    #[topic]
+    pub attester: Address,
+    pub voucher_id: u64,
+    pub attestations: u32,
+}
+
+/// One more dispute upheld against this attester. `disputes_upheld` is the
+/// new total.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeUpheldRecorded {
+    #[topic]
+    pub attester: Address,
+    pub voucher_id: u64,
+    pub disputes_upheld: u32,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifierAdded {
