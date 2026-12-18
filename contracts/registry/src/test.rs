@@ -2224,3 +2224,48 @@ fn deposit_configuration_and_funding_errors() {
         Err(Ok(RegistryError::TokenTransferFailed))
     );
 }
+
+#[test]
+fn empty_names_and_bad_countries_are_refused_on_update() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let empty = String::from_str(&f.env, "");
+    let name = String::from_str(&f.env, "Lagos Clinic");
+    let ng = String::from_str(&f.env, "NG");
+
+    assert_eq!(
+        f.client.try_update_provider(&provider, &empty, &ng),
+        Err(Ok(RegistryError::EmptyName))
+    );
+    for bad in ["ng", "NGA", "N1"] {
+        assert_eq!(
+            f.client
+                .try_update_provider(&provider, &name, &String::from_str(&f.env, bad)),
+            Err(Ok(RegistryError::InvalidCountry))
+        );
+    }
+    assert_eq!(
+        f.client.try_upsert_service(&provider, &1, &empty, &PRICE),
+        Err(Ok(RegistryError::EmptyName))
+    );
+    assert_eq!(
+        f.client.try_add_category(&f.admin, &1, &empty),
+        Err(Ok(RegistryError::EmptyName))
+    );
+}
+
+#[test]
+fn suspending_one_clinic_keeps_the_others_in_the_country_index() {
+    let f = setup();
+    let first = register_active_provider(&f);
+    let second = register_active_provider(&f);
+    let third = register_active_provider(&f);
+    let ng = String::from_str(&f.env, "NG");
+
+    f.client
+        .set_provider_status(&f.admin, &first, &ProviderStatus::Suspended, &3);
+
+    let left = f.client.providers_in(&ng, &0, &10);
+    let owners: std::vec::Vec<Address> = left.iter().map(|p| p.owner).collect();
+    assert_eq!(owners, [third, second], "the last clinic takes the gap");
+}
