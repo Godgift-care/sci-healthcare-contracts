@@ -36,14 +36,23 @@ Options:
 EOF
 }
 
-while [ $# -gt 0 ]; do
+# Every argument ends the script, so only the first one matters.
+if [ $# -gt 0 ]; then
   case "$1" in
-    -h|--help) usage; exit 0 ;;
-    -*) printf 'error: unknown option %s\n' "$1" >&2; exit 2 ;;
-    *) printf 'error: unexpected argument %s\n' "$1" >&2; exit 2 ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -*)
+    printf 'error: unknown option %s\n' "$1" >&2
+    exit 2
+    ;;
+  *)
+    printf 'error: unexpected argument %s\n' "$1" >&2
+    exit 2
+    ;;
   esac
-  shift
-done
+fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

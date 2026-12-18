@@ -37,6 +37,7 @@
 
 ### Fixed
 - **all:** `main` did not compile. A batch of merges on 26 November deleted definitions that other code still used, in `sci-common`, `registry`, `receipt`, `sponsor` and `voucher`. They are restored. Codes that working builds already used keep their numbers. Two that clashed with them moved: registry `ValueTooLong` to 20 and voucher `AmountAboveMaxPrice` to 44. The [error reference](docs/developers/errors.md) lists every code.
+- **scripts:** `seed.sh` contained unfilled `<FLAGS>` and `<ADMIN>` placeholders, so it never added the service categories.
 - **scripts:** `deploy.sh` stopped on an unset `SPONSOR` variable before deploying anything.
 
 ### Changed
