@@ -40,7 +40,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "i128": "100"
+                  "i128": "5"
                 }
               ]
             }
@@ -169,7 +169,7 @@
               "seq_num": "0",
               "num_sub_entries": 0,
               "inflation_dest": null,
-              "flags": 2,
+              "flags": 0,
               "home_domain": "",
               "thresholds": "01010101",
               "signers": [],
@@ -625,7 +625,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "100"
+                      "i128": "5"
                     }
                   },
                   {

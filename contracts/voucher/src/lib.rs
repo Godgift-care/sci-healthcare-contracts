@@ -52,10 +52,11 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCreated, VoucherDeclined,
-    VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
+    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
+    DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
+    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
+    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
@@ -64,9 +65,10 @@ use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_window_bounds,
     read_escrow_cap, read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_voucher, write_attestation_cap, write_attestations, write_config,
-    write_dispute_window_bounds, write_escrow_cap, write_exposure, write_options,
-    write_pending_max_amount, write_voucher,
+    read_presence_threshold, read_voucher, read_voucher_without_extend, write_attestation_cap,
+    write_attestations, write_config, write_dispute_window_bounds, write_escrow_cap,
+    write_exposure, write_options, write_pending_max_amount, write_presence_threshold,
+    write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -480,6 +482,33 @@ impl VoucherEscrow {
         Self::claim_voucher(&env, provider, voucher_id, Some(secret))
     }
 
+    /// Gives back a claim, returning the voucher to `Funded`.
+    ///
+    /// For a patient who did not attend: the clinic can claim again later, or
+    /// the voucher refunds at expiry without the claim grace period.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        provider.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        write_voucher(&env, &mut voucher);
+
+        ClaimReleased {
+            provider,
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Declines a funded voucher the clinic cannot provide and returns the
     /// full amount to the funder.
     pub fn decline(
@@ -601,7 +630,7 @@ impl VoucherEscrow {
 
         voucher.status = VoucherStatus::Disputed;
         voucher.disputed_at = now;
-        write_voucher(&env, &voucher);
+        write_voucher(&env, &mut voucher);
 
         VoucherDisputed {
             funder,
@@ -928,6 +957,28 @@ impl VoucherEscrow {
         write_config(&env, &config);
         write_pending_max_amount(&env, None);
         extend_instance(&env);
+        Ok(())
+    }
+
+    /// Sets the value above which a voucher must carry a presence commitment.
+    ///
+    /// `threshold` must not be negative (`InvalidPresenceThreshold`), and `0`
+    /// disables the protocol-level requirement. Vouchers already funded are
+    /// unaffected; the check applies when a voucher is created.
+    pub fn set_presence_threshold(
+        env: Env,
+        admin: Address,
+        threshold: i128,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if threshold < 0 {
+            return Err(VoucherError::InvalidPresenceThreshold);
+        }
+
+        write_presence_threshold(&env, threshold);
+        extend_instance(&env);
+        PresenceThresholdChanged { admin, threshold }.publish(&env);
         Ok(())
     }
 
@@ -1563,6 +1614,30 @@ impl VoucherEscrow {
             Self::mint_receipt(env, config, voucher, to_provider)?;
         }
         Ok(())
+    }
+
+    /// Mints the care receipt for `amount` gross, or fails with
+    /// `ReceiptMintFailed`, which rolls back the payout it belongs to.
+    fn mint_receipt(
+        env: &Env,
+        config: &Config,
+        voucher: &Voucher,
+        amount: i128,
+    ) -> Result<(), VoucherError> {
+        let fee = Self::fee_for(amount, config.fee_bps)?;
+        match ReceiptClient::new(env, &config.receipt_book).try_mint(
+            &env.current_contract_address(),
+            &voucher.id,
+            &voucher.beneficiary_ref,
+            &voucher.provider,
+            &voucher.service_code,
+            &amount,
+            &fee,
+            &(amount - fee),
+        ) {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(VoucherError::ReceiptMintFailed),
+        }
     }
 
     /// Returns the full escrowed amount to the funder. No fee is taken on

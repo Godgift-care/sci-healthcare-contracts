@@ -223,8 +223,42 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
+    /// This voucher is above the admin-set presence threshold, so it must be
+    /// funded with a `presence_commitment`.
+    PresenceCommitmentRequired = 32,
+    /// The presence threshold cannot be negative.
+    InvalidPresenceThreshold = 33,
+    /// The settlement token moved a different amount than requested: the
+    /// escrow received less (or more) than a funder paid in, or a payout
+    /// debited the escrow or credited the recipient by something other than
+    /// the amount sent. Happens only with a token that charges transfer fees
+    /// or runs hooks; USDC on Stellar never does. The whole call reverts.
+    TokenAmountMismatch = 34,
+    /// A dispute response must carry a nonzero code.
+    InvalidResponseCode = 35,
+    /// The clinic has already responded to this dispute.
+    DisputeAlreadyResponded = 36,
+    /// The amount is above the protocol's maximum for one voucher.
+    AmountExceedsMax = 37,
+    /// A new maximum voucher amount needs at least
+    /// `MAX_AMOUNT_CHANGE_DELAY_SECS` of notice.
+    MaxAmountNoticeTooShort = 38,
+    /// There is no scheduled maximum voucher amount to activate.
+    NoPendingMaxAmount = 39,
+    /// The scheduled maximum voucher amount is still in its notice period.
+    MaxAmountChangeNotReady = 40,
+    /// The maximum voucher amount must be positive.
+    InvalidMaxAmount = 41,
+    /// The registry price changed between the quote the funder saw and this
+    /// call. Nothing was escrowed; re-quote before signing.
+    PriceChanged = 42,
+    /// A clinic cannot fund a voucher that pays itself.
+    SelfFunded = 43,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
-    AmountAboveMaxPrice = 35,
+    AmountAboveMaxPrice = 44,
+    /// The receipt book refused to mint the care receipt. The payout is
+    /// rolled back with it, so the call can be retried.
+    ReceiptMintFailed = 45,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

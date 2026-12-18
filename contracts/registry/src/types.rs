@@ -142,7 +142,44 @@ pub enum DataKey {
     /// Address of the active provider at `index` in a country's list, in
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
+    /// Number of providers in a given status.
+    StatusCount(ProviderStatus),
+    /// Admin-configured registration deposit terms.
+    RegistrationDepositConfig,
+    /// Deposit held for a pending provider, with the original terms.
+    RegistrationDeposit(Address),
+    /// Whether an address holds verifier rights.
     Verifier(Address),
+    /// Contract code / schema version for migrations.
+    StorageVersion,
+}
+
+/// Storage keys of the shared service category catalogue.
+#[contracttype]
+#[derive(Clone)]
+pub enum CategoryKey {
+    /// Whether new services must use an active category. Unset means no.
+    Gate,
+    /// A catalogue entry, by service code.
+    Item(u32),
+}
+
+/// An entry in the shared catalogue of service categories.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Category {
+    pub code: u32,
+    pub label: String,
+    pub active: bool,
+}
+
+/// Token and destination used for refundable provider registration deposits.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegistrationDepositConfig {
+    pub token: Address,
+    pub amount: i128,
+    pub fee_account: Address,
 }
 
 #[contracterror]
@@ -165,6 +202,22 @@ pub enum RegistryError {
     /// `upsert_service` may lower a listed price at once, but a rise has to
     /// go through `schedule_service_price`.
     PriceIncreaseNeedsNotice = 13,
+    /// The requested provider status change is not one of the allowed
+    /// transitions, or would leave `Retired`.
+    InvalidTransition = 14,
+    /// A scheduled price of `MAX_PRICE_JUMP` times the current price or more
+    /// needs the explicit `confirm_large_change` flag. Large jumps are almost
+    /// always a typo, and a typo here overcharges every funder that day.
+    LargePriceJumpNeedsConfirmation = 15,
+    /// `set_provider_status` was called with `reason_code` 0. Code 0 means
+    /// "no status change yet" and is only ever written by registration, so a
+    /// real change — above all reinstating a suspended clinic — must say why.
+    MissingReasonCode = 16,
+    InvalidDepositAmount = 17,
+    TokenTransferFailed = 18,
+    TokenAmountMismatch = 19,
+    /// A name or label is longer than `MAX_NAME_LEN` or `MAX_LABEL_LEN`.
+    ValueTooLong = 20,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,

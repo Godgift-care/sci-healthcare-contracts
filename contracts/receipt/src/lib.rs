@@ -138,6 +138,10 @@ pub enum DataKey {
     /// Running total of the amounts of a provider's receipts: the money side
     /// of the clinic's on-chain track record, read by `provider_stats`.
     ProviderTotal(Address),
+    /// Global number of receipts minted.
+    TotalCount,
+    /// Global total amount paid for settled care.
+    TotalAmount,
     /// Contract storage layout version for upgrades.
     StorageVersion,
 }
@@ -161,6 +165,8 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
+    /// `bump` was given more than `MAX_RECEIPTS_PER_BUMP` ids.
+    BatchTooLarge = 11,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -419,6 +425,23 @@ impl ReceiptBook {
             }
         }
         receipts
+    }
+
+    /// Extends the TTL of existing receipts without changing them.
+    ///
+    /// Permissionless: anyone may keep a receipt alive. Unknown ids are
+    /// ignored; more than `MAX_RECEIPTS_PER_BUMP` ids is `BatchTooLarge`.
+    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for voucher_id in ids.iter() {
+            let key = DataKey::Receipt(voucher_id);
+            if env.storage().persistent().has(&key) {
+                common::extend_persistent(&env, &key);
+            }
+        }
+        Ok(())
     }
 
     /// How many settled care episodes this beneficiary reference has.
