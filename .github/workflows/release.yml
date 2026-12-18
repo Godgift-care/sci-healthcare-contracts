@@ -5,7 +5,8 @@ name: Release
 # they can check against the contract that is deployed.
 #
 # Tagging is the trigger: push a v* tag and the release appears with the
-# wasm, a JSON interface spec per contract, SHA256SUMS and the notes below.
+# wasm, a JSON interface spec and a CycloneDX SBOM per contract, SHA256SUMS and
+# the notes below.
 #
 # The build is the one scripts/build-wasm.sh performs, so the artefacts here
 # are the ones scripts/deploy.sh deploys and
@@ -61,7 +62,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
-          tool: cargo-nextest@0.9.152
+          tool: cargo-nextest@0.9.152,cargo-cyclonedx@0.5.10
       - name: Test before releasing
         run: cargo nextest run --all
       - name: Run doctests
@@ -87,6 +88,10 @@ jobs:
           "$HOME/.local/bin/stellar" --version
       - name: Export the interface specs
         run: ./scripts/export-specs.sh dist
+      # Last, so SHA256SUMS covers the wasm, the specs and the SBOMs. The
+      # attest and attach steps below already take every dist/*.json.
+      - name: Generate the SBOMs
+        run: ./scripts/generate-sbom.sh dist
       - name: Show what is being released
         run: |
           ls -lh dist
@@ -128,6 +133,12 @@ jobs:
             echo "  --network testnet --output json > deployed.json"
             echo "diff deployed.json sci_voucher.json"
             echo '```'
+            echo
+            echo "## Software bill of materials"
+            echo
+            echo "\`sci_<contract>.cdx.json\` is a CycloneDX SBOM: every crate, version and"
+            echo "licence that goes into that contract's wasm. Any CycloneDX tool can check it"
+            echo "against an advisory database."
             echo
             echo "## Verifying build provenance"
             echo

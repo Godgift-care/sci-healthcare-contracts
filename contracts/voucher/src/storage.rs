@@ -35,6 +35,8 @@ pub(crate) struct StoredVoucher(
     u64,             // attested_at
     u64,             // dispute_deadline
     Option<Address>, // attester
+    u32,             // updated_ledger
+    u32,             // response_code
     u64,             // disputed_at
 );
 
@@ -53,6 +55,8 @@ impl StoredVoucher {
             v.attested_at,
             v.dispute_deadline,
             v.attester.clone(),
+            v.updated_ledger,
+            v.response_code,
             v.disputed_at,
         )
     }
@@ -72,7 +76,97 @@ impl StoredVoucher {
             attested_at: self.9,
             dispute_deadline: self.10,
             attester: self.11,
-            disputed_at: self.12,
+            updated_ledger: self.12,
+            response_code: self.13,
+            disputed_at: self.14,
+        }
+    }
+}
+
+/// The positional layout before `updated_ledger` was appended.
+///
+/// Kept only so a voucher written by an older deployment still decodes. New
+/// writes always use `StoredVoucher`; a read falls back to this and reports
+/// `updated_ledger = 0`, meaning the ledger is unknown.
+#[contracttype]
+#[derive(Clone)]
+pub(crate) struct StoredVoucherV2(
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32,
+);
+
+/// The positional layout before both the ledger stamp and dispute response
+/// were appended.
+#[contracttype]
+#[derive(Clone)]
+pub(crate) struct StoredVoucherV1(
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+);
+
+impl StoredVoucherV2 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            response_code: 0,
+            disputed_at: 0,
+        }
+    }
+}
+
+impl StoredVoucherV1 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: 0,
+            response_code: 0,
+            disputed_at: 0,
         }
     }
 }
@@ -138,7 +232,7 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
     // into a longer tuple traps inside the host rather than returning a
     // conversion error, and vouchers from older deployments must still decode.
     let fields = Vec::<Val>::try_from_val(env, &raw).map_err(|_| VoucherError::VoucherNotFound)?;
-    if fields.len() as usize == 14 {
+    if fields.len() as usize == 15 {
         return StoredVoucher::try_from_val(env, &raw)
             .map(|stored| stored.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound);
@@ -303,6 +397,36 @@ pub(crate) fn read_escrow_cap(env: &Env) -> i128 {
 
 pub(crate) fn write_escrow_cap(env: &Env, cap: i128) {
     env.storage().instance().set(&DataKey::EscrowCap, &cap);
+}
+
+/// Dispute bond in basis points of the voucher amount; 0 when never set.
+pub(crate) fn read_dispute_bond_bps(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&DataKey::DisputeBondBps)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_dispute_bond_bps(env: &Env, bps: u32) {
+    env.storage().instance().set(&DataKey::DisputeBondBps, &bps);
+}
+
+/// The bond held for a voucher's open dispute; 0 when none is.
+pub(crate) fn read_dispute_bond(env: &Env, id: u64) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::DisputeBond(id))
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_dispute_bond(env: &Env, id: u64, amount: i128) {
+    let key = DataKey::DisputeBond(id);
+    env.storage().persistent().set(&key, &amount);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_dispute_bond(env: &Env, id: u64) {
+    env.storage().persistent().remove(&DataKey::DisputeBond(id));
 }
 
 /// The value above which a voucher must carry a presence commitment; 0 when

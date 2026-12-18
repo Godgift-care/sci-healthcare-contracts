@@ -13,3 +13,6 @@ deployments/local.env
 # versions; CI resolves them on its own platform).
 _site/
 scripts/docs-site/Gemfile.lock
+
+# SBOMs written by scripts/generate-sbom.sh
+*.cdx.json

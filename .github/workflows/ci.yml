@@ -146,6 +146,23 @@ jobs:
       - name: Audit dependencies
         run: cargo deny check
 
+  sbom:
+    name: sbom
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@3cfd829add0beb9cf7406e52147d74ad3db19d01 # 1.96.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+        with:
+          tool: cargo-cyclonedx@0.5.10
+      # The same script the release runs, so a change that breaks it fails here
+      # and not while a release is being cut.
+      - run: ./scripts/generate-sbom.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: contracts-sbom
+          path: dist/*.cdx.json
+
   unused-deps:
     name: unused-deps
     runs-on: ubuntu-26.04
@@ -313,8 +330,8 @@ jobs:
     name: typos
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: crate-ci/typos-action@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
         with:
           config: .typos.toml
 

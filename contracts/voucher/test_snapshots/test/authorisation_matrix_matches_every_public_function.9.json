@@ -161,12 +161,34 @@
     ],
     [
       [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+              "function_name": "set_voucher_contract",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                },
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
         {
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "create_voucher_with_options",
+              "function_name": "create_voucher",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
@@ -185,24 +207,6 @@
                 },
                 {
                   "u64": "1702592000"
-                },
-                {
-                  "map": [
-                    {
-                      "key": {
-                        "symbol": "dispute_window"
-                      },
-                      "val": "void"
-                    },
-                    {
-                      "key": {
-                        "symbol": "presence_commitment"
-                      },
-                      "val": {
-                        "bytes": "98674f7a8bc35ee7bd499a22673abd361b19a3ab6de9b181c0af357082517e61"
-                      }
-                    }
-                  ]
                 }
               ]
             }
@@ -239,16 +243,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "claim_with_proof",
+              "function_name": "claim",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
                   "u64": "1"
-                },
-                {
-                  "bytes": "70617469656e7420736563726574"
                 }
               ]
             }
@@ -355,10 +356,30 @@
           "data": {
             "contract_data": {
               "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
                 "ledger_key_nonce": {
                   "nonce": "8370022561469687789"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "6277191135259896685"
                 }
               },
               "durability": "temporary",
@@ -892,6 +913,18 @@
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "VoucherContract"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                      }
                     }
                   ]
                 }
@@ -956,48 +989,6 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Options"
-                  },
-                  {
-                    "u64": "1"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "dispute_window"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
-                      "symbol": "presence_commitment"
-                    },
-                    "val": {
-                      "bytes": "98674f7a8bc35ee7bd499a22673abd361b19a3ab6de9b181c0af357082517e61"
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 1555200
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "key": {
-                "vec": [
-                  {
                     "symbol": "Voucher"
                   },
                   {
@@ -1033,7 +1024,7 @@
                     "u64": "1702592000"
                   },
                   {
-                    "u64": "0"
+                    "u64": "1700000000"
                   },
                   {
                     "u64": "0"
@@ -1042,6 +1033,12 @@
                     "u64": "0"
                   },
                   "void",
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
+                  },
                   {
                     "u64": "0"
                   }
@@ -1517,6 +1514,14 @@
                   },
                   "val": {
                     "u64": "1700000000"
+                  }
+                },
+                {
+                  "key": {
+                    "symbol": "funding_event_id"
+                  },
+                  "val": {
+                    "bytes": "19b48ea83b4b7d7cea0a6000ef2319cac1946e0048740a95c6b8d39c72897fee"
                   }
                 },
                 {

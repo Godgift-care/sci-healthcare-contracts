@@ -24,6 +24,7 @@ extern crate alloc;
 mod storage;
 
 use sci_common as common;
+use sci_common_events::emit;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, Address, BytesN, Env,
     String, Vec,
@@ -53,7 +54,7 @@ pub struct MinterChanged {
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -138,6 +139,10 @@ pub enum DataKey {
     /// Running total of the amounts of a provider's receipts: the money side
     /// of the clinic's on-chain track record, read by `provider_stats`.
     ProviderTotal(Address),
+    /// Global number of receipts minted.
+    TotalCount,
+    /// Global total amount paid for settled care.
+    TotalAmount,
     /// Contract storage layout version for upgrades.
     StorageVersion,
 }
@@ -161,6 +166,8 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
+    /// `bump` was given more than `MAX_RECEIPTS_PER_BUMP` ids.
+    BatchTooLarge = 11,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -193,7 +200,7 @@ impl ReceiptBook {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Minter, &minter);
         common::extend_instance(&env);
-        Initialized { admin }.publish(&env);
+        emit!(&env, Initialized { admin });
         Ok(())
     }
 
@@ -209,11 +216,13 @@ impl ReceiptBook {
     ) -> Result<(), ReceiptError> {
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingMinter, &new_minter);
-        MinterProposed {
-            admin,
-            pending_minter: new_minter,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            MinterProposed {
+                admin,
+                pending_minter: new_minter,
+            }
+        );
         Ok(())
     }
 
@@ -230,7 +239,7 @@ impl ReceiptBook {
                 Err(error) => return Err(error.into()),
             };
         env.storage().instance().set(&DataKey::Minter, &new_minter);
-        MinterChanged { minter: new_minter }.publish(&env);
+        emit!(&env, MinterChanged { minter: new_minter });
         Ok(())
     }
 
@@ -356,15 +365,17 @@ impl ReceiptBook {
             .set(&DataKey::TotalAmount, &next_total_amount);
         common::extend_instance(&env);
 
-        ReceiptMinted {
-            beneficiary_ref,
-            provider,
-            voucher_id,
-            service_code,
-            amount,
-            settled_at,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ReceiptMinted {
+                beneficiary_ref,
+                provider,
+                voucher_id,
+                service_code,
+                amount,
+                settled_at,
+            }
+        );
         Ok(())
     }
 
@@ -372,11 +383,13 @@ impl ReceiptBook {
     pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), ReceiptError> {
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
-        AdminProposed {
-            admin,
-            pending_admin: new_admin,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            AdminProposed {
+                admin,
+                pending_admin: new_admin,
+            }
+        );
         Ok(())
     }
 
@@ -384,7 +397,7 @@ impl ReceiptBook {
     pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), ReceiptError> {
         let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
         env.storage().instance().set(&DataKey::Admin, &new_admin);
-        AdminChanged { new_admin }.publish(&env);
+        emit!(&env, AdminChanged { new_admin });
         Ok(())
     }
 
@@ -419,6 +432,23 @@ impl ReceiptBook {
             }
         }
         receipts
+    }
+
+    /// Extends the TTL of existing receipts without changing them.
+    ///
+    /// Permissionless: anyone may keep a receipt alive. Unknown ids are
+    /// ignored; more than `MAX_RECEIPTS_PER_BUMP` ids is `BatchTooLarge`.
+    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for voucher_id in ids.iter() {
+            let key = DataKey::Receipt(voucher_id);
+            if env.storage().persistent().has(&key) {
+                common::extend_persistent(&env, &key);
+            }
+        }
+        Ok(())
     }
 
     /// How many settled care episodes this beneficiary reference has.
@@ -583,7 +613,7 @@ impl ReceiptBook {
         env.deployer()
             .update_current_contract_wasm(new_wasm_hash.clone());
         common::extend_instance(&env);
-        Upgraded { new_wasm_hash }.publish(&env);
+        emit!(&env, Upgraded { new_wasm_hash });
         Ok(())
     }
 

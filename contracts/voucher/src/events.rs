@@ -5,7 +5,7 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
 
 #[contractevent]
@@ -30,6 +30,8 @@ pub struct VoucherCreated {
     pub amount: i128,
     pub created_at: u64,
     pub expires_at: u64,
+    /// The same on every later event for this voucher, through to payout.
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -43,6 +45,18 @@ pub struct VoucherClaimed {
     /// voucher's own event, so a single event needs no storage lookup.
     pub service_code: u32,
     pub amount: i128,
+    pub funding_event_id: BytesN<32>,
+}
+
+/// A clinic gave back a claim, typically because the patient did not attend.
+/// The voucher is `Funded` again.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -54,6 +68,7 @@ pub struct VoucherDeclined {
     pub reason_code: u32,
     pub service_code: u32,
     pub amount: i128,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -70,6 +85,7 @@ pub struct VoucherAttested {
     /// Appended: attestations this attester has left today (UTC), so a
     /// burst from one key is visible to the indexer as it happens.
     pub remaining_today: u32,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -82,6 +98,43 @@ pub struct VoucherDisputed {
     /// Appended, after the original fields; see `VoucherClaimed`.
     pub service_code: u32,
     pub amount: i128,
+    pub funding_event_id: BytesN<32>,
+}
+
+/// The admin changed the bond a funder posts to dispute. `bps` is 0 when
+/// disputing is free.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondChanged {
+    #[topic]
+    pub admin: Address,
+    pub bps: u32,
+}
+
+/// A funder posted a bond with their dispute.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondPosted {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub amount: i128,
+    pub funding_event_id: BytesN<32>,
+}
+
+/// A dispute ended and its bond was paid out: `returned` to the funder and
+/// `forfeited` to the clinic. The two sum to the bond posted.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondReleased {
+    #[topic]
+    pub funder: Address,
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub returned: i128,
+    pub forfeited: i128,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -91,6 +144,7 @@ pub struct DisputeResponded {
     pub provider: Address,
     pub voucher_id: u64,
     pub response_code: u32,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -108,6 +162,7 @@ pub struct VoucherSettled {
     /// Appended: the part of `fee` routed to the attester. The fee account
     /// received `fee - attester_share`, so `net + fee == amount`.
     pub attester_share: i128,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -121,6 +176,7 @@ pub struct VoucherRefunded {
     pub amount: i128,
     /// Appended, after the original fields; see `VoucherClaimed`.
     pub service_code: u32,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -137,6 +193,7 @@ pub struct VoucherAmountReduced {
     pub amount: i128,
     /// What went back to the funder: `previous_amount - amount`.
     pub refunded: i128,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -149,6 +206,7 @@ pub struct VoucherRedirected {
     pub voucher_id: u64,
     pub previous_provider: Address,
     pub service_code: u32,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -159,6 +217,7 @@ pub struct VoucherReassigned {
     pub voucher_id: u64,
     pub old_ref: BytesN<32>,
     pub new_ref: BytesN<32>,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]
@@ -177,6 +236,7 @@ pub struct DisputeResolved {
     pub fee: i128,
     /// Appended: the remainder returned to the funder.
     pub to_funder: i128,
+    pub funding_event_id: BytesN<32>,
 }
 
 #[contractevent]

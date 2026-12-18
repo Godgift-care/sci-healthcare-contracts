@@ -43,7 +43,13 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 14 | `InvalidTransition` | The status change is not an allowed transition, or would leave `Retired`. | Check the allowed transitions in the contract reference. |
 | 15 | `LargePriceJumpNeedsConfirmation` | The scheduled price is `MAX_PRICE_JUMP` times the current one or more. | Fix the typo, or pass `confirm_large_change = true` if it is intended. |
 | 16 | `MissingReasonCode` | `set_provider_status` was called with `reason_code` 0. | Pass a non-zero reason code from the trust model. |
-| 17 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 17 | `InvalidDepositAmount` | The admin configured a negative registration deposit. | Configure an amount of zero or more. |
+| 18 | `TokenTransferFailed` | The registration token rejected a balance read or transfer. | Check the token configuration, provider balance and recipient authorization, then retry. |
+| 19 | `TokenAmountMismatch` | A deposit transfer moved a different amount than requested. | Configure a token that transfers exact amounts. |
+| 20 | `ValueTooLong` | A name is longer than `MAX_NAME_LEN`, or a service label longer than `MAX_LABEL_LEN`. | Shorten it. |
+| 90 | `UnknownCategory` | The category gate is on and no category has this service code. | Use a code from the category catalogue. |
+| 91 | `CategoryDeprecated` | The category for this service code no longer takes new services. | Use an active category. |
+| 92 | `CategoryExists` | `add_category` was called with a code that is taken. | Pick a new code. |
 
 ## voucher
 
@@ -87,7 +93,16 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 34 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 35 | `InvalidResponseCode` | The clinic submitted a dispute response with code 0. | Submit a non-zero response code. |
 | 36 | `DisputeAlreadyResponded` | The clinic already submitted a response to this dispute. | Read the existing response; submitting another is not allowed. |
+| 37 | `AmountExceedsMax` | The amount is above the maximum for one voucher. | Fund less, or split the care into several vouchers. |
+| 38 | `MaxAmountNoticeTooShort` | The new maximum would take effect too soon. | Choose a later `effective_at`. |
+| 39 | `NoPendingMaxAmount` | No change of the maximum is scheduled. | Schedule one with `schedule_max_amount`. |
+| 40 | `MaxAmountChangeNotReady` | The scheduled maximum has not reached its effective time. | Wait until `effective_at`. |
+| 41 | `InvalidMaxAmount` | The maximum is zero or negative. | Pass a positive maximum. |
 | 42 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
+| 43 | `SelfFunded` | The clinic tried to fund a voucher for its own service. | Fund from another account. |
+| 44 | `AmountAboveMaxPrice` | The amount is more than 20% above the listed price. | Fund closer to the listed price. |
+| 45 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
+| 46 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 
 ## receipt
 
@@ -105,6 +120,7 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 8 | `NoPendingMinter` | `accept_minter` was called with no minter nomination waiting. | Have the admin call `propose_minter` first. |
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
+| 11 | `BatchTooLarge` | `bump` was given more than `MAX_RECEIPTS_PER_BUMP` ids. | Split the ids over several calls. |
 
 ## faucet (testnet only)
 
@@ -152,4 +168,5 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 23 | `ServiceUnavailable` | The clinic has paused this service. | Wait until the service is available again. |
 | 24 | `MatchTooSmall` | The match works out to nothing. | Raise the ratio, or match a larger voucher. |
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
-| 26 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
+| 26 | `CapExceeded` | The match would take a clinic over the sponsor's per-clinic cap. | Raise `cap_per_provider`, or match another clinic. |
+| 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |

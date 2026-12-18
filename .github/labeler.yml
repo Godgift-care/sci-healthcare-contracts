@@ -9,6 +9,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - contracts/common/**
+          - contracts/common-*/**
 
 "contract: registry":
   - changed-files:

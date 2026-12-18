@@ -72,6 +72,10 @@ storage-counts:
 stored-type-fixtures:
     ./scripts/refresh-stored-type-fixtures.sh
 
+# Write a CycloneDX SBOM per contract into OUT (needs cargo-cyclonedx and jq).
+sbom out="dist":
+    ./scripts/generate-sbom.sh {{out}}
+
 # Build the release wasm and SHA256SUMS into OUT (needs wasm-opt, binaryen 133).
 wasm out="dist":
     ./scripts/build-wasm.sh {{out}}

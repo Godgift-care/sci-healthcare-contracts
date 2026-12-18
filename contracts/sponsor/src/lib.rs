@@ -45,6 +45,7 @@ mod types;
 mod test;
 
 use sci_common as common;
+use sci_common_events::emit;
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractimpl, token, vec, Address, BytesN, Env, IntoVal, MuxedAddress, String,
@@ -61,10 +62,9 @@ pub use types::{
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
 use storage::{
-    available_of, extend_instance, has_config,
-    read_account, read_config, read_match, read_original_of, read_totals,
-    reduce_committed_for_provider, record_movement, write_account, write_config,
-    write_match, write_original_of, write_totals,
+    available_of, extend_instance, has_config, read_account, read_config, read_match,
+    read_original_of, read_totals, record_movement, reduce_committed_for_provider, write_account,
+    write_config, write_match, write_original_of, write_totals,
 };
 
 /// Basis points in one hundred per cent.
@@ -114,7 +114,7 @@ impl SponsorDesk {
             },
         );
         extend_instance(&env);
-        Initialized { admin }.publish(&env);
+        emit!(&env, Initialized { admin });
         Ok(())
     }
 
@@ -143,12 +143,14 @@ impl SponsorDesk {
         write_account(&env, &account);
         write_totals(&env, &totals);
 
-        BudgetDeposited {
-            sponsor,
-            amount,
-            available: available_of(&account)?,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            BudgetDeposited {
+                sponsor,
+                amount,
+                available: available_of(&account)?,
+            }
+        );
         Ok(())
     }
 
@@ -165,16 +167,18 @@ impl SponsorDesk {
         account.rules = rules.clone();
         write_account(&env, &account);
 
-        RulesSet {
-            sponsor,
-            match_bps: rules.match_bps,
-            cap_per_voucher: rules.cap_per_voucher,
-            min_voucher_amount: rules.min_voucher_amount,
-            min_voucher_age_secs: rules.min_voucher_age_secs,
-            starts_at: rules.starts_at,
-            ends_at: rules.ends_at,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            RulesSet {
+                sponsor,
+                match_bps: rules.match_bps,
+                cap_per_voucher: rules.cap_per_voucher,
+                min_voucher_amount: rules.min_voucher_amount,
+                min_voucher_age_secs: rules.min_voucher_age_secs,
+                starts_at: rules.starts_at,
+                ends_at: rules.ends_at,
+            }
+        );
         Ok(())
     }
 
@@ -298,9 +302,7 @@ impl SponsorDesk {
 
         // Enforce per-provider cap if set.
         let current_committed = storage::committed_for_provider(&account, &provider);
-        if rules.cap_per_provider > 0
-            && current_committed + match_amount > rules.cap_per_provider
-        {
+        if rules.cap_per_provider > 0 && current_committed + match_amount > rules.cap_per_provider {
             return Err(SponsorError::CapExceeded);
         }
         // Track the committed value per provider.
@@ -339,16 +341,18 @@ impl SponsorDesk {
         write_account(&env, &account);
         write_totals(&env, &totals);
 
-        MatchCreated {
-            sponsor,
-            original_voucher_id: voucher_id,
-            matched_voucher_id: matched_id,
-            provider,
-            service_code,
-            amount: match_amount,
-            matched_at: now,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            MatchCreated {
+                sponsor,
+                original_voucher_id: voucher_id,
+                matched_voucher_id: matched_id,
+                provider,
+                service_code,
+                amount: match_amount,
+                matched_at: now,
+            }
+        );
         Ok(matched_id)
     }
 
@@ -385,12 +389,14 @@ impl SponsorDesk {
         write_account(&env, &account);
         write_totals(&env, &totals);
 
-        BudgetWithdrawn {
-            sponsor,
-            amount,
-            available: available_of(&account)?,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            BudgetWithdrawn {
+                sponsor,
+                amount,
+                available: available_of(&account)?,
+            }
+        );
         Ok(())
     }
 
@@ -418,11 +424,13 @@ impl SponsorDesk {
     pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), SponsorError> {
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
-        AdminProposed {
-            admin,
-            pending_admin: new_admin,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            AdminProposed {
+                admin,
+                pending_admin: new_admin,
+            }
+        );
         Ok(())
     }
 
@@ -432,7 +440,7 @@ impl SponsorDesk {
         let mut config = Self::read_config(&env)?;
         config.admin = new_admin.clone();
         write_config(&env, &config);
-        AdminChanged { new_admin }.publish(&env);
+        emit!(&env, AdminChanged { new_admin });
         Ok(())
     }
 
@@ -567,6 +575,10 @@ impl SponsorDesk {
                 return Err(SponsorError::InvalidRules);
             }
         }
+        // eligible_providers is bounded; enforce a reasonable cap.
+        if rules.eligible_providers.len() > 20 {
+            return Err(SponsorError::InvalidRules);
+        }
         // A campaign cannot start after it ends (when both are set).
         if rules.starts_at > 0 && rules.ends_at > 0 && rules.starts_at > rules.ends_at {
             return Err(SponsorError::InvalidRules);
@@ -691,18 +703,22 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
-            let summary = vouchers.voucher_summary(&open.matched_voucher_id).unwrap();
-            let provider = summary.2;
-            let status = summary.5;
+            let Some((_, _, provider, _, _, status, _, _)) =
+                vouchers.voucher_summary(&open.matched_voucher_id)
+            else {
+                return Err(SponsorError::VoucherNotFound);
+            };
             match status {
                 VOUCHER_STATUS_SETTLED => {
                     // The money became care: it stays spent.
-                    MatchSettled {
-                        sponsor: account.sponsor.clone(),
-                        matched_voucher_id: open.matched_voucher_id,
-                        amount: open.amount,
-                    }
-                    .publish(env);
+                    emit!(
+                        env,
+                        MatchSettled {
+                            sponsor: account.sponsor.clone(),
+                            matched_voucher_id: open.matched_voucher_id,
+                            amount: open.amount,
+                        }
+                    );
                 }
                 VOUCHER_STATUS_REFUNDED => {
                     // The money came back: it is available again.
@@ -710,18 +726,15 @@ impl SponsorDesk {
                         .checked_add(open.amount)
                         .ok_or(SponsorError::MathOverflow)?;
                     // The per-provider committed balance should also decrease.
-                    reduce_committed_for_provider(
-                        account,
+                    reduce_committed_for_provider(account, env, &provider, open.amount)?;
+                    emit!(
                         env,
-                        &provider,
-                        open.amount,
-                    )?;
-                    MatchRefunded {
-                        sponsor: account.sponsor.clone(),
-                        matched_voucher_id: open.matched_voucher_id,
-                        amount: open.amount,
-                    }
-                    .publish(env);
+                        MatchRefunded {
+                            sponsor: account.sponsor.clone(),
+                            matched_voucher_id: open.matched_voucher_id,
+                            amount: open.amount,
+                        }
+                    );
                 }
                 _ => still_open.push_back(open.clone()),
             }
