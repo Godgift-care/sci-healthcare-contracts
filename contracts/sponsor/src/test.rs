@@ -1218,6 +1218,57 @@ fn authorisation_matrix_matches_every_public_function() {
     }
 }
 
+// ----- negative authorisation -----
+//
+// The matrix above proves who each function demands. These prove the other
+// half: nobody else gets through, and no function is missing from the matrix.
+
+#[path = "../../common/testing/negative_auth.rs"]
+mod negative_auth;
+
+/// Functions where the caller acts only on a record keyed by their own address.
+const OWN_RECORD: &[&str] = &["deposit", "set_rules", "match_voucher", "withdraw"];
+
+#[test]
+fn every_public_function_has_an_authorisation_row() {
+    let rows: std::vec::Vec<&str> = AUTH_MATRIX.iter().map(|case| case.function).collect();
+    negative_auth::assert_matrix_is_complete(include_str!("lib.rs"), &rows);
+}
+
+/// Leaves `f` in a state where `function` can still be refused for its caller
+/// and for nothing else.
+fn prepare_refusal(f: &AuthFixture, function: &str) {
+    match function {
+        "accept_admin" => f.f.desk.propose_admin(&f.f.admin, &f.new_admin),
+        _ => {
+            run_case(f, function);
+        }
+    }
+}
+
+#[test]
+fn every_privileged_function_rejects_an_unauthorised_caller() {
+    for case in AUTH_MATRIX {
+        if matches!(case.auth, Auth::Free(_)) {
+            continue;
+        }
+        let f = AuthFixture::new();
+        run_case(&f, case.function);
+        let call = negative_auth::Call::recorded(&f.f.env, case.function);
+        negative_auth::finish_without_snapshot(f);
+
+        // A fresh fixture generates the same addresses, so the recorded
+        // arguments name the same parties in it.
+        let f = AuthFixture::new();
+        prepare_refusal(&f, case.function);
+        let contract = &f.f.desk.address;
+        let own_record = OWN_RECORD.contains(&case.function);
+        call.assert_signature_is_required(&f.f.env, contract);
+        call.assert_stranger_is_refused(&f.f.env, contract, own_record);
+        negative_auth::finish_without_snapshot(f);
+    }
+}
+
 /// The rows of the authorisation table in `docs/developers/contracts.md` for
 /// one contract, as written.
 fn doc_rows<'a>(docs: &'a str, contract: &str) -> std::vec::Vec<&'a str> {

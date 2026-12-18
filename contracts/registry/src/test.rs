@@ -330,6 +330,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
+        function: "get_provider_country",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "list_providers",
         auth: Auth::Free("none (view)"),
     },
@@ -659,6 +663,10 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             activate(&f.f, &f.provider);
             client.get_provider(&f.provider);
         }
+        "get_provider_country" => {
+            activate(&f.f, &f.provider);
+            client.get_provider_country(&f.provider);
+        }
         "list_providers" => {
             client.list_providers(&0u32, &10u32);
         }
@@ -745,6 +753,69 @@ fn authorisation_matrix_matches_every_public_function() {
         let f = AuthFixture::new();
         let run = run_case(&f, case.function);
         assert_demands(&f, case, &run.auths);
+    }
+}
+
+// ----- negative authorisation -----
+//
+// The matrix above proves who each function demands. These prove the other
+// half: nobody else gets through, and no function is missing from the matrix.
+
+#[path = "../../common/testing/negative_auth.rs"]
+mod negative_auth;
+
+/// Functions where the caller acts only on a record keyed by their own address.
+const OWN_RECORD: &[&str] = &[
+    "register_provider",
+    "update_provider",
+    "update_provider_category",
+    "retire",
+    "upsert_service",
+    "schedule_service_price",
+    "remove_service",
+    "set_service_available",
+    "set_capacity",
+];
+
+#[test]
+fn every_public_function_has_an_authorisation_row() {
+    let rows: std::vec::Vec<&str> = AUTH_MATRIX.iter().map(|case| case.function).collect();
+    negative_auth::assert_matrix_is_complete(include_str!("lib.rs"), &rows);
+}
+
+/// Leaves `f` in a state where `function` can still be refused for its caller
+/// and for nothing else.
+fn prepare_refusal(f: &AuthFixture, function: &str) {
+    match function {
+        "accept_admin" => f.f.client.propose_admin(&f.f.admin, &f.new_admin),
+        // Upgrading swaps the code under test for an empty module.
+        "upgrade" => {}
+        _ => {
+            run_case(f, function);
+        }
+    }
+}
+
+#[test]
+fn every_privileged_function_rejects_an_unauthorised_caller() {
+    for case in AUTH_MATRIX {
+        if matches!(case.auth, Auth::Free(_)) {
+            continue;
+        }
+        let f = AuthFixture::new();
+        run_case(&f, case.function);
+        let call = negative_auth::Call::recorded(&f.f.env, case.function);
+        negative_auth::finish_without_snapshot(f);
+
+        // A fresh fixture generates the same addresses, so the recorded
+        // arguments name the same parties in it.
+        let f = AuthFixture::new();
+        prepare_refusal(&f, case.function);
+        let contract = &f.f.client.address;
+        let own_record = OWN_RECORD.contains(&case.function);
+        call.assert_signature_is_required(&f.f.env, contract);
+        call.assert_stranger_is_refused(&f.f.env, contract, own_record);
+        negative_auth::finish_without_snapshot(f);
     }
 }
 

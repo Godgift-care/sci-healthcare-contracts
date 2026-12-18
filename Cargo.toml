@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "contracts/common",
+    "contracts/common-events",
     "contracts/common-upgrade",
     "contracts/registry",
     "contracts/receipt",
@@ -27,6 +28,7 @@ soroban-sdk = "29.0.1"
 # them as wildcard requirements (see deny.toml). Keep these in step with
 # workspace.package.version when the workspace version is bumped.
 sci-common = { path = "contracts/common", version = "0.2.0" }
+sci-common-events = { path = "contracts/common-events", version = "0.2.0" }
 sci-common-upgrade = { path = "contracts/common-upgrade", version = "0.2.0" }
 sci-registry = { path = "contracts/registry", version = "0.2.0" }
 sci-receipt = { path = "contracts/receipt", version = "0.2.0" }

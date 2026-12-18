@@ -19,6 +19,7 @@
 //! **Never deploy this against a real asset.** Admin rights over a real
 //! token here would let anyone mint it.
 
+use sci_common_events::emit;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env, String,
 };
@@ -212,11 +213,13 @@ impl Faucet {
         env.storage().instance().set(&cap_key, &state);
         Self::extend_instance(&env);
 
-        Dripped {
-            to,
-            amount: config.amount,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            Dripped {
+                to,
+                amount: config.amount,
+            }
+        );
         Ok(config.amount)
     }
 
@@ -234,7 +237,7 @@ impl Faucet {
         config.amount = amount;
         config.cooldown = cooldown;
         Self::write_config(&env, &config);
-        DripChanged { amount, cooldown }.publish(&env);
+        emit!(&env, DripChanged { amount, cooldown });
         Ok(())
     }
 

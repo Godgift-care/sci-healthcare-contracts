@@ -48,7 +48,10 @@ mod economics_test;
 mod test;
 
 use sci_common as common;
-use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, String, Vec};
+use sci_common_events::emit;
+use soroban_sdk::{
+    contract, contractimpl, token, xdr::ToXdr, Address, Bytes, BytesN, Env, String, Vec,
+};
 
 #[allow(unused_imports)]
 pub use events::{
@@ -116,6 +119,19 @@ pub const DEFAULT_DISPUTE_WINDOW_BOUNDS: (u64, u64) = (SECONDS_PER_DAY, 30 * SEC
 /// list pages through it, so one call cannot scan unbounded storage.
 pub const MAX_STATUSES_PER_CALL: u32 = 50;
 
+/// The id that ties every event of one voucher to the `voucher_created` that
+/// funded it: `sha256(XDR(contract address) || voucher_id as 8 big-endian bytes)`.
+///
+/// Unlike `voucher_id` it is unique across deployments, so feeds from several
+/// contracts can be merged on it. It is derived rather than stored, so a
+/// voucher costs no extra rent and one funded before this field existed has an
+/// id too.
+fn funding_event_id(env: &Env, voucher_id: u64) -> BytesN<32> {
+    let mut preimage = env.current_contract_address().to_xdr(env);
+    preimage.extend_from_array(&voucher_id.to_be_bytes());
+    env.crypto().sha256(&preimage).into()
+}
+
 #[contract]
 pub struct VoucherEscrow;
 
@@ -166,7 +182,7 @@ impl VoucherEscrow {
             },
         );
         extend_instance(&env);
-        Initialized { admin }.publish(&env);
+        emit!(&env, Initialized { admin });
         Ok(())
     }
 
@@ -310,14 +326,17 @@ impl VoucherEscrow {
         voucher.provider = new_provider.clone();
         write_voucher(&env, &mut voucher);
 
-        VoucherRedirected {
-            funder,
-            voucher_id,
-            previous_provider,
-            new_provider,
-            service_code: voucher.service_code,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            VoucherRedirected {
+                funder,
+                voucher_id,
+                previous_provider,
+                new_provider,
+                service_code: voucher.service_code,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -355,13 +374,16 @@ impl VoucherEscrow {
         voucher.beneficiary_ref = new_ref.clone();
         write_voucher(&env, &mut voucher);
 
-        VoucherReassigned {
-            funder,
-            voucher_id,
-            old_ref,
-            new_ref,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            VoucherReassigned {
+                funder,
+                voucher_id,
+                old_ref,
+                new_ref,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -448,15 +470,18 @@ impl VoucherEscrow {
         voucher.amount = new_amount;
         write_voucher(&env, &mut voucher);
 
-        VoucherAmountReduced {
-            funder,
-            voucher_id,
-            service_code: voucher.service_code,
-            previous_amount,
-            amount: new_amount,
-            refunded: difference,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            VoucherAmountReduced {
+                funder,
+                voucher_id,
+                service_code: voucher.service_code,
+                previous_amount,
+                amount: new_amount,
+                refunded: difference,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -505,11 +530,14 @@ impl VoucherEscrow {
         voucher.claimed_at = 0;
         write_voucher(&env, &mut voucher);
 
-        ClaimReleased {
-            provider,
-            voucher_id,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ClaimReleased {
+                provider,
+                voucher_id,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -534,14 +562,17 @@ impl VoucherEscrow {
         let config = read_config(&env)?;
         Self::pay_back(&env, &config, &mut voucher)?;
 
-        VoucherDeclined {
-            provider,
-            voucher_id,
-            reason_code,
-            service_code: voucher.service_code,
-            amount: voucher.amount,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            VoucherDeclined {
+                provider,
+                voucher_id,
+                reason_code,
+                service_code: voucher.service_code,
+                amount: voucher.amount,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -591,16 +622,19 @@ impl VoucherEscrow {
         voucher.dispute_deadline = now.checked_add(window).ok_or(VoucherError::MathOverflow)?;
         write_voucher(&env, &mut voucher);
 
-        VoucherAttested {
-            attester,
-            voucher_id,
-            attested_at: now,
-            dispute_deadline: voucher.dispute_deadline,
-            service_code: voucher.service_code,
-            amount: voucher.amount,
-            remaining_today: cap - attested_today,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            VoucherAttested {
+                attester,
+                voucher_id,
+                attested_at: now,
+                dispute_deadline: voucher.dispute_deadline,
+                service_code: voucher.service_code,
+                amount: voucher.amount,
+                remaining_today: cap - attested_today,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Self::record_attestation(&env, &config, &voucher);
         Ok(())
     }
@@ -652,22 +686,28 @@ impl VoucherEscrow {
             increase_open_escrow(&env, bond)?;
             let token_client = token::Client::new(&env, &config.token);
             Self::receive(&env, &token_client, &funder, bond)?;
-            DisputeBondPosted {
-                funder: funder.clone(),
-                voucher_id,
-                amount: bond,
-            }
-            .publish(&env);
+            emit!(
+                &env,
+                DisputeBondPosted {
+                    funder: funder.clone(),
+                    voucher_id,
+                    amount: bond,
+                    funding_event_id: funding_event_id(&env, voucher_id),
+                }
+            );
         }
 
-        VoucherDisputed {
-            funder,
-            voucher_id,
-            reason_code,
-            service_code: voucher.service_code,
-            amount: voucher.amount,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            VoucherDisputed {
+                funder,
+                voucher_id,
+                reason_code,
+                service_code: voucher.service_code,
+                amount: voucher.amount,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -698,12 +738,15 @@ impl VoucherEscrow {
         voucher.response_code = response_code;
         write_voucher(&env, &mut voucher);
 
-        DisputeResponded {
-            provider,
-            voucher_id,
-            response_code,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            DisputeResponded {
+                provider,
+                voucher_id,
+                response_code,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -792,15 +835,18 @@ impl VoucherEscrow {
 
         // Published last: the event is only emitted for a resolution whose
         // transfers actually landed.
-        DisputeResolved {
-            admin,
-            voucher_id,
-            refunded_funder: refund_funder,
-            to_provider,
-            fee,
-            to_funder: voucher.amount - to_provider,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            DisputeResolved {
+                admin,
+                voucher_id,
+                refunded_funder: refund_funder,
+                to_provider,
+                fee,
+                to_funder: voucher.amount - to_provider,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -845,15 +891,18 @@ impl VoucherEscrow {
             Self::record_dispute_upheld(&env, &config, &voucher);
         }
 
-        DisputeResolved {
-            admin,
-            voucher_id,
-            refunded_funder: to_provider == 0,
-            to_provider,
-            fee,
-            to_funder,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            DisputeResolved {
+                admin,
+                voucher_id,
+                refunded_funder: to_provider == 0,
+                to_provider,
+                fee,
+                to_funder,
+                funding_event_id: funding_event_id(&env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -868,11 +917,13 @@ impl VoucherEscrow {
         common::require_admin(&config.admin, &admin)?;
 
         common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
-        AdminProposed {
-            admin,
-            pending_admin: new_admin,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            AdminProposed {
+                admin,
+                pending_admin: new_admin,
+            }
+        );
         Ok(())
     }
 
@@ -883,7 +934,7 @@ impl VoucherEscrow {
         let mut config = read_config(&env)?;
         config.admin = new_admin.clone();
         write_config(&env, &config);
-        AdminChanged { new_admin }.publish(&env);
+        emit!(&env, AdminChanged { new_admin });
         Ok(())
     }
 
@@ -900,7 +951,7 @@ impl VoucherEscrow {
 
         write_attestation_cap(&env, cap);
         extend_instance(&env);
-        AttestationCapChanged { admin, cap }.publish(&env);
+        emit!(&env, AttestationCapChanged { admin, cap });
         Ok(())
     }
 
@@ -923,7 +974,7 @@ impl VoucherEscrow {
 
         write_dispute_window_bounds(&env, (min, max));
         extend_instance(&env);
-        DisputeWindowBoundsChanged { admin, min, max }.publish(&env);
+        emit!(&env, DisputeWindowBoundsChanged { admin, min, max });
         Ok(())
     }
 
@@ -947,7 +998,7 @@ impl VoucherEscrow {
 
         write_escrow_cap(&env, max);
         extend_instance(&env);
-        EscrowCapChanged { admin, max }.publish(&env);
+        emit!(&env, EscrowCapChanged { admin, max });
         Ok(())
     }
 
@@ -966,7 +1017,7 @@ impl VoucherEscrow {
 
         write_dispute_bond_bps(&env, bps);
         extend_instance(&env);
-        DisputeBondChanged { admin, bps }.publish(&env);
+        emit!(&env, DisputeBondChanged { admin, bps });
         Ok(())
     }
 
@@ -1036,7 +1087,7 @@ impl VoucherEscrow {
 
         write_presence_threshold(&env, threshold);
         extend_instance(&env);
-        PresenceThresholdChanged { admin, threshold }.publish(&env);
+        emit!(&env, PresenceThresholdChanged { admin, threshold });
         Ok(())
     }
 
@@ -1214,7 +1265,7 @@ impl VoucherEscrow {
         env.deployer()
             .update_current_contract_wasm(new_wasm_hash.clone());
         extend_instance(&env);
-        events::Upgraded { new_wasm_hash }.publish(&env);
+        emit!(&env, events::Upgraded { new_wasm_hash });
         Ok(())
     }
 
@@ -1376,17 +1427,20 @@ impl VoucherEscrow {
         write_voucher(env, &mut voucher);
         write_options(env, id, &options);
 
-        VoucherCreated {
-            funder,
-            provider,
-            beneficiary_ref,
-            voucher_id: id,
-            service_code,
-            amount,
-            created_at: now,
-            expires_at,
-        }
-        .publish(env);
+        emit!(
+            env,
+            VoucherCreated {
+                funder,
+                provider,
+                beneficiary_ref,
+                voucher_id: id,
+                service_code,
+                amount,
+                created_at: now,
+                expires_at,
+                funding_event_id: funding_event_id(env, id),
+            }
+        );
         Ok(id)
     }
 
@@ -1433,14 +1487,17 @@ impl VoucherEscrow {
         voucher.claimed_at = now;
         write_voucher(env, &mut voucher);
 
-        VoucherClaimed {
-            provider,
-            voucher_id,
-            claimed_at: now,
-            service_code: voucher.service_code,
-            amount: voucher.amount,
-        }
-        .publish(env);
+        emit!(
+            env,
+            VoucherClaimed {
+                provider,
+                voucher_id,
+                claimed_at: now,
+                service_code: voucher.service_code,
+                amount: voucher.amount,
+                funding_event_id: funding_event_id(env, voucher_id),
+            }
+        );
         Ok(())
     }
 
@@ -1630,16 +1687,19 @@ impl VoucherEscrow {
 
         Self::mint_receipt(env, config, voucher, voucher.amount)?;
 
-        VoucherSettled {
-            provider: voucher.provider.clone(),
-            voucher_id: voucher.id,
-            net,
-            fee,
-            attester_share,
-            service_code: voucher.service_code,
-            amount: voucher.amount,
-        }
-        .publish(env);
+        emit!(
+            env,
+            VoucherSettled {
+                provider: voucher.provider.clone(),
+                voucher_id: voucher.id,
+                net,
+                fee,
+                attester_share,
+                service_code: voucher.service_code,
+                amount: voucher.amount,
+                funding_event_id: funding_event_id(env, voucher.id),
+            }
+        );
         Ok(())
     }
 
@@ -1722,14 +1782,17 @@ impl VoucherEscrow {
         }
         decrease_open_escrow(env, bond)?;
 
-        DisputeBondReleased {
-            funder: voucher.funder.clone(),
-            provider: voucher.provider.clone(),
-            voucher_id: voucher.id,
-            returned,
-            forfeited,
-        }
-        .publish(env);
+        emit!(
+            env,
+            DisputeBondReleased {
+                funder: voucher.funder.clone(),
+                provider: voucher.provider.clone(),
+                voucher_id: voucher.id,
+                returned,
+                forfeited,
+                funding_event_id: funding_event_id(env, voucher.id),
+            }
+        );
         Ok(())
     }
 
@@ -1795,13 +1858,16 @@ impl VoucherEscrow {
         decrease_open_escrow(env, voucher.amount)?;
         Self::release_exposure(env, voucher);
 
-        VoucherRefunded {
-            funder: voucher.funder.clone(),
-            voucher_id: voucher.id,
-            amount: voucher.amount,
-            service_code: voucher.service_code,
-        }
-        .publish(env);
+        emit!(
+            env,
+            VoucherRefunded {
+                funder: voucher.funder.clone(),
+                voucher_id: voucher.id,
+                amount: voucher.amount,
+                service_code: voucher.service_code,
+                funding_event_id: funding_event_id(env, voucher.id),
+            }
+        );
         Ok(())
     }
 }

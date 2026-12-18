@@ -23,6 +23,7 @@ mod types;
 mod test;
 
 use sci_common as common;
+use sci_common_events::emit;
 use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
 
 pub use events::{
@@ -78,7 +79,7 @@ impl Registry {
         }
         write_admin(&env, &admin);
         extend_instance(&env);
-        Initialized { admin }.publish(&env);
+        emit!(&env, Initialized { admin });
         Ok(())
     }
 
@@ -189,14 +190,16 @@ impl Registry {
         // never becomes active. The entry is created when the provider is
         // activated in `set_provider_status`.
 
-        ProviderRegistered {
-            provider: owner,
-            name,
-            country,
-            registered_at,
-            category,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ProviderRegistered {
+                provider: owner,
+                name,
+                country,
+                registered_at,
+                category,
+            }
+        );
         Ok(())
     }
 
@@ -258,12 +261,14 @@ impl Registry {
             storage::write_country_count(&env, &country, &(new_count + 1));
         }
 
-        ProviderUpdated {
-            owner,
-            name,
-            country,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ProviderUpdated {
+                provider: owner,
+                name,
+                country,
+            }
+        );
         Ok(())
     }
 
@@ -280,11 +285,13 @@ impl Registry {
         write_provider(&env, &provider_addr, &provider);
         extend_instance(&env);
 
-        ProviderCategoryChanged {
-            provider: provider_addr,
-            category,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ProviderCategoryChanged {
+                provider: provider_addr,
+                category,
+            }
+        );
         Ok(())
     }
 
@@ -390,12 +397,14 @@ impl Registry {
             }
         }
 
-        ProviderStatusChanged {
-            provider: provider_addr,
-            status,
-            reason_code,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ProviderStatusChanged {
+                provider: provider_addr,
+                status,
+                reason_code,
+            }
+        );
         Ok(())
     }
 
@@ -416,11 +425,13 @@ impl Registry {
         write_provider(&env, &provider_addr, &provider);
         extend_instance(&env);
 
-        VerificationEvidenceSet {
-            provider: provider_addr,
-            evidence_hash,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            VerificationEvidenceSet {
+                provider: provider_addr,
+                evidence_hash,
+            }
+        );
         Ok(())
     }
 
@@ -460,12 +471,14 @@ impl Registry {
         storage::decrement_status_count(&env, prev_status);
         storage::increment_status_count(&env, ProviderStatus::Retired);
 
-        ProviderStatusChanged {
-            provider: owner,
-            status: ProviderStatus::Retired,
-            reason_code,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ProviderStatusChanged {
+                provider: owner,
+                status: ProviderStatus::Retired,
+                reason_code,
+            }
+        );
         Ok(())
     }
 
@@ -534,13 +547,15 @@ impl Registry {
         write_service(&env, &provider_addr, code, &item);
         extend_instance(&env);
 
-        ServiceUpserted {
-            provider: provider_addr,
-            code,
-            label,
-            price,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ServiceUpserted {
+                provider: provider_addr,
+                code,
+                label,
+                price,
+            }
+        );
         Ok(())
     }
 
@@ -598,13 +613,15 @@ impl Registry {
         write_service(&env, &provider_addr, code, &item);
         extend_instance(&env);
 
-        ServicePriceScheduled {
-            provider: provider_addr,
-            code,
-            price,
-            effective_at,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ServicePriceScheduled {
+                provider: provider_addr,
+                code,
+                price,
+                effective_at,
+            }
+        );
         Ok(())
     }
 
@@ -624,11 +641,13 @@ impl Registry {
         storage_remove_service(&env, &provider_addr, code);
         extend_instance(&env);
 
-        ServiceRemoved {
-            provider: provider_addr,
-            code,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ServiceRemoved {
+                provider: provider_addr,
+                code,
+            }
+        );
         Ok(())
     }
 
@@ -649,12 +668,14 @@ impl Registry {
         write_service(&env, &provider_addr, code, &item);
         extend_instance(&env);
 
-        ServiceAvailabilityChanged {
-            provider: provider_addr,
-            code,
-            available,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ServiceAvailabilityChanged {
+                provider: provider_addr,
+                code,
+                available,
+            }
+        );
         Ok(())
     }
 
@@ -678,11 +699,13 @@ impl Registry {
         write_capacity(&env, &provider_addr, max_outstanding);
         extend_instance(&env);
 
-        CapacityChanged {
-            provider: provider_addr,
-            max_outstanding,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            CapacityChanged {
+                provider: provider_addr,
+                max_outstanding,
+            }
+        );
         Ok(())
     }
 
@@ -696,7 +719,7 @@ impl Registry {
             storage::write_attester_count(&env, &(count + 1));
         }
         extend_instance(&env);
-        AttesterAdded { attester }.publish(&env);
+        emit!(&env, AttesterAdded { attester });
         Ok(())
     }
 
@@ -731,7 +754,7 @@ impl Registry {
             }
         }
         extend_instance(&env);
-        AttesterRemoved { attester }.publish(&env);
+        emit!(&env, AttesterRemoved { attester });
         Ok(())
     }
 
@@ -805,7 +828,7 @@ impl Registry {
         Self::require_admin(&env, &admin)?;
         storage::write_voucher_contract(&env, &voucher);
         extend_instance(&env);
-        VoucherContractSet { admin, voucher }.publish(&env);
+        emit!(&env, VoucherContractSet { admin, voucher });
         Ok(())
     }
 
@@ -821,12 +844,14 @@ impl Registry {
         stats.attestations = stats.attestations.saturating_add(1);
         storage::write_attester_stats(&env, &attester, &stats);
         extend_instance(&env);
-        AttestationRecorded {
-            attester,
-            voucher_id,
-            attestations: stats.attestations,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            AttestationRecorded {
+                attester,
+                voucher_id,
+                attestations: stats.attestations,
+            }
+        );
         Ok(())
     }
 
@@ -843,12 +868,14 @@ impl Registry {
         stats.disputes_upheld = stats.disputes_upheld.saturating_add(1);
         storage::write_attester_stats(&env, &attester, &stats);
         extend_instance(&env);
-        DisputeUpheldRecorded {
-            attester,
-            voucher_id,
-            disputes_upheld: stats.disputes_upheld,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            DisputeUpheldRecorded {
+                attester,
+                voucher_id,
+                disputes_upheld: stats.disputes_upheld,
+            }
+        );
         Ok(())
     }
 
@@ -857,7 +884,7 @@ impl Registry {
         Self::require_admin(&env, &admin)?;
         write_verifier(&env, &verifier, true);
         extend_instance(&env);
-        VerifierAdded { verifier }.publish(&env);
+        emit!(&env, VerifierAdded { verifier });
         Ok(())
     }
 
@@ -870,7 +897,7 @@ impl Registry {
         Self::require_admin(&env, &admin)?;
         write_verifier(&env, &verifier, false);
         extend_instance(&env);
-        VerifierRemoved { verifier }.publish(&env);
+        emit!(&env, VerifierRemoved { verifier });
         Ok(())
     }
 
@@ -885,11 +912,13 @@ impl Registry {
     ) -> Result<(), RegistryError> {
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
-        AdminProposed {
-            admin,
-            pending_admin: new_admin,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            AdminProposed {
+                admin,
+                pending_admin: new_admin,
+            }
+        );
         Ok(())
     }
 
@@ -897,7 +926,7 @@ impl Registry {
     pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), RegistryError> {
         let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
         write_admin(&env, &new_admin);
-        AdminChanged { new_admin }.publish(&env);
+        emit!(&env, AdminChanged { new_admin });
         Ok(())
     }
 
@@ -1080,7 +1109,7 @@ impl Registry {
         env.deployer()
             .update_current_contract_wasm(new_wasm_hash.clone());
         extend_instance(&env);
-        Upgraded { new_wasm_hash }.publish(&env);
+        emit!(&env, Upgraded { new_wasm_hash });
         Ok(())
     }
 

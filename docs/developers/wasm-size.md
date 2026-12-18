@@ -27,6 +27,7 @@ So shared code is split by who needs it:
 | `contracts/common/src/admin.rs` | two-step admin handover and its two events | registry, voucher, receipt, sponsor |
 | `contracts/common/src/ttl.rs` | storage lifetimes | registry, voucher, receipt, sponsor |
 | `contracts/common/src/paging.rs` | page bounds | whoever calls it |
+| `contracts/common-events` | the `emit!` helper; defines no event | every contract |
 | `contracts/common-upgrade` | the `Upgraded` event | registry, voucher, receipt |
 
 `Upgraded` has its own crate rather than a cargo feature because the release
@@ -58,5 +59,7 @@ Only interface spec was left to remove. Before `wasm-opt`, sponsor shrinks by
   needs there, and put notes for maintainers in a `//` comment.
 - The `build-wasm` CI job prints every size under "Report contract sizes".
   Compare it with the last run on `main` when a change touches shared code.
+- Publish with `emit!`, never through the `Event` trait: the SDK keeps an
+  event in the interface spec only when its own generated `publish` is called.
 
 To measure locally, run `./scripts/build-wasm.sh dist && ls -l dist`.

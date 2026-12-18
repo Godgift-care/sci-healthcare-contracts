@@ -24,6 +24,7 @@ extern crate alloc;
 mod storage;
 
 use sci_common as common;
+use sci_common_events::emit;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, Address, BytesN, Env,
     String, Vec,
@@ -199,7 +200,7 @@ impl ReceiptBook {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Minter, &minter);
         common::extend_instance(&env);
-        Initialized { admin }.publish(&env);
+        emit!(&env, Initialized { admin });
         Ok(())
     }
 
@@ -215,11 +216,13 @@ impl ReceiptBook {
     ) -> Result<(), ReceiptError> {
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingMinter, &new_minter);
-        MinterProposed {
-            admin,
-            pending_minter: new_minter,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            MinterProposed {
+                admin,
+                pending_minter: new_minter,
+            }
+        );
         Ok(())
     }
 
@@ -236,7 +239,7 @@ impl ReceiptBook {
                 Err(error) => return Err(error.into()),
             };
         env.storage().instance().set(&DataKey::Minter, &new_minter);
-        MinterChanged { minter: new_minter }.publish(&env);
+        emit!(&env, MinterChanged { minter: new_minter });
         Ok(())
     }
 
@@ -362,15 +365,17 @@ impl ReceiptBook {
             .set(&DataKey::TotalAmount, &next_total_amount);
         common::extend_instance(&env);
 
-        ReceiptMinted {
-            beneficiary_ref,
-            provider,
-            voucher_id,
-            service_code,
-            amount,
-            settled_at,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            ReceiptMinted {
+                beneficiary_ref,
+                provider,
+                voucher_id,
+                service_code,
+                amount,
+                settled_at,
+            }
+        );
         Ok(())
     }
 
@@ -378,11 +383,13 @@ impl ReceiptBook {
     pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), ReceiptError> {
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
-        AdminProposed {
-            admin,
-            pending_admin: new_admin,
-        }
-        .publish(&env);
+        emit!(
+            &env,
+            AdminProposed {
+                admin,
+                pending_admin: new_admin,
+            }
+        );
         Ok(())
     }
 
@@ -390,7 +397,7 @@ impl ReceiptBook {
     pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), ReceiptError> {
         let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
         env.storage().instance().set(&DataKey::Admin, &new_admin);
-        AdminChanged { new_admin }.publish(&env);
+        emit!(&env, AdminChanged { new_admin });
         Ok(())
     }
 
@@ -606,7 +613,7 @@ impl ReceiptBook {
         env.deployer()
             .update_current_contract_wasm(new_wasm_hash.clone());
         common::extend_instance(&env);
-        Upgraded { new_wasm_hash }.publish(&env);
+        emit!(&env, Upgraded { new_wasm_hash });
         Ok(())
     }
 

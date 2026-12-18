@@ -31,7 +31,7 @@ pub struct ProviderRegistered {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderUpdated {
     #[topic]
-    pub owner: Address,
+    pub provider: Address,
     pub name: String,
     pub country: String,
 }

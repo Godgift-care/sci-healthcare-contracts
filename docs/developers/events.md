@@ -47,6 +47,39 @@ seven decimals, so `30_000_000n` is 3.00 USDC. Timestamps are `u64` seconds sinc
 the Unix epoch. `beneficiary_ref` is an opaque 32-byte salted hash, not a name
 or an identifier that can be reversed on chain.
 
+## Topic convention
+
+Every contract follows the same rules, so one decoder reads them all:
+
+1. `topic[0]` is the event name: the Rust struct's name in `snake_case`. One
+   name means one layout, whichever contract emits it.
+2. At most three indexed fields follow, because an RPC topic filter matches at
+   most four topics. They are declared before the data fields.
+3. An indexed field is a party or an id you would filter on, and has the same
+   name and type everywhere (see the table below).
+4. Everything else is in the data map. Only contract-wide events index nothing:
+   `initialized`, `admin_changed`, `minter_changed`, `drip_changed` and
+   `upgraded`.
+
+| Topic | Type | Meaning |
+| --- | --- | --- |
+| `admin` | `Address` | the admin who made the change |
+| `attester` | `Address` | confirms that care was delivered |
+| `beneficiary_ref` | `BytesN<32>` | the patient's opaque reference |
+| `code` | `u32` | a service code |
+| `funder` | `Address` | paid for the voucher |
+| `new_provider` | `Address` | the clinic a voucher was redirected to |
+| `original_voucher_id` | `u64` | the voucher a sponsor matched |
+| `provider` | `Address` | the clinic |
+| `sponsor` | `Address` | pays for matches |
+| `to` | `Address` | receives testnet tokens from the faucet |
+| `verifier` | `Address` | may change a clinic's status |
+
+Contracts publish with `emit!` from `contracts/common-events`, which checks the
+topics of every event the tests emit.
+`contracts/common-events/tests/topic_convention.rs` reads every event
+declaration and fails on one that deviates.
+
 ## Fetching and decoding
 
 `@stellar/stellar-sdk` v13 or later:
@@ -98,7 +131,8 @@ was deployed.
     "service_code": 101,
     "amount": "30000000",
     "created_at": "1700000000",
-    "expires_at": "1702592000"
+    "expires_at": "1702592000",
+    "funding_event_id": { "type": "Buffer", "data": [5, 54, 119, "…32 bytes…"] }
   }
 }
 ```
@@ -118,7 +152,8 @@ was deployed.
     "fee": "300000",
     "service_code": 101,
     "amount": "30000000",
-    "attester_share": "150000"
+    "attester_share": "150000",
+    "funding_event_id": { "type": "Buffer", "data": [5, 54, 119, "…32 bytes…"] }
   }
 }
 ```
@@ -160,18 +195,18 @@ Notes:
 | Event | Topics (after the name) | Data fields | Emitted by |
 | --- | --- | --- | --- |
 | `initialized` | — | `admin: Address` | `initialize` |
-| `voucher_created` | `funder: Address`, `provider: Address`, `beneficiary_ref: BytesN<32>` | `voucher_id: u64`, `service_code: u32`, `amount: i128`, `created_at: u64`, `expires_at: u64` | `create_voucher`, `create_voucher_at_price` |
-| `voucher_claimed` | `provider: Address` | `voucher_id: u64`, `claimed_at: u64`, `service_code: u32`, `amount: i128` | `claim` |
-| `voucher_attested` | `attester: Address` | `voucher_id: u64`, `attested_at: u64`, `dispute_deadline: u64`, `service_code: u32`, `amount: i128`, `remaining_today: u32` | `attest` |
-| `voucher_disputed` | `funder: Address` | `voucher_id: u64`, `reason_code: u32`, `service_code: u32`, `amount: i128` | `dispute` |
-| `voucher_settled` | `provider: Address` | `voucher_id: u64`, `net: i128`, `fee: i128`, `service_code: u32`, `amount: i128`, `attester_share: i128` | `settle`, `resolve_dispute` (provider wins), `resolve_split` with `to_provider > 0` |
-| `voucher_refunded` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `service_code: u32` | `refund`, `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |
-| `voucher_amount_reduced` | `funder: Address` | `voucher_id: u64`, `service_code: u32`, `previous_amount: i128`, `amount: i128`, `refunded: i128` | `reduce_amount` |
-| `dispute_resolved` | `admin: Address` | `voucher_id: u64`, `refunded_funder: bool`, `to_provider: i128`, `fee: i128`, `to_funder: i128` | `resolve_dispute`, `resolve_split` |
-| `claim_released` | `provider: Address` | `voucher_id: u64` | `release_claim` |
+| `voucher_created` | `funder: Address`, `provider: Address`, `beneficiary_ref: BytesN<32>` | `voucher_id: u64`, `service_code: u32`, `amount: i128`, `created_at: u64`, `expires_at: u64`, `funding_event_id: BytesN<32>` | `create_voucher`, `create_voucher_at_price` |
+| `voucher_claimed` | `provider: Address` | `voucher_id: u64`, `claimed_at: u64`, `service_code: u32`, `amount: i128`, `funding_event_id: BytesN<32>` | `claim` |
+| `voucher_attested` | `attester: Address` | `voucher_id: u64`, `attested_at: u64`, `dispute_deadline: u64`, `service_code: u32`, `amount: i128`, `remaining_today: u32`, `funding_event_id: BytesN<32>` | `attest` |
+| `voucher_disputed` | `funder: Address` | `voucher_id: u64`, `reason_code: u32`, `service_code: u32`, `amount: i128`, `funding_event_id: BytesN<32>` | `dispute` |
+| `voucher_settled` | `provider: Address` | `voucher_id: u64`, `net: i128`, `fee: i128`, `service_code: u32`, `amount: i128`, `attester_share: i128`, `funding_event_id: BytesN<32>` | `settle`, `resolve_dispute` (provider wins), `resolve_split` with `to_provider > 0` |
+| `voucher_refunded` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `service_code: u32`, `funding_event_id: BytesN<32>` | `refund`, `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |
+| `voucher_amount_reduced` | `funder: Address` | `voucher_id: u64`, `service_code: u32`, `previous_amount: i128`, `amount: i128`, `refunded: i128`, `funding_event_id: BytesN<32>` | `reduce_amount` |
+| `dispute_resolved` | `admin: Address` | `voucher_id: u64`, `refunded_funder: bool`, `to_provider: i128`, `fee: i128`, `to_funder: i128`, `funding_event_id: BytesN<32>` | `resolve_dispute`, `resolve_split` |
+| `claim_released` | `provider: Address` | `voucher_id: u64`, `funding_event_id: BytesN<32>` | `release_claim` |
 | `dispute_bond_changed` | `admin: Address` | `bps: u32` | `set_dispute_bond_bps` |
-| `dispute_bond_posted` | `funder: Address` | `voucher_id: u64`, `amount: i128` | `dispute`, when a bond is configured |
-| `dispute_bond_released` | `funder: Address`, `provider: Address` | `voucher_id: u64`, `returned: i128`, `forfeited: i128` | `resolve_dispute`, `resolve_split`, `refund`, when a bond was posted |
+| `dispute_bond_posted` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `funding_event_id: BytesN<32>` | `dispute`, when a bond is configured |
+| `dispute_bond_released` | `funder: Address`, `provider: Address` | `voucher_id: u64`, `returned: i128`, `forfeited: i128`, `funding_event_id: BytesN<32>` | `resolve_dispute`, `resolve_split`, `refund`, when a bond was posted |
 | `attestation_cap_changed` | `admin: Address` | `cap: u32` | `set_attestation_cap` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
@@ -199,6 +234,48 @@ Notes:
 - `voucher_amount_reduced` is emitted when a funder takes back an overpayment
   before the clinic claims the voucher. `refunded` is
   `previous_amount - amount`, and the voucher keeps the lower `amount`.
+
+### Linking a settlement to its funding
+
+Every voucher event carries `funding_event_id`, the same 32 bytes from
+`voucher_created` through to `voucher_settled`, `voucher_refunded` or
+`dispute_resolved`. Join on it to go from a payout to the event that funded it,
+with no contract call and no lookup by `voucher_id`.
+
+`voucher_id` restarts at 1 in every deployment. `funding_event_id` is unique
+across deployments and networks, so events from several contracts can share one
+table. After `resolve_split`, `dispute_resolved` is the only voucher event for
+the payout, so read the id from there.
+
+It is derived, not stored:
+
+```text
+sha256( XDR of the voucher contract's address as an ScVal || voucher_id as 8 big-endian bytes )
+```
+
+For contract `CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM` and
+voucher 1 that is
+`05367758ad3d470ee7325d71c466a1667011dcebd7576baf8626c118ea76bb2d`.
+
+So a voucher funded before this field existed has an id too: its later events
+carry it, and you can compute it for the older `voucher_created`:
+
+```js
+import { createHash } from 'node:crypto';
+import { Address } from '@stellar/stellar-sdk';
+
+function fundingEventId(contractId, voucherId) {
+  const id = Buffer.alloc(8);
+  id.writeBigUInt64BE(BigInt(voucherId));
+  return createHash('sha256')
+    .update(new Address(contractId).toScVal().toXDR())
+    .update(id)
+    .digest('hex');
+}
+```
+
+This is not the `id` that `getEvents` returns. The RPC assigns that one per
+event after the transaction, so a contract cannot know it.
 
 ## receipt
 

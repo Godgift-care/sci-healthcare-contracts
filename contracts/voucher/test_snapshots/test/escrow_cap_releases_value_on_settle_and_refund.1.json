@@ -2372,6 +2372,14 @@
                 },
                 {
                   "key": {
+                    "symbol": "funding_event_id"
+                  },
+                  "val": {
+                    "bytes": "00f18a5aa679fce0b7f1b735a612de5da1a5d8dbce2c793e322d4707101f44bf"
+                  }
+                },
+                {
+                  "key": {
                     "symbol": "service_code"
                   },
                   "val": {

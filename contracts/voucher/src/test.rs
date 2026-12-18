@@ -623,7 +623,12 @@ fn redirect_moves_a_funded_voucher_and_emits_event() {
         &e,
         "voucher_redirected",
         &[ScVal::from(&f.funder), ScVal::from(&new_provider)],
-        &["voucher_id", "previous_provider", "service_code"],
+        &[
+            "voucher_id",
+            "previous_provider",
+            "service_code",
+            "funding_event_id",
+        ],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_u32(&e, "service_code"), CONSULT);
@@ -942,7 +947,7 @@ fn reassign_changes_the_beneficiary_ref_and_emits_event() {
         &e,
         "voucher_reassigned",
         &[ScVal::from(&f.funder)],
-        &["voucher_id", "old_ref", "new_ref"],
+        &["voucher_id", "old_ref", "new_ref", "funding_event_id"],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
 
@@ -1259,6 +1264,7 @@ fn amount_reduced_event_snapshot() {
             "previous_amount",
             "amount",
             "refunded",
+            "funding_event_id",
         ],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
@@ -1620,7 +1626,7 @@ fn release_claim_resets_voucher_to_funded_and_clears_claimed_at() {
     let e = one_event(&f);
     assert_name_and_topic(&e, "claim_released");
     assert_eq!(field_u64(&e, "voucher_id"), id);
-    assert_eq!(field_names(&e), ["voucher_id"]);
+    assert_eq!(field_names(&e), ["funding_event_id", "voucher_id"]);
 
     let released = f.voucher.get_voucher(&id);
     assert_eq!(released.status, VoucherStatus::Funded);
@@ -2931,7 +2937,13 @@ fn claim_event_snapshot_carries_service_and_amount() {
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(
         field_names(&e),
-        ["amount", "claimed_at", "service_code", "voucher_id"],
+        [
+            "amount",
+            "claimed_at",
+            "funding_event_id",
+            "service_code",
+            "voucher_id"
+        ],
     );
 }
 
@@ -2954,7 +2966,13 @@ fn decline_event_snapshot_carries_reason_and_amount() {
         &e,
         "voucher_declined",
         &[ScVal::from(&f.provider)],
-        &["voucher_id", "reason_code", "service_code", "amount"],
+        &[
+            "voucher_id",
+            "reason_code",
+            "service_code",
+            "amount",
+            "funding_event_id",
+        ],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_u32(&e, "reason_code"), 7);
@@ -2990,9 +3008,10 @@ fn attest_event_snapshot_carries_service_and_amount() {
             "amount",
             "attested_at",
             "dispute_deadline",
+            "funding_event_id",
             "remaining_today",
             "service_code",
-            "voucher_id",
+            "voucher_id"
         ],
     );
 }
@@ -3014,7 +3033,13 @@ fn dispute_event_snapshot_carries_service_and_amount() {
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(
         field_names(&e),
-        ["amount", "reason_code", "service_code", "voucher_id"],
+        [
+            "amount",
+            "funding_event_id",
+            "reason_code",
+            "service_code",
+            "voucher_id"
+        ],
     );
 }
 
@@ -3031,7 +3056,10 @@ fn dispute_responded_event_snapshot_carries_response_code() {
     assert_name_and_topic(&e, "dispute_responded");
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_u32(&e, "response_code"), 2);
-    assert_eq!(field_names(&e), ["response_code", "voucher_id"]);
+    assert_eq!(
+        field_names(&e),
+        ["funding_event_id", "response_code", "voucher_id"]
+    );
 }
 
 #[test]
@@ -3067,9 +3095,10 @@ fn settle_event_snapshot_carries_service_and_amount() {
             "amount",
             "attester_share",
             "fee",
+            "funding_event_id",
             "net",
             "service_code",
-            "voucher_id",
+            "voucher_id"
         ],
     );
 }
@@ -3088,7 +3117,10 @@ fn refund_event_snapshot_carries_service_and_amount() {
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(field_u32(&e, "service_code"), CONSULT);
-    assert_eq!(field_names(&e), ["amount", "service_code", "voucher_id"],);
+    assert_eq!(
+        field_names(&e),
+        ["amount", "funding_event_id", "service_code", "voucher_id"],
+    );
 }
 
 // ----- authorisation matrix -----
@@ -3352,6 +3384,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "statuses",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "voucher_summary",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -3648,6 +3684,10 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             let id = fund(&f.f);
             voucher.statuses(&soroban_sdk::Vec::from_array(env, [id]));
         }
+        "voucher_summary" => {
+            let id = fund(&f.f);
+            voucher.voucher_summary(&id);
+        }
         "get_config" => {
             voucher.get_config();
         }
@@ -3709,6 +3749,63 @@ fn authorisation_matrix_matches_every_public_function() {
         let f = AuthFixture::new();
         let run = run_case(&f, case.function);
         assert_demands(&f, case, &run.auths);
+    }
+}
+
+// ----- negative authorisation -----
+//
+// The matrix above proves who each function demands. These prove the other
+// half: nobody else gets through, and no function is missing from the matrix.
+
+#[path = "../../common/testing/negative_auth.rs"]
+mod negative_auth;
+
+/// Functions where the caller acts only on a record keyed by their own address.
+const OWN_RECORD: &[&str] = &[
+    "create_voucher",
+    "create_voucher_at_price",
+    "create_voucher_with_options",
+];
+
+#[test]
+fn every_public_function_has_an_authorisation_row() {
+    let rows: std::vec::Vec<&str> = AUTH_MATRIX.iter().map(|case| case.function).collect();
+    negative_auth::assert_matrix_is_complete(include_str!("lib.rs"), &rows);
+}
+
+/// Leaves `f` in a state where `function` can still be refused for its caller
+/// and for nothing else.
+fn prepare_refusal(f: &AuthFixture, function: &str) {
+    match function {
+        "accept_admin" => f.f.voucher.propose_admin(&f.f.admin, &f.new_admin),
+        // Upgrading swaps the code under test for an empty module.
+        "upgrade" => {}
+        _ => {
+            run_case(f, function);
+        }
+    }
+}
+
+#[test]
+fn every_privileged_function_rejects_an_unauthorised_caller() {
+    for case in AUTH_MATRIX {
+        if matches!(case.auth, Auth::Free(_)) {
+            continue;
+        }
+        let f = AuthFixture::new();
+        run_case(&f, case.function);
+        let call = negative_auth::Call::recorded(&f.f.env, case.function);
+        negative_auth::finish_without_snapshot(f);
+
+        // A fresh fixture generates the same addresses, so the recorded
+        // arguments name the same parties in it.
+        let f = AuthFixture::new();
+        prepare_refusal(&f, case.function);
+        let contract = &f.f.voucher.address;
+        let own_record = OWN_RECORD.contains(&case.function);
+        call.assert_signature_is_required(&f.f.env, contract);
+        call.assert_stranger_is_refused(&f.f.env, contract, own_record);
+        negative_auth::finish_without_snapshot(f);
     }
 }
 
@@ -4139,6 +4236,7 @@ fn voucher_created_event_snapshot() {
             "amount",
             "created_at",
             "expires_at",
+            "funding_event_id",
         ],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
@@ -4146,6 +4244,116 @@ fn voucher_created_event_snapshot() {
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(field_u64(&e, "created_at"), START_TIME);
     assert_eq!(field_u64(&e, "expires_at"), expires_at);
+}
+
+/// `funding_event_id` as an integrator derives it, without asking the contract.
+fn expected_funding_event_id(f: &Fixture, voucher_id: u64) -> BytesN<32> {
+    use soroban_sdk::xdr::ToXdr as _;
+
+    let mut preimage = f.voucher.address.clone().to_xdr(&f.env);
+    preimage.append(&Bytes::from_array(&f.env, &voucher_id.to_be_bytes()));
+    f.env.crypto().sha256(&preimage).into()
+}
+
+/// Asserts the last call published `names`, in order, and that each event
+/// carries `want` as its `funding_event_id`.
+fn assert_funding_event_id(f: &Fixture, want: &BytesN<32>, names: &[&str]) {
+    let events = f.env.events().all().filter_by_contract(&f.voucher.address);
+    let list = events.events();
+    let published: std::vec::Vec<&str> = list
+        .iter()
+        .map(|e| symbol(&topics(e)[0]).unwrap())
+        .collect();
+    assert_eq!(published, names);
+    for e in list {
+        assert_eq!(field(e, "funding_event_id"), ScVal::from(want));
+    }
+}
+
+#[test]
+fn funding_event_id_is_stable_from_creation_to_settlement() {
+    let f = setup();
+    let id = fund(&f);
+    let want = expected_funding_event_id(&f, id);
+    assert_funding_event_id(&f, &want, &["voucher_created"]);
+
+    f.voucher.claim(&f.provider, &id);
+    assert_funding_event_id(&f, &want, &["voucher_claimed"]);
+    f.voucher.release_claim(&f.provider, &id);
+    assert_funding_event_id(&f, &want, &["claim_released"]);
+    f.voucher
+        .reassign(&f.funder, &id, &BytesN::from_array(&f.env, &[8u8; 32]));
+    assert_funding_event_id(&f, &want, &["voucher_reassigned"]);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    assert_funding_event_id(&f, &want, &["voucher_attested"]);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+    assert_funding_event_id(&f, &want, &["voucher_settled"]);
+}
+
+#[test]
+fn funding_event_id_is_on_every_way_a_voucher_is_refunded() {
+    let f = setup();
+
+    let expired = fund(&f);
+    advance(&f.env, 30 * 24 * 60 * 60 + 1);
+    f.voucher.refund(&expired);
+    let want = expected_funding_event_id(&f, expired);
+    assert_funding_event_id(&f, &want, &["voucher_refunded"]);
+
+    let f = setup();
+    let declined = fund(&f);
+    f.voucher.decline(&f.provider, &declined, &7);
+    let want = expected_funding_event_id(&f, declined);
+    assert_funding_event_id(&f, &want, &["voucher_refunded", "voucher_declined"]);
+
+    // A split publishes no payment event, so `dispute_resolved` is the only
+    // one that can link it back to the funding.
+    let split = fund(&f);
+    f.voucher.claim(&f.provider, &split);
+    f.voucher.dispute(&f.funder, &split, &1);
+    f.voucher
+        .resolve_split(&f.admin, &split, &(CONSULT_PRICE / 2));
+    let want = expected_funding_event_id(&f, split);
+    assert_funding_event_id(&f, &want, &["dispute_resolved"]);
+}
+
+#[test]
+fn funding_event_id_differs_between_vouchers_and_deployments() {
+    let f = setup();
+    let first = expected_funding_event_id(&f, 1);
+    assert_ne!(first, expected_funding_event_id(&f, 2));
+
+    // The same voucher id in another deployment of the same code.
+    let here = f.voucher.address.clone();
+    let there = f.env.register(VoucherEscrow, ());
+    let id_in = |contract: &Address| {
+        f.env
+            .as_contract(contract, || crate::funding_event_id(&f.env, 1))
+    };
+    assert_eq!(id_in(&here), first);
+    assert_ne!(id_in(&there), first);
+}
+
+/// The worked example in `docs/developers/events.md`, so the documented
+/// derivation cannot drift from the contract.
+#[test]
+fn funding_event_id_matches_the_documented_example() {
+    const DOCS: &str = include_str!("../../../docs/developers/events.md");
+    const CONTRACT: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
+
+    let env = Env::default();
+    let address = Address::from_str(&env, CONTRACT);
+    env.register_at(&address, VoucherEscrow, ());
+    let id = env.as_contract(&address, || crate::funding_event_id(&env, 1));
+    let hex: std::string::String = id
+        .to_array()
+        .iter()
+        .map(|byte| std::format!("{byte:02x}"))
+        .collect();
+    assert!(DOCS.contains(CONTRACT));
+    assert!(DOCS.contains(&hex), "events.md must show {hex}");
 }
 
 #[test]
@@ -4182,6 +4390,7 @@ fn dispute_resolved_event_snapshot() {
             "to_provider",
             "fee",
             "to_funder",
+            "funding_event_id",
         ],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
@@ -4227,6 +4436,7 @@ fn split_dispute_resolved_event_snapshot() {
             "to_provider",
             "fee",
             "to_funder",
+            "funding_event_id",
         ],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
@@ -5881,7 +6091,7 @@ fn dispute_bond_posted_and_released_event_snapshot() {
         &e,
         "dispute_bond_posted",
         &[ScVal::from(&f.funder)],
-        &["voucher_id", "amount"],
+        &["voucher_id", "amount", "funding_event_id"],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_i128(&e, "amount"), BOND);
@@ -5892,7 +6102,7 @@ fn dispute_bond_posted_and_released_event_snapshot() {
         &e,
         "dispute_bond_released",
         &[ScVal::from(&f.funder), ScVal::from(&f.provider)],
-        &["voucher_id", "returned", "forfeited"],
+        &["voucher_id", "returned", "forfeited", "funding_event_id"],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_i128(&e, "forfeited"), BOND / 4);

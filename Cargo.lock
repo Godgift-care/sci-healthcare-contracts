@@ -1307,6 +1307,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sci-common-events"
+version = "0.2.0"
+dependencies = [
+ "soroban-sdk",
+]
+
+[[package]]
 name = "sci-common-upgrade"
 version = "0.2.0"
 dependencies = [
@@ -1317,6 +1324,7 @@ dependencies = [
 name = "sci-faucet"
 version = "0.2.0"
 dependencies = [
+ "sci-common-events",
  "soroban-sdk",
 ]
 
@@ -1325,6 +1333,7 @@ name = "sci-receipt"
 version = "0.2.0"
 dependencies = [
  "sci-common",
+ "sci-common-events",
  "sci-common-upgrade",
  "soroban-sdk",
 ]
@@ -1334,6 +1343,7 @@ name = "sci-registry"
 version = "0.2.0"
 dependencies = [
  "sci-common",
+ "sci-common-events",
  "sci-common-upgrade",
  "soroban-sdk",
 ]
@@ -1343,6 +1353,7 @@ name = "sci-sponsor"
 version = "0.2.0"
 dependencies = [
  "sci-common",
+ "sci-common-events",
  "sci-receipt",
  "sci-registry",
  "sci-voucher",
@@ -1354,6 +1365,7 @@ name = "sci-voucher"
 version = "0.2.0"
 dependencies = [
  "sci-common",
+ "sci-common-events",
  "sci-common-upgrade",
  "sci-receipt",
  "sci-registry",

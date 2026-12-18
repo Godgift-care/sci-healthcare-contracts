@@ -242,6 +242,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
+| `get_provider_country` | none (view) |
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
 | `is_active_provider` | none (view) |
@@ -307,7 +308,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | --- | --- | --- |
 | `initialized` | — | `admin` |
 | `provider_registered` | `provider` | `name`, `country`, `registered_at`, `category` |
-| `provider_updated` | `owner` | `name`, `country` |
+| `provider_updated` | `provider` | `name`, `country` |
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
@@ -493,6 +494,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `refundable_at` | none (view) |
 | `get_voucher` | none (view) |
 | `statuses` | none (view) |
+| `voucher_summary` | none (view) |
 | `get_config` | none (view) |
 | `next_voucher_id` | none (view) |
 | `quote` | none (view) |
@@ -611,25 +613,25 @@ rejects the voucher's own provider even if it holds that role.
 | Event | Topics | Data |
 | --- | --- | --- |
 | `initialized` | — | `admin` |
-| `voucher_created` | `funder`, `provider`, `beneficiary_ref` | `voucher_id`, `service_code`, `amount`, `created_at`, `expires_at` |
-| `voucher_claimed` | `provider` | `voucher_id`, `claimed_at`, `service_code`, `amount` |
-| `voucher_declined` | `provider` | `voucher_id`, `reason_code`, `service_code`, `amount` |
-| `voucher_attested` | `attester` | `voucher_id`, `attested_at`, `dispute_deadline`, `service_code`, `amount`, `remaining_today` |
-| `voucher_disputed` | `funder` | `voucher_id`, `reason_code`, `service_code`, `amount` |
-| `dispute_responded` | `provider` | `voucher_id`, `response_code` |
-| `voucher_settled` | `provider` | `voucher_id`, `net`, `fee`, `service_code`, `amount`, `attester_share` |
-| `voucher_refunded` | `funder` | `voucher_id`, `amount`, `service_code` |
-| `voucher_amount_reduced` | `funder` | `voucher_id`, `service_code`, `previous_amount`, `amount`, `refunded` |
-| `voucher_redirected` | `funder`, `new_provider` | `voucher_id`, `previous_provider`, `service_code` |
-| `voucher_reassigned` | `funder` | `voucher_id`, `old_ref`, `new_ref` |
-| `dispute_resolved` | `admin` | `voucher_id`, `refunded_funder`, `to_provider`, `fee`, `to_funder` |
+| `voucher_created` | `funder`, `provider`, `beneficiary_ref` | `voucher_id`, `service_code`, `amount`, `created_at`, `expires_at`, `funding_event_id` |
+| `voucher_claimed` | `provider` | `voucher_id`, `claimed_at`, `service_code`, `amount`, `funding_event_id` |
+| `voucher_declined` | `provider` | `voucher_id`, `reason_code`, `service_code`, `amount`, `funding_event_id` |
+| `voucher_attested` | `attester` | `voucher_id`, `attested_at`, `dispute_deadline`, `service_code`, `amount`, `remaining_today`, `funding_event_id` |
+| `voucher_disputed` | `funder` | `voucher_id`, `reason_code`, `service_code`, `amount`, `funding_event_id` |
+| `dispute_responded` | `provider` | `voucher_id`, `response_code`, `funding_event_id` |
+| `voucher_settled` | `provider` | `voucher_id`, `net`, `fee`, `service_code`, `amount`, `attester_share`, `funding_event_id` |
+| `voucher_refunded` | `funder` | `voucher_id`, `amount`, `service_code`, `funding_event_id` |
+| `voucher_amount_reduced` | `funder` | `voucher_id`, `service_code`, `previous_amount`, `amount`, `refunded`, `funding_event_id` |
+| `voucher_redirected` | `funder`, `new_provider` | `voucher_id`, `previous_provider`, `service_code`, `funding_event_id` |
+| `voucher_reassigned` | `funder` | `voucher_id`, `old_ref`, `new_ref`, `funding_event_id` |
+| `dispute_resolved` | `admin` | `voucher_id`, `refunded_funder`, `to_provider`, `fee`, `to_funder`, `funding_event_id` |
 | `attestation_cap_changed` | `admin` | `cap` |
 | `dispute_window_bounds_changed` | `admin` | `min`, `max` |
 | `escrow_cap_changed` | `admin` | `max` |
-| `claim_released` | `provider` | `voucher_id` |
+| `claim_released` | `provider` | `voucher_id`, `funding_event_id` |
 | `dispute_bond_changed` | `admin` | `bps` |
-| `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |
-| `dispute_bond_released` | `funder`, `provider` | `voucher_id`, `returned`, `forfeited` |
+| `dispute_bond_posted` | `funder` | `voucher_id`, `amount`, `funding_event_id` |
+| `dispute_bond_released` | `funder`, `provider` | `voucher_id`, `returned`, `forfeited`, `funding_event_id` |
 | `presence_threshold_changed` | `admin` | `threshold` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
@@ -1162,7 +1164,8 @@ and attaches to the GitHub release:
 
 - `sci_registry.wasm`, `sci_voucher.wasm`, `sci_receipt.wasm`, `sci_faucet.wasm` — the optimised contracts,
 - `sci_registry.json`, `sci_voucher.json`, `sci_receipt.json`, `sci_faucet.json` — each contract's interface spec, exported from the released wasm with `stellar contract info interface --wasm <file> --output json`. It is the same interface the host exposes, so bindings can be generated and a deployment checked without building or downloading the wasm. `scripts/export-specs.sh` does the export and rewrites `SHA256SUMS` to cover the specs,
-- `SHA256SUMS` — the SHA-256 of every file, wasm and specs,
+- `sci_<contract>.cdx.json` — a [CycloneDX](https://cyclonedx.org) SBOM per contract: every crate, version, licence and checksum resolved for its wasm, without test dependencies. `scripts/generate-sbom.sh` writes them, and the `sbom` CI job runs the same script on every pull request,
+- `SHA256SUMS` — the SHA-256 of every file: wasm, specs and SBOMs,
 - release notes that explain how to compare the hash with a deployed contract.
 
 Comparing a deployed contract with a release is one command:
