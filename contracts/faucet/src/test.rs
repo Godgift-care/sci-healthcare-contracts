@@ -699,7 +699,7 @@ fn find_section_end(section: &str) -> usize {
 // The matrix above proves who each function demands. These prove the other
 // half: nobody else gets through, and no function is missing from the matrix.
 
-#[path = "../../common/testing/negative_auth.rs"]
+#[path = "../../common/tests/support/negative_auth.rs"]
 mod negative_auth;
 
 /// Functions where the caller acts only on a record keyed by their own address.
