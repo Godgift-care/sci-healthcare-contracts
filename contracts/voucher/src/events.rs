@@ -5,7 +5,7 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
 
 #[contractevent]
@@ -45,6 +45,16 @@ pub struct VoucherClaimed {
     pub amount: i128,
 }
 
+/// A clinic gave back a claim, typically because the patient did not attend.
+/// The voucher is `Funded` again.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherDeclined {
@@ -82,6 +92,40 @@ pub struct VoucherDisputed {
     /// Appended, after the original fields; see `VoucherClaimed`.
     pub service_code: u32,
     pub amount: i128,
+}
+
+/// The admin changed the bond a funder posts to dispute. `bps` is 0 when
+/// disputing is free.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondChanged {
+    #[topic]
+    pub admin: Address,
+    pub bps: u32,
+}
+
+/// A funder posted a bond with their dispute.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondPosted {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub amount: i128,
+}
+
+/// A dispute ended and its bond was paid out: `returned` to the funder and
+/// `forfeited` to the clinic. The two sum to the bond posted.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondReleased {
+    #[topic]
+    pub funder: Address,
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub returned: i128,
+    pub forfeited: i128,
 }
 
 #[contractevent]

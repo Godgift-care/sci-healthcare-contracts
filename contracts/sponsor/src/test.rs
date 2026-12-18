@@ -151,6 +151,7 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         min_voucher_age_secs: 0,
         eligible_countries: Vec::new(env),
         eligible_service_codes: Vec::new(env),
+        eligible_providers: Vec::new(env),
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -220,6 +221,7 @@ fn rules_are_stored_and_read_back() {
         min_voucher_age_secs: 60,
         eligible_countries: vec![&f.env, String::from_str(&f.env, "NG")],
         eligible_service_codes: vec![&f.env, CONSULT],
+        eligible_providers: Vec::new(&f.env),
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -2100,6 +2102,7 @@ fn stored_type_fixtures_decode_against_current_code() {
         min_voucher_age_secs: 3_600,
         eligible_countries: vec![&env, String::from_str(&env, "NG")],
         eligible_service_codes: vec![&env, CONSULT],
+        eligible_providers: Vec::new(&env),
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -2143,7 +2146,7 @@ fn stored_type_fixtures_decode_against_current_code() {
                 },
             ],
             committed_per_provider: Vec::new(&env),
-        }
+        },
     );
     check_stored_type(
         &env,
@@ -2167,5 +2170,63 @@ fn stored_type_fixtures_decode_against_current_code() {
             service_code: CONSULT,
             matched_at: START_TIME,
         },
+    );
+}
+
+// ----- per-clinic rules -----
+
+#[test]
+fn per_clinic_and_campaign_rules_are_validated() {
+    let f = setup();
+    let refused = |bad: &Rules| {
+        assert_eq!(
+            f.desk.try_set_rules(&f.sponsor, bad),
+            Err(Ok(SponsorError::InvalidRules))
+        );
+    };
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.cap_per_provider = -1;
+    refused(&bad);
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    for _ in 0..21 {
+        bad.eligible_providers.push_back(Address::generate(&f.env));
+    }
+    refused(&bad);
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.starts_at = 2;
+    bad.ends_at = 1;
+    refused(&bad);
+}
+
+#[test]
+fn a_clinic_outside_the_sponsors_list_does_not_qualify() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.eligible_providers = vec![&f.env, Address::generate(&f.env)];
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::ProviderNotEligible))
+    );
+}
+
+#[test]
+fn a_match_over_the_per_clinic_cap_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.cap_per_provider = 1;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::CapExceeded))
     );
 }
