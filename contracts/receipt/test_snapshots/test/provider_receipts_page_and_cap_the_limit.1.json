@@ -7462,30 +7462,6 @@
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                       }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "TotalAmount"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "i128": "600"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "TotalCount"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "u32": 60
-                      }
                     }
                   ]
                 }

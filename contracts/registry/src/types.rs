@@ -142,7 +142,8 @@ pub enum DataKey {
     /// Address of the active provider at `index` in a country's list, in
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
-    Verifier(Address),
+    /// Number of providers in a given status.
+    StatusCount(ProviderStatus),
 }
 
 #[contracterror]
@@ -165,9 +166,17 @@ pub enum RegistryError {
     /// `upsert_service` may lower a listed price at once, but a rise has to
     /// go through `schedule_service_price`.
     PriceIncreaseNeedsNotice = 13,
-    UnknownCategory = 90,
-    CategoryDeprecated = 91,
-    CategoryExists = 92,
+    /// The requested provider status change is not one of the allowed
+    /// transitions, or would leave `Retired`.
+    InvalidTransition = 14,
+    /// A scheduled price of `MAX_PRICE_JUMP` times the current price or more
+    /// needs the explicit `confirm_large_change` flag. Large jumps are almost
+    /// always a typo, and a typo here overcharges every funder that day.
+    LargePriceJumpNeedsConfirmation = 15,
+    /// `set_provider_status` was called with `reason_code` 0. Code 0 means
+    /// "no status change yet" and is only ever written by registration, so a
+    /// real change — above all reinstating a suspended clinic — must say why.
+    MissingReasonCode = 16,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

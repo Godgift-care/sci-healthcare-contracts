@@ -294,7 +294,7 @@
   "ledger": {
     "protocol_version": 29,
     "sequence_number": 0,
-    "timestamp": 1702591999,
+    "timestamp": 1700000000,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -1074,7 +1074,7 @@
                   },
                   "void",
                   {
-                    "u64": "1700000000"
+                    "u32": 0
                   }
                 ]
               }
@@ -1147,14 +1147,6 @@
                             },
                             "val": {
                               "u32": 100
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "max_amount"
-                            },
-                            "val": {
-                              "i128": "1000000000"
                             }
                           },
                           {

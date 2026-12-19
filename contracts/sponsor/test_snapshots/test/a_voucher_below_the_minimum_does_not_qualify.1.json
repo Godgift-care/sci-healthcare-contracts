@@ -270,14 +270,6 @@
                   "map": [
                     {
                       "key": {
-                        "symbol": "cap_per_provider"
-                      },
-                      "val": {
-                        "i128": "0"
-                      }
-                    },
-                    {
-                      "key": {
                         "symbol": "cap_per_voucher"
                       },
                       "val": {
@@ -294,26 +286,10 @@
                     },
                     {
                       "key": {
-                        "symbol": "eligible_providers"
-                      },
-                      "val": {
-                        "vec": []
-                      }
-                    },
-                    {
-                      "key": {
                         "symbol": "eligible_service_codes"
                       },
                       "val": {
                         "vec": []
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "ends_at"
-                      },
-                      "val": {
-                        "u64": "0"
                       }
                     },
                     {
@@ -338,14 +314,6 @@
                       },
                       "val": {
                         "i128": "6000000"
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "starts_at"
-                      },
-                      "val": {
-                        "u64": "0"
                       }
                     }
                   ]
@@ -1304,7 +1272,7 @@
                   },
                   "void",
                   {
-                    "u64": "0"
+                    "u32": 0
                   }
                 ]
               }
@@ -1377,14 +1345,6 @@
                             },
                             "val": {
                               "u32": 100
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "max_amount"
-                            },
-                            "val": {
-                              "i128": "170141183460469231731687303715884105727"
                             }
                           },
                           {
@@ -1525,14 +1485,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "committed_per_provider"
-                    },
-                    "val": {
-                      "vec": []
-                    }
-                  },
-                  {
-                    "key": {
                       "symbol": "deposited"
                     },
                     "val": {
@@ -1563,14 +1515,6 @@
                       "map": [
                         {
                           "key": {
-                            "symbol": "cap_per_provider"
-                          },
-                          "val": {
-                            "i128": "0"
-                          }
-                        },
-                        {
-                          "key": {
                             "symbol": "cap_per_voucher"
                           },
                           "val": {
@@ -1587,26 +1531,10 @@
                         },
                         {
                           "key": {
-                            "symbol": "eligible_providers"
-                          },
-                          "val": {
-                            "vec": []
-                          }
-                        },
-                        {
-                          "key": {
                             "symbol": "eligible_service_codes"
                           },
                           "val": {
                             "vec": []
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "ends_at"
-                          },
-                          "val": {
-                            "u64": "0"
                           }
                         },
                         {
@@ -1631,14 +1559,6 @@
                           },
                           "val": {
                             "i128": "6000000"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "starts_at"
-                          },
-                          "val": {
-                            "u64": "0"
                           }
                         }
                       ]

@@ -9,10 +9,10 @@ use soroban_sdk::{contracterror, contracttype, Address, BytesN};
 ///     │ refund                │ dispute          │ dispute
 ///     │ (expired or           ▼                  ▼
 ///     │  clinic inactive)  Disputed <────────────┘
-///     ▼                       │                       │
+///     ▼                       │
 ///  Refunded  <──── resolve ───┴──── resolve ────> Settled
-///     ▲                       │
-///     └── refund (claimed grace or disputed for 30 days)
+///     ▲
+///     └── refund (claimed, never attested, past expiry + claim grace)
 /// ```
 ///
 /// `Settled` and `Refunded` are terminal.
@@ -49,9 +49,6 @@ pub struct Voucher {
     pub attested_at: u64,
     /// Earliest ledger time at which `settle` may run. Zero until attested.
     pub dispute_deadline: u64,
-    /// Ledger time when `dispute` moved this voucher to `Disputed`. Zero
-    /// until disputed.
-    pub disputed_at: u64,
     /// Attester who confirmed delivery, recorded by `attest`.
     ///
     /// `None` until attestation. Settlement pays this address its share of
@@ -65,8 +62,6 @@ pub struct Voucher {
     /// which is only approximate. Vouchers written before this field existed
     /// decode with `0`, meaning the ledger is unknown.
     pub updated_ledger: u32,
-    /// Clinic's response to a dispute; zero means no response was submitted.
-    pub response_code: u32,
 }
 
 /// Optional terms a funder can attach to a voucher with
@@ -94,9 +89,6 @@ pub struct Config {
     pub receipt_book: Address,
     /// Settlement token. USDC on Stellar in production.
     pub token: Address,
-    /// Maximum amount accepted for one voucher, in the settlement token's
-    /// smallest unit.
-    pub max_amount: i128,
     /// Seconds a funder has to dispute after attestation.
     pub dispute_window: u64,
     /// Protocol fee in basis points. 100 = 1%.
@@ -120,8 +112,6 @@ pub enum DataKey {
     Voucher(u64),
     /// Address nominated by `propose_admin`, awaiting `accept_admin`.
     PendingAdmin,
-    /// The pending voucher amount cap and the earliest time it may be activated.
-    PendingMaxAmount,
     /// Most attestations one attester may make per UTC day. Unset means
     /// `DEFAULT_MAX_ATTESTATIONS_PER_DAY`.
     AttestationCap,
@@ -146,8 +136,6 @@ pub enum DataKey {
     /// Value above which a voucher must carry a presence commitment. Unset
     /// or 0 means no protocol-level requirement.
     PresenceThreshold,
-    /// Contract code / schema version for migrations.
-    StorageVersion,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -223,8 +211,20 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
-    /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
-    AmountAboveMaxPrice = 35,
+    /// This voucher is above the admin-set presence threshold, so it must be
+    /// funded with a `presence_commitment`.
+    PresenceCommitmentRequired = 32,
+    /// The presence threshold cannot be negative.
+    InvalidPresenceThreshold = 33,
+    /// The settlement token moved a different amount than requested: the
+    /// escrow received less (or more) than a funder paid in, or a payout
+    /// debited the escrow or credited the recipient by something other than
+    /// the amount sent. Happens only with a token that charges transfer fees
+    /// or runs hooks; USDC on Stellar never does. The whole call reverts.
+    TokenAmountMismatch = 34,
+    /// The registry price changed between the quote the funder saw and this
+    /// call. Nothing was escrowed; re-quote before signing.
+    PriceChanged = 42,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

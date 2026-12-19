@@ -5,7 +5,6 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
 
 #[contractevent]
@@ -86,15 +85,6 @@ pub struct VoucherDisputed {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeResponded {
-    #[topic]
-    pub provider: Address,
-    pub voucher_id: u64,
-    pub response_code: u32,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherSettled {
     #[topic]
     pub provider: Address,
@@ -149,16 +139,6 @@ pub struct VoucherRedirected {
     pub voucher_id: u64,
     pub previous_provider: Address,
     pub service_code: u32,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherReassigned {
-    #[topic]
-    pub funder: Address,
-    pub voucher_id: u64,
-    pub old_ref: BytesN<32>,
-    pub new_ref: BytesN<32>,
 }
 
 #[contractevent]

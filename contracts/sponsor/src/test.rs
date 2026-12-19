@@ -108,7 +108,6 @@ fn setup() -> Fixture {
         &registry_addr,
         &receipt_addr,
         &token_addr,
-        &i128::MAX,
         &(72 * 60 * 60),
         &100,
         &50,
@@ -151,9 +150,6 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         min_voucher_age_secs: 0,
         eligible_countries: Vec::new(env),
         eligible_service_codes: Vec::new(env),
-        starts_at: 0,
-        ends_at: 0,
-        cap_per_provider: 0,
     }
 }
 
@@ -220,9 +216,6 @@ fn rules_are_stored_and_read_back() {
         min_voucher_age_secs: 60,
         eligible_countries: vec![&f.env, String::from_str(&f.env, "NG")],
         eligible_service_codes: vec![&f.env, CONSULT],
-        starts_at: 0,
-        ends_at: 0,
-        cap_per_provider: 0,
     };
     f.desk.set_rules(&f.sponsor, &rules);
 
@@ -325,35 +318,29 @@ fn a_match_spends_the_budget_and_not_a_penny_more() {
 fn the_cap_limits_what_one_voucher_costs() {
     let f = setup();
     f.desk.deposit(&f.sponsor, &BUDGET);
-    // Ten times the voucher's amount, but only 3_500_000 is allowed (the
-    // voucher contract takes at most 20% above the 3_000_000 price).
+    // Ten times the voucher's amount, but only 4_000_000 is allowed.
     f.desk
-        .set_rules(&f.sponsor, &rules(&f.env, 100_000, 3_500_000));
+        .set_rules(&f.sponsor, &rules(&f.env, 100_000, 4_000_000));
 
     let original = fund(&f);
     let matched = f.desk.match_voucher(&f.sponsor, &original);
 
     let summary = f.voucher.voucher_summary(&matched).unwrap();
-    assert_eq!(summary.4, 3_500_000, "the match is capped");
-    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 3_500_000);
+    assert_eq!(summary.4, 4_000_000, "the match is capped");
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 4_000_000);
 }
 
 #[test]
 fn the_ratio_decides_how_much_is_added() {
     let f = setup();
     f.desk.deposit(&f.sponsor, &BUDGET);
-    // 1.2 to 1: the most the voucher contract accepts above the price.
-    f.desk.set_rules(&f.sponsor, &rules(&f.env, 12_000, CAP));
+    f.desk.set_rules(&f.sponsor, &rules(&f.env, 20_000, CAP));
 
     let original = fund(&f);
     let matched = f.desk.match_voucher(&f.sponsor, &original);
 
     let summary = f.voucher.voucher_summary(&matched).unwrap();
-    assert_eq!(
-        summary.4,
-        CONSULT_PRICE * 6 / 5,
-        "1.2 times the funded amount"
-    );
+    assert_eq!(summary.4, 2 * CONSULT_PRICE, "twice the funded amount");
 }
 
 #[test]
@@ -769,7 +756,7 @@ fn a_refunded_match_gives_the_budget_back() {
 
     // The books are only up to date once they are reconciled.
     f.desk.reconcile_sponsor(&f.sponsor);
-    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET + CONSULT_PRICE);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET);
     let account = f.desk.get_sponsor(&f.sponsor);
     assert_eq!(account.refunded, CONSULT_PRICE);
     assert!(account.open_matches.is_empty());
@@ -1526,8 +1513,6 @@ fn rules_set_event_snapshot() {
             "cap_per_voucher",
             "min_voucher_amount",
             "min_voucher_age_secs",
-            "starts_at",
-            "ends_at",
         ],
     );
     assert_eq!(field_u32(&e, "match_bps"), ONE_FOR_ONE);
@@ -1817,7 +1802,6 @@ fn a_budget_counter_that_would_overflow_is_refused() {
         &registry_addr,
         &receipt_addr,
         &token_addr,
-        &i128::MAX,
         &(72 * 60 * 60),
         &100,
         &50,
@@ -2100,9 +2084,6 @@ fn stored_type_fixtures_decode_against_current_code() {
         min_voucher_age_secs: 3_600,
         eligible_countries: vec![&env, String::from_str(&env, "NG")],
         eligible_service_codes: vec![&env, CONSULT],
-        starts_at: 0,
-        ends_at: 0,
-        cap_per_provider: 0,
     };
 
     check_stored_type(
@@ -2142,8 +2123,7 @@ fn stored_type_fixtures_decode_against_current_code() {
                     amount: CONSULT_PRICE,
                 },
             ],
-            committed_per_provider: Vec::new(&env),
-        }
+        },
     );
     check_stored_type(
         &env,
