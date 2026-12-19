@@ -166,16 +166,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "schedule_max_amount",
+              "function_name": "set_escrow_cap_warn_bps",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "i128": "60000000"
-                },
-                {
-                  "u64": "1700086400"
+                  "u32": 8000
                 }
               ]
             }
@@ -929,19 +926,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "PendingMaxAmount"
+                            "symbol": "EscrowCapWarnBps"
                           }
                         ]
                       },
                       "val": {
-                        "vec": [
-                          {
-                            "i128": "60000000"
-                          },
-                          {
-                            "u64": "1700086400"
-                          }
-                        ]
+                        "u32": 8000
                       }
                     }
                   ]
@@ -1200,5 +1190,38 @@
       }
     ]
   },
-  "events": []
+  "events": [
+    {
+      "event": {
+        "ext": "v0",
+        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
+        "type": "contract",
+        "body": {
+          "v0": {
+            "topics": [
+              {
+                "symbol": "escrow_cap_warn_bps_changed"
+              },
+              {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+              }
+            ],
+            "data": {
+              "map": [
+                {
+                  "key": {
+                    "symbol": "bps"
+                  },
+                  "val": {
+                    "u32": 8000
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "failed_call": false
+    }
+  ]
 }

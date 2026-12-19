@@ -159,6 +159,18 @@ pub enum DataKey {
     /// Value above which a voucher must carry a presence commitment. Unset
     /// or 0 means no protocol-level requirement.
     PresenceThreshold,
+    /// Fraction of `EscrowCap`, in basis points, at which a clinic crossing
+    /// it fires `EscrowCapWarning`. Unset or 0 disables the warning.
+    EscrowCapWarnBps,
+    /// Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so
+    /// the warning fires once per crossing instead of on every funding call
+    /// while it stays above the threshold.
+    ExposureWarned(Address),
+    /// Running `(count, total amount)` of every voucher currently in this
+    /// status. One entry per `VoucherStatus` variant, maintained incrementally
+    /// on every status transition, so an indexer can cross-check its own
+    /// projection cheaply instead of only trusting a full event replay.
+    StatusTotals(VoucherStatus),
     /// Contract code / schema version for migrations.
     StorageVersion,
 }
@@ -173,6 +185,17 @@ pub enum DataKey {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Exposure {
     pub vouchers: u32,
+    pub value: i128,
+}
+
+/// Aggregate count and total amount of every voucher currently in `status`.
+/// Returned by `voucher_totals_by_status`, one entry per `VoucherStatus`
+/// variant, so an indexer can reconcile its own event-scan projection against
+/// a cheap on-chain read instead of only trusting a full replay.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StatusTotals {
+    pub count: u32,
     pub value: i128,
 }
 
@@ -272,6 +295,8 @@ pub enum VoucherError {
     InvalidCoFunderAmount = 50,
     /// The co-funder is the same address as the funder, or the provider.
     InvalidCoFunder = 51,
+    /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
+    InvalidEscrowCapWarnBps = 52,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
