@@ -29,6 +29,19 @@ pub(crate) fn read_pending_admin(env: &Env) -> Option<Address> {
     common::read_pending_admin(env, &DataKey::PendingAdmin)
 }
 
+pub(crate) fn read_expiry_warning_window(env: &Env, default: u64) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ExpiryWarningWindow)
+        .unwrap_or(default)
+}
+
+pub(crate) fn write_expiry_warning_window(env: &Env, window: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ExpiryWarningWindow, &window);
+}
+
 pub(crate) fn read_provider(env: &Env, addr: &Address) -> Result<Provider, RegistryError> {
     let key = DataKey::Provider(addr.clone());
     let provider: Provider = env

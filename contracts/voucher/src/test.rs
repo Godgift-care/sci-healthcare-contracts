@@ -2993,6 +2993,7 @@ fn attest_event_snapshot_carries_service_and_amount() {
             "amount",
             "attested_at",
             "dispute_deadline",
+            "outcome_code",
             "remaining_today",
             "service_code",
             "voucher_id",
@@ -5630,4 +5631,173 @@ fn invalid_or_missing_max_amount_changes_are_rejected() {
 
     let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
     assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
+}
+
+// ----- structured clinical outcome on attestation (#401) -----
+
+#[test]
+fn attest_with_outcome_records_a_valid_code_and_emits_it() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    f.voucher
+        .attest_with_outcome(&f.attester, &id, &crate::OUTCOME_TREATED);
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.status, VoucherStatus::Attested);
+    assert_eq!(v.outcome_code, crate::OUTCOME_TREATED);
+}
+
+#[test]
+fn attest_with_outcome_rejects_a_code_outside_the_allowed_set() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    let err = f
+        .voucher
+        .try_attest_with_outcome(&f.attester, &id, &99u32)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidOutcomeCode);
+
+    // The voucher is unchanged: still claimed, no outcome recorded.
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.status, VoucherStatus::Claimed);
+    assert_eq!(v.outcome_code, crate::OUTCOME_UNSPECIFIED);
+}
+
+#[test]
+fn plain_attest_leaves_the_outcome_unspecified() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+
+    assert_eq!(
+        f.voucher.get_voucher(&id).outcome_code,
+        crate::OUTCOME_UNSPECIFIED
+    );
+}
+
+// ----- co-funding an unclaimed voucher (#398) -----
+
+#[test]
+fn co_funder_tops_up_an_unclaimed_voucher() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let top_up = 3_000_000i128;
+    f.voucher.add_co_funder(&co_funder, &id, &top_up);
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.amount, CONSULT_PRICE + top_up);
+    assert_eq!(v.co_funder, Some(co_funder));
+    assert_eq!(v.co_funder_share, top_up);
+    assert_escrow(&f, CONSULT_PRICE + top_up);
+}
+
+#[test]
+fn a_second_co_funder_is_rejected() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder_a = Address::generate(&f.env);
+    let co_funder_b = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder_a, &50_000_000i128);
+    f.token.transfer(&f.funder, &co_funder_b, &50_000_000i128);
+
+    f.voucher.add_co_funder(&co_funder_a, &id, &5_000_000i128);
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder_b, &id, &5_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::CoFunderAlreadySet);
+}
+
+#[test]
+fn co_funder_cannot_be_the_funder_or_the_provider() {
+    let f = setup();
+    let id = fund(&f);
+
+    let as_funder = f
+        .voucher
+        .try_add_co_funder(&f.funder, &id, &1_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(as_funder, VoucherError::InvalidCoFunder);
+
+    let as_provider = f
+        .voucher
+        .try_add_co_funder(&f.provider, &id, &1_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(as_provider, VoucherError::InvalidCoFunder);
+}
+
+#[test]
+fn co_funder_cannot_top_up_a_claimed_voucher() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &1_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidStatus);
+}
+
+#[test]
+fn refund_splits_proportionally_between_funder_and_co_funder() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+    let top_up = 3_000_000i128;
+    f.voucher.add_co_funder(&co_funder, &id, &top_up);
+
+    let funder_before = f.token.balance(&f.funder);
+    let co_funder_before = f.token.balance(&co_funder);
+
+    advance(&f.env, 31 * 24 * 60 * 60);
+    f.voucher.refund(&id);
+
+    assert_eq!(f.token.balance(&f.funder), funder_before + CONSULT_PRICE);
+    assert_eq!(f.token.balance(&co_funder), co_funder_before + top_up);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn settlement_pays_the_clinic_the_combined_amount() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+    let top_up = 3_000_000i128;
+    f.voucher.add_co_funder(&co_funder, &id, &top_up);
+
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+
+    let provider_before = f.token.balance(&f.provider);
+    f.voucher.settle(&id);
+
+    let total = CONSULT_PRICE + top_up;
+    let fee = total * (FEE_BPS as i128) / 10_000;
+    let net = total - fee;
+    assert_eq!(f.token.balance(&f.provider), provider_before + net);
+    assert_escrow(&f, 0);
 }
