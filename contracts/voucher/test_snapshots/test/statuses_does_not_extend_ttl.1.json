@@ -588,6 +588,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "region"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -946,6 +952,9 @@
                     "u32": 0
                   },
                   {
+                    "u64": "0"
+                  },
+                  {
                     "u32": 0
                   }
                 ]
@@ -1023,6 +1032,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "max_amount"
+                            },
+                            "val": {
+                              "i128": "1000000000"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "receipt_book"
                             },
                             "val": {
@@ -1070,6 +1087,18 @@
                       },
                       "val": {
                         "i128": "30000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "UpgradeAuthority"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]

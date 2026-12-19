@@ -5,7 +5,6 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN, String};
 
 use crate::types::{ProviderCategory, ProviderStatus};
@@ -34,6 +33,15 @@ pub struct ProviderUpdated {
     pub owner: Address,
     pub name: String,
     pub country: String,
+}
+
+/// Emitted by `set_region`. `region` is empty when the provider cleared it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegionChanged {
+    #[topic]
+    pub provider: Address,
+    pub region: String,
 }
 
 #[contractevent]
@@ -138,18 +146,4 @@ pub struct VerifierAdded {
 pub struct VerifierRemoved {
     #[topic]
     pub verifier: Address,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdminProposed {
-    #[topic]
-    pub admin: Address,
-    pub pending_admin: Address,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdminChanged {
-    pub new_admin: Address,
 }

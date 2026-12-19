@@ -27,6 +27,28 @@ pub enum VoucherStatus {
     Refunded = 5,
 }
 
+/// The next step the protocol expects for a voucher, as returned by
+/// `next_action`. New variants are added, never renumbered.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextAction {
+    /// The provider should `claim` it before the deadline, or the funder
+    /// may `refund` it once that deadline passes.
+    Claim = 0,
+    /// A registry attester should `attest` delivery before the deadline, or
+    /// the funder may `refund` it once that deadline passes. The provider's
+    /// own `release_claim` is also valid at this stage, with no deadline.
+    Attest = 1,
+    /// Anyone may `settle` it from the deadline onward; the funder may
+    /// `dispute` it before then.
+    Settle = 2,
+    /// The admin should `resolve_dispute` (or `resolve_split`) before the
+    /// deadline, or the funder may `refund` it once that deadline passes.
+    ResolveDispute = 3,
+    /// Terminal: `Settled` or `Refunded`. Nothing more happens.
+    None = 4,
+}
+
 /// An escrowed commitment to pay one provider for one service.
 ///
 /// The funder is whoever paid — the patient themselves, or a family member
@@ -148,6 +170,13 @@ pub enum DataKey {
     PresenceThreshold,
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// Address that may call `upgrade`, distinct from `Config.admin`. Set at
+    /// `initialize` to the initial admin, then moved independently via
+    /// `propose_upgrade_authority` / `accept_upgrade_authority`.
+    UpgradeAuthority,
+    /// Address nominated by `propose_upgrade_authority`, awaiting
+    /// `accept_upgrade_authority`.
+    PendingUpgradeAuthority,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -225,6 +254,30 @@ pub enum VoucherError {
     InvalidDisputeWindow = 31,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
+    /// A configured maximum voucher amount was zero or negative.
+    InvalidMaxAmount = 36,
+    /// A scheduled maximum-amount change gave less than the required notice.
+    MaxAmountNoticeTooShort = 37,
+    /// `apply_max_amount` ran with no maximum-amount change pending.
+    NoPendingMaxAmount = 38,
+    /// A pending maximum-amount change has not yet reached its effective time.
+    MaxAmountChangeNotReady = 39,
+    /// The clinic already responded to this dispute; a dispute is answered once.
+    DisputeAlreadyResponded = 40,
+    /// A dispute response code was zero; zero means "no response".
+    InvalidResponseCode = 41,
+    /// A voucher was funded by the clinic that would be paid for it.
+    SelfFunded = 42,
+    /// The service requires a presence commitment that was not supplied.
+    PresenceCommitmentRequired = 43,
+    /// The funded amount is above the configured maximum voucher amount.
+    AmountExceedsMax = 44,
+    /// The listed service price changed between funding and settlement.
+    PriceChanged = 45,
+    /// A token transfer moved a different amount than the contract expected.
+    TokenAmountMismatch = 46,
+    /// A configured presence-commitment threshold was negative.
+    InvalidPresenceThreshold = 47,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

@@ -166,13 +166,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_max_escrow_per_provider",
+              "function_name": "set_dispute_window_bounds",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "i128": "30000000"
+                  "u64": "60"
+                },
+                {
+                  "u64": "3600"
                 }
               ]
             }
@@ -550,6 +553,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "region"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -836,7 +845,7 @@
                               "symbol": "admin"
                             },
                             "val": {
-                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                             }
                           },
                           {
@@ -910,12 +919,31 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "EscrowCap"
+                            "symbol": "DisputeWindowBounds"
                           }
                         ]
                       },
                       "val": {
-                        "i128": "30000000"
+                        "vec": [
+                          {
+                            "u64": "60"
+                          },
+                          {
+                            "u64": "3600"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "UpgradeAuthority"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]
@@ -974,26 +1002,6 @@
           "ext": "v0"
         },
         "live_until": 518400
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N",
-              "key": {
-                "ledger_key_nonce": {
-                  "nonce": "6277191135259896685"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
       },
       {
         "entry": {
@@ -1204,7 +1212,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "escrow_cap_changed"
+                "symbol": "dispute_window_bounds_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1217,7 +1225,15 @@
                     "symbol": "max"
                   },
                   "val": {
-                    "i128": "30000000"
+                    "u64": "3600"
+                  }
+                },
+                {
+                  "key": {
+                    "symbol": "min"
+                  },
+                  "val": {
+                    "u64": "60"
                   }
                 }
               ]

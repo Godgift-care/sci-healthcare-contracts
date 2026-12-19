@@ -14,6 +14,23 @@ pub struct Initialized {
     pub admin: Address,
 }
 
+/// Emitted when the upgrade authority nominates a successor. The nominee
+/// must call `accept_upgrade_authority` to complete the handover.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpgradeAuthorityProposed {
+    #[topic]
+    pub upgrade_authority: Address,
+    pub pending_upgrade_authority: Address,
+}
+
+/// Emitted when the nominee accepts and becomes the upgrade authority.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpgradeAuthorityChanged {
+    pub new_upgrade_authority: Address,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherCreated {
@@ -54,6 +71,16 @@ pub struct VoucherDeclined {
     pub reason_code: u32,
     pub service_code: u32,
     pub amount: i128,
+}
+
+/// A provider gave up a claim on a voucher whose patient never attended,
+/// returning it to `Funded` so it can be reclaimed or refunded.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
 }
 
 #[contractevent]

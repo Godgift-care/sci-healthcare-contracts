@@ -52,21 +52,25 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
+    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
+    DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
+    PresenceThresholdChanged, UpgradeAuthorityChanged, UpgradeAuthorityProposed,
     VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCreated, VoucherDeclined,
     VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
-pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
+pub use types::{
+    Config, DataKey, Exposure, NextAction, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+};
 
 use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_window_bounds,
     read_escrow_cap, read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_voucher, write_attestation_cap, write_attestations, write_config,
-    write_dispute_window_bounds, write_escrow_cap, write_exposure, write_options,
-    write_pending_max_amount, write_voucher,
+    read_presence_threshold, read_voucher, read_voucher_without_extend, write_attestation_cap,
+    write_attestations, write_config, write_dispute_window_bounds, write_escrow_cap,
+    write_exposure, write_options, write_pending_max_amount, write_presence_threshold,
+    write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -159,6 +163,10 @@ impl VoucherEscrow {
                 fee_account,
             },
         );
+        // The upgrade authority starts equal to the admin, then moves
+        // independently via `propose_upgrade_authority` /
+        // `accept_upgrade_authority` — see issue #406.
+        common::write_admin(&env, &DataKey::UpgradeAuthority, &admin);
         extend_instance(&env);
         Initialized { admin }.publish(&env);
         Ok(())
@@ -512,6 +520,59 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Lets the provider give up a claim on a voucher whose patient never
+    /// attended, returning it to `Funded` so the funder can reclaim or refund.
+    ///
+    /// Only the voucher's own provider may release it (`NotAuthorized`), and
+    /// only while it is `Claimed` (`InvalidStatus`): once an attester has
+    /// confirmed delivery there is a real payout to make, and a never-claimed
+    /// or already-settled voucher has nothing to release. No money moves — the
+    /// amount stays in escrow against the funder's voucher.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        provider.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        write_voucher(&env, &mut voucher);
+
+        ClaimReleased {
+            provider,
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets the value above which a voucher must carry a presence commitment.
+    ///
+    /// `threshold` must not be negative (`InvalidPresenceThreshold`), and `0`
+    /// disables the protocol-level requirement. Vouchers already funded are
+    /// unaffected; the check applies when a voucher is created.
+    pub fn set_presence_threshold(
+        env: Env,
+        admin: Address,
+        threshold: i128,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if threshold < 0 {
+            return Err(VoucherError::InvalidPresenceThreshold);
+        }
+
+        write_presence_threshold(&env, threshold);
+        extend_instance(&env);
+        PresenceThresholdChanged { admin, threshold }.publish(&env);
+        Ok(())
+    }
+
     /// Attests that the service was delivered, opening the dispute window.
     ///
     /// Only a registry attester may call this — deliberately *not* the
@@ -601,7 +662,7 @@ impl VoucherEscrow {
 
         voucher.status = VoucherStatus::Disputed;
         voucher.disputed_at = now;
-        write_voucher(&env, &voucher);
+        write_voucher(&env, &mut voucher);
 
         VoucherDisputed {
             funder,
@@ -991,6 +1052,48 @@ impl VoucherEscrow {
         Self::refundable_at_for(&env, &config, &voucher)
     }
 
+    /// The next step this protocol expects for a voucher, and the ledger
+    /// time by which it must happen — so a client can show what to do next
+    /// without inferring it from `status` and the timestamp fields itself.
+    ///
+    /// Matches the lifecycle in `VoucherStatus`'s docs exactly:
+    /// - `Funded` → `Claim` by `expires_at`.
+    /// - `Claimed` → `Attest` by `expires_at + CLAIM_GRACE_SECS` (the
+    ///   provider's own `release_claim` is also valid here, with no deadline).
+    /// - `Attested` → `Settle` by `dispute_deadline` (the funder's `dispute`
+    ///   is also valid here, before that deadline).
+    /// - `Disputed` → `ResolveDispute` by `disputed_at + DISPUTE_RESOLUTION_SECS`.
+    /// - `Settled` or `Refunded` → `None`, deadline `0`: terminal, nothing
+    ///   more happens.
+    ///
+    /// Once a deadline passes, `refund` becomes the alternative action for
+    /// every non-terminal status above; this view reports the forward-moving
+    /// action due first, not that fallback.
+    ///
+    /// A view: it never bumps the voucher's TTL, like `statuses`.
+    pub fn next_action(env: Env, voucher_id: u64) -> Result<(NextAction, u64), VoucherError> {
+        let voucher = read_voucher_without_extend(&env, voucher_id)?;
+        match voucher.status {
+            VoucherStatus::Funded => Ok((NextAction::Claim, voucher.expires_at)),
+            VoucherStatus::Claimed => {
+                let deadline = voucher
+                    .expires_at
+                    .checked_add(CLAIM_GRACE_SECS)
+                    .ok_or(VoucherError::MathOverflow)?;
+                Ok((NextAction::Attest, deadline))
+            }
+            VoucherStatus::Attested => Ok((NextAction::Settle, voucher.dispute_deadline)),
+            VoucherStatus::Disputed => {
+                let deadline = voucher
+                    .disputed_at
+                    .checked_add(DISPUTE_RESOLUTION_SECS)
+                    .ok_or(VoucherError::MathOverflow)?;
+                Ok((NextAction::ResolveDispute, deadline))
+            }
+            VoucherStatus::Settled | VoucherStatus::Refunded => Ok((NextAction::None, 0)),
+        }
+    }
+
     pub fn get_voucher(env: Env, voucher_id: u64) -> Result<Voucher, VoucherError> {
         read_voucher(&env, voucher_id)
     }
@@ -1081,20 +1184,77 @@ impl VoucherEscrow {
             .unwrap_or(0)
     }
 
-    /// Upgrades the contract's Wasm byte-code in place. Admin only.
+    /// Upgrades the contract's Wasm byte-code in place. Requires the
+    /// upgrade authority, not the operational `admin` — see issue #406.
     pub fn upgrade(
         env: Env,
-        admin: Address,
+        upgrade_authority: Address,
         new_wasm_hash: BytesN<32>,
     ) -> Result<(), VoucherError> {
-        let config = read_config(&env)?;
-        common::require_admin(&config.admin, &admin)?;
+        let stored = common::read_admin(&env, &DataKey::UpgradeAuthority)
+            .ok_or(VoucherError::NotAuthorized)?;
+        common::require_admin(&stored, &upgrade_authority)?;
         #[allow(deprecated)]
         env.deployer()
             .update_current_contract_wasm(new_wasm_hash.clone());
         extend_instance(&env);
         events::Upgraded { new_wasm_hash }.publish(&env);
         Ok(())
+    }
+
+    /// Nominates a new upgrade authority, distinct from the operational
+    /// `admin`. Takes effect only once they accept. See issue #406: the
+    /// admin that runs day-to-day operations should not also hold upgrade
+    /// power, so `upgrade` checks this authority, never `Config.admin`.
+    pub fn propose_upgrade_authority(
+        env: Env,
+        upgrade_authority: Address,
+        new_upgrade_authority: Address,
+    ) -> Result<(), VoucherError> {
+        let stored = common::read_admin(&env, &DataKey::UpgradeAuthority)
+            .ok_or(VoucherError::NotAuthorized)?;
+        common::require_admin(&stored, &upgrade_authority)?;
+
+        common::propose_admin(
+            &env,
+            &DataKey::PendingUpgradeAuthority,
+            &new_upgrade_authority,
+        );
+        UpgradeAuthorityProposed {
+            upgrade_authority,
+            pending_upgrade_authority: new_upgrade_authority,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The nominated address accepts and becomes the upgrade authority.
+    pub fn accept_upgrade_authority(
+        env: Env,
+        new_upgrade_authority: Address,
+    ) -> Result<(), VoucherError> {
+        let new_upgrade_authority = common::take_pending_admin(
+            &env,
+            &DataKey::PendingUpgradeAuthority,
+            &new_upgrade_authority,
+        )?;
+        common::write_admin(&env, &DataKey::UpgradeAuthority, &new_upgrade_authority);
+        UpgradeAuthorityChanged {
+            new_upgrade_authority,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The address currently allowed to call `upgrade`, or `None` before
+    /// `initialize` has run.
+    pub fn get_upgrade_authority(env: Env) -> Option<Address> {
+        common::read_admin(&env, &DataKey::UpgradeAuthority)
+    }
+
+    /// The nominee awaiting `accept_upgrade_authority`, if any.
+    pub fn get_pending_upgrade_authority(env: Env) -> Option<Address> {
+        common::read_pending_admin(&env, &DataKey::PendingUpgradeAuthority)
     }
 
     /// Migrates the contract storage layout after an upgrade. Admin only.
@@ -1460,6 +1620,35 @@ impl VoucherEscrow {
             Some(moved) if moved == amount => Ok(()),
             _ => Err(VoucherError::TokenAmountMismatch),
         }
+    }
+
+    /// Records a receipt in the receipt book for care that was paid for.
+    ///
+    /// `amount` is the portion of the voucher that reached the provider for
+    /// delivered care: the whole voucher at settlement, or the provider's
+    /// share of a redirect. The fee is the protocol fee on that amount and the
+    /// net is what the clinic keeps, so the receipt's `fee + net` always
+    /// equals `amount`. The voucher contract is the receipt book's sole
+    /// minter; it authorises this sub-call on its own behalf.
+    fn mint_receipt(
+        env: &Env,
+        config: &Config,
+        voucher: &Voucher,
+        amount: i128,
+    ) -> Result<(), VoucherError> {
+        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let net = amount - fee;
+        ReceiptClient::new(env, &config.receipt_book).mint(
+            &env.current_contract_address(),
+            &voucher.id,
+            &voucher.beneficiary_ref,
+            &voucher.provider,
+            &voucher.service_code,
+            &amount,
+            &fee,
+            &net,
+        );
+        Ok(())
     }
 
     /// Pays the provider, splits the fee between the attester and the fee
