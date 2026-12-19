@@ -42,7 +42,6 @@ while [ $# -gt 0 ]; do
     -*) printf 'error: unknown option %s\n' "$1" >&2; exit 2 ;;
     *) printf 'error: unexpected argument %s\n' "$1" >&2; exit 2 ;;
   esac
-  shift
 done
 
 TMP="$(mktemp -d)"

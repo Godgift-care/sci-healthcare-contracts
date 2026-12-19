@@ -53,6 +53,7 @@ NETWORK="${NETWORK:-testnet}"
 
 ADMIN="${ADMIN:-sci-admin}"
 ISSUER="${ISSUER:-sci-issuer}"
+SPONSOR="${SPONSOR:-sci-sponsor}"
 DISPUTE_WINDOW="${DISPUTE_WINDOW:-259200}"   # 72 hours, in seconds
 FEE_BPS="${FEE_BPS:-100}"                    # 1%
 ATTESTER_SHARE_BPS="${ATTESTER_SHARE_BPS:-50}" # half the fee, in bps of the amount
@@ -95,6 +96,7 @@ run_quiet_or_already_deployed() {
 capture() {
   local var="$1"
   shift
+  # shellcheck disable=SC2016 # literal $(...) is the point: it previews the command, not expands it
   printf '+ %s="$(%s)"\n' "$var" "$(quote_cmd "$@")"
   if [ "$DRY_RUN" -eq 1 ]; then
     printf -v "$var" '<%s>' "$var"
