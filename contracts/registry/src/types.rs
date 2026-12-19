@@ -66,6 +66,13 @@ pub struct Provider {
     pub category: ProviderCategory,
     /// Hash of the verification evidence bundle (e.g. licence, inspection report).
     pub verification_evidence: Option<BytesN<32>>,
+    /// Coarse location, as a geohash prefix (e.g. "ss0y" for a corner of
+    /// Lagos) rather than exact coordinates: precise enough to find nearby
+    /// care, not precise enough to re-identify a patient's home. Optional —
+    /// a provider that never sets one is matched by country alone. Set with
+    /// `set_region`, never by `register_provider`, so a client that does not
+    /// yet collect it is unaffected.
+    pub region: Option<String>,
 }
 
 /// Category of a care provider in the registry.
@@ -211,6 +218,9 @@ pub enum RegistryError {
     TokenAmountMismatch = 19,
     /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
+    /// A region is empty, longer than `MAX_REGION_LEN`, or contains a
+    /// character outside the geohash base32 alphabet.
+    InvalidRegion = 21,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,

@@ -28,8 +28,8 @@ use soroban_sdk::{contract, contractimpl, contracttype, token, Address, BytesN, 
 pub use events::{
     AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, Initialized,
     ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
-    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted,
-    VerificationEvidenceSet, VerifierAdded, VerifierRemoved,
+    RegionChanged, ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved,
+    ServiceUpserted, VerificationEvidenceSet, VerifierAdded, VerifierRemoved,
 };
 use types::CategoryKey;
 pub use types::{
@@ -53,6 +53,16 @@ pub const MAX_NAME_LEN: u32 = 64;
 
 /// Maximum length of a service label in characters.
 pub const MAX_LABEL_LEN: u32 = 48;
+
+/// Longest geohash prefix a region may carry. 12 characters of geohash is
+/// already sub-metre precision, far finer than this coarse field is meant
+/// for; the cap exists to bound storage, not to express a target precision.
+pub const MAX_REGION_LEN: u32 = 12;
+
+/// The geohash base32 alphabet (lowercase, excludes `a`, `i`, `l`, `o` to
+/// avoid confusion with `0`/`1`). A region outside this alphabet is
+/// rejected: it would not be a valid geohash prefix at all.
+const GEOHASH_ALPHABET: &[u8] = b"0123456789bcdefghjkmnpqrstuvwxyz";
 
 /// Most providers one `list_providers` call may return.
 pub use storage::MAX_PROVIDERS_PAGE;
@@ -181,6 +191,7 @@ impl Registry {
             reason_code: 0,
             category,
             verification_evidence: None,
+            region: None,
         };
         write_provider(&env, &owner, &provider);
         extend_instance(&env);
@@ -936,6 +947,68 @@ impl Registry {
         list_providers_by_country(&env, &country, start, limit)
     }
 
+    /// Sets, or clears with `None`, a provider's coarse region.
+    ///
+    /// Callable by the provider's own owner only. A `Some` region must be
+    /// 1–`MAX_REGION_LEN` characters from the geohash base32 alphabet
+    /// (`InvalidRegion` otherwise); the shape is checked here, the off-chain
+    /// app is responsible for the region being a real geohash prefix of
+    /// wherever the clinic actually is.
+    pub fn set_region(
+        env: Env,
+        owner: Address,
+        region: Option<String>,
+    ) -> Result<(), RegistryError> {
+        owner.require_auth();
+
+        if let Some(r) = &region {
+            if !is_valid_region(r) {
+                return Err(RegistryError::InvalidRegion);
+            }
+        }
+
+        let mut provider = read_provider(&env, &owner)?;
+        provider.region = region.clone();
+        write_provider(&env, &owner, &provider);
+        extend_instance(&env);
+
+        RegionChanged {
+            provider: owner,
+            region: region.unwrap_or_else(|| String::from_str(&env, "")),
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// A provider's region, or `None` if it never set one.
+    pub fn get_region(env: Env, provider_addr: Address) -> Option<String> {
+        read_provider(&env, &provider_addr).ok()?.region
+    }
+
+    /// The subset of `Active` providers in a country whose region starts
+    /// with `region_prefix`, paged by `start` and `limit` over the same
+    /// per-country index `providers_in` uses — so this costs the same as
+    /// `providers_in` plus an in-memory filter, not a second on-chain index.
+    /// A provider that never set a region never matches a non-empty prefix.
+    pub fn providers_in_region(
+        env: Env,
+        country: String,
+        region_prefix: String,
+        start: u32,
+        limit: u32,
+    ) -> Vec<Provider> {
+        let page = list_providers_by_country(&env, &country, start, limit);
+        let mut out = Vec::new(&env);
+        for provider in page.iter() {
+            if let Some(region) = &provider.region {
+                if region_has_prefix(region, &region_prefix) {
+                    out.push_back(provider);
+                }
+            }
+        }
+        out
+    }
+
     pub fn is_verifier(env: Env, addr: Address) -> bool {
         read_verifier(&env, &addr)
     }
@@ -1116,4 +1189,29 @@ impl Registry {
         caller.require_auth();
         Ok(())
     }
+}
+
+/// Whether `region` is a non-empty geohash-alphabet string of at most
+/// `MAX_REGION_LEN` characters.
+fn is_valid_region(region: &String) -> bool {
+    let bytes = region.to_bytes();
+    let len = bytes.len();
+    if len == 0 || len > MAX_REGION_LEN {
+        return false;
+    }
+    bytes.iter().all(|byte| GEOHASH_ALPHABET.contains(&byte))
+}
+
+/// Whether `region` starts with `prefix`, byte for byte. A `prefix` longer
+/// than `region` never matches.
+fn region_has_prefix(region: &String, prefix: &String) -> bool {
+    let region_bytes = region.to_bytes();
+    let prefix_bytes = prefix.to_bytes();
+    if prefix_bytes.len() > region_bytes.len() {
+        return false;
+    }
+    region_bytes
+        .iter()
+        .zip(prefix_bytes.iter())
+        .all(|(r, p)| r == p)
 }

@@ -54,12 +54,14 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
     DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
-    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
-    VoucherRefunded, VoucherSettled,
+    PresenceThresholdChanged, UpgradeAuthorityChanged, UpgradeAuthorityProposed,
+    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCreated, VoucherDeclined,
+    VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
-pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
+pub use types::{
+    Config, DataKey, Exposure, NextAction, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+};
 
 use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
@@ -161,6 +163,10 @@ impl VoucherEscrow {
                 fee_account,
             },
         );
+        // The upgrade authority starts equal to the admin, then moves
+        // independently via `propose_upgrade_authority` /
+        // `accept_upgrade_authority` — see issue #406.
+        common::write_admin(&env, &DataKey::UpgradeAuthority, &admin);
         extend_instance(&env);
         Initialized { admin }.publish(&env);
         Ok(())
@@ -1046,6 +1052,48 @@ impl VoucherEscrow {
         Self::refundable_at_for(&env, &config, &voucher)
     }
 
+    /// The next step this protocol expects for a voucher, and the ledger
+    /// time by which it must happen — so a client can show what to do next
+    /// without inferring it from `status` and the timestamp fields itself.
+    ///
+    /// Matches the lifecycle in `VoucherStatus`'s docs exactly:
+    /// - `Funded` → `Claim` by `expires_at`.
+    /// - `Claimed` → `Attest` by `expires_at + CLAIM_GRACE_SECS` (the
+    ///   provider's own `release_claim` is also valid here, with no deadline).
+    /// - `Attested` → `Settle` by `dispute_deadline` (the funder's `dispute`
+    ///   is also valid here, before that deadline).
+    /// - `Disputed` → `ResolveDispute` by `disputed_at + DISPUTE_RESOLUTION_SECS`.
+    /// - `Settled` or `Refunded` → `None`, deadline `0`: terminal, nothing
+    ///   more happens.
+    ///
+    /// Once a deadline passes, `refund` becomes the alternative action for
+    /// every non-terminal status above; this view reports the forward-moving
+    /// action due first, not that fallback.
+    ///
+    /// A view: it never bumps the voucher's TTL, like `statuses`.
+    pub fn next_action(env: Env, voucher_id: u64) -> Result<(NextAction, u64), VoucherError> {
+        let voucher = read_voucher_without_extend(&env, voucher_id)?;
+        match voucher.status {
+            VoucherStatus::Funded => Ok((NextAction::Claim, voucher.expires_at)),
+            VoucherStatus::Claimed => {
+                let deadline = voucher
+                    .expires_at
+                    .checked_add(CLAIM_GRACE_SECS)
+                    .ok_or(VoucherError::MathOverflow)?;
+                Ok((NextAction::Attest, deadline))
+            }
+            VoucherStatus::Attested => Ok((NextAction::Settle, voucher.dispute_deadline)),
+            VoucherStatus::Disputed => {
+                let deadline = voucher
+                    .disputed_at
+                    .checked_add(DISPUTE_RESOLUTION_SECS)
+                    .ok_or(VoucherError::MathOverflow)?;
+                Ok((NextAction::ResolveDispute, deadline))
+            }
+            VoucherStatus::Settled | VoucherStatus::Refunded => Ok((NextAction::None, 0)),
+        }
+    }
+
     pub fn get_voucher(env: Env, voucher_id: u64) -> Result<Voucher, VoucherError> {
         read_voucher(&env, voucher_id)
     }
@@ -1136,20 +1184,77 @@ impl VoucherEscrow {
             .unwrap_or(0)
     }
 
-    /// Upgrades the contract's Wasm byte-code in place. Admin only.
+    /// Upgrades the contract's Wasm byte-code in place. Requires the
+    /// upgrade authority, not the operational `admin` — see issue #406.
     pub fn upgrade(
         env: Env,
-        admin: Address,
+        upgrade_authority: Address,
         new_wasm_hash: BytesN<32>,
     ) -> Result<(), VoucherError> {
-        let config = read_config(&env)?;
-        common::require_admin(&config.admin, &admin)?;
+        let stored = common::read_admin(&env, &DataKey::UpgradeAuthority)
+            .ok_or(VoucherError::NotAuthorized)?;
+        common::require_admin(&stored, &upgrade_authority)?;
         #[allow(deprecated)]
         env.deployer()
             .update_current_contract_wasm(new_wasm_hash.clone());
         extend_instance(&env);
         events::Upgraded { new_wasm_hash }.publish(&env);
         Ok(())
+    }
+
+    /// Nominates a new upgrade authority, distinct from the operational
+    /// `admin`. Takes effect only once they accept. See issue #406: the
+    /// admin that runs day-to-day operations should not also hold upgrade
+    /// power, so `upgrade` checks this authority, never `Config.admin`.
+    pub fn propose_upgrade_authority(
+        env: Env,
+        upgrade_authority: Address,
+        new_upgrade_authority: Address,
+    ) -> Result<(), VoucherError> {
+        let stored = common::read_admin(&env, &DataKey::UpgradeAuthority)
+            .ok_or(VoucherError::NotAuthorized)?;
+        common::require_admin(&stored, &upgrade_authority)?;
+
+        common::propose_admin(
+            &env,
+            &DataKey::PendingUpgradeAuthority,
+            &new_upgrade_authority,
+        );
+        UpgradeAuthorityProposed {
+            upgrade_authority,
+            pending_upgrade_authority: new_upgrade_authority,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The nominated address accepts and becomes the upgrade authority.
+    pub fn accept_upgrade_authority(
+        env: Env,
+        new_upgrade_authority: Address,
+    ) -> Result<(), VoucherError> {
+        let new_upgrade_authority = common::take_pending_admin(
+            &env,
+            &DataKey::PendingUpgradeAuthority,
+            &new_upgrade_authority,
+        )?;
+        common::write_admin(&env, &DataKey::UpgradeAuthority, &new_upgrade_authority);
+        UpgradeAuthorityChanged {
+            new_upgrade_authority,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The address currently allowed to call `upgrade`, or `None` before
+    /// `initialize` has run.
+    pub fn get_upgrade_authority(env: Env) -> Option<Address> {
+        common::read_admin(&env, &DataKey::UpgradeAuthority)
+    }
+
+    /// The nominee awaiting `accept_upgrade_authority`, if any.
+    pub fn get_pending_upgrade_authority(env: Env) -> Option<Address> {
+        common::read_pending_admin(&env, &DataKey::PendingUpgradeAuthority)
     }
 
     /// Migrates the contract storage layout after an upgrade. Admin only.

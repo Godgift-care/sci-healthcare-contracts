@@ -35,6 +35,15 @@ pub struct ProviderUpdated {
     pub country: String,
 }
 
+/// Emitted by `set_region`. `region` is empty when the provider cleared it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegionChanged {
+    #[topic]
+    pub provider: Address,
+    pub region: String,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderCategoryChanged {

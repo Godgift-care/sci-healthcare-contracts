@@ -27,6 +27,28 @@ pub enum VoucherStatus {
     Refunded = 5,
 }
 
+/// The next step the protocol expects for a voucher, as returned by
+/// `next_action`. New variants are added, never renumbered.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextAction {
+    /// The provider should `claim` it before the deadline, or the funder
+    /// may `refund` it once that deadline passes.
+    Claim = 0,
+    /// A registry attester should `attest` delivery before the deadline, or
+    /// the funder may `refund` it once that deadline passes. The provider's
+    /// own `release_claim` is also valid at this stage, with no deadline.
+    Attest = 1,
+    /// Anyone may `settle` it from the deadline onward; the funder may
+    /// `dispute` it before then.
+    Settle = 2,
+    /// The admin should `resolve_dispute` (or `resolve_split`) before the
+    /// deadline, or the funder may `refund` it once that deadline passes.
+    ResolveDispute = 3,
+    /// Terminal: `Settled` or `Refunded`. Nothing more happens.
+    None = 4,
+}
+
 /// An escrowed commitment to pay one provider for one service.
 ///
 /// The funder is whoever paid — the patient themselves, or a family member
@@ -148,6 +170,13 @@ pub enum DataKey {
     PresenceThreshold,
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// Address that may call `upgrade`, distinct from `Config.admin`. Set at
+    /// `initialize` to the initial admin, then moved independently via
+    /// `propose_upgrade_authority` / `accept_upgrade_authority`.
+    UpgradeAuthority,
+    /// Address nominated by `propose_upgrade_authority`, awaiting
+    /// `accept_upgrade_authority`.
+    PendingUpgradeAuthority,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet

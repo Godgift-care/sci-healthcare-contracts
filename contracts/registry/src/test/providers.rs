@@ -582,3 +582,132 @@ fn reinstating_with_reason_zero_is_rejected() {
     assert_eq!(err, RegistryError::MissingReasonCode);
     assert_still_suspended(&f, &provider);
 }
+
+// ----- region (issue #403) -----
+
+#[test]
+fn region_defaults_to_unset() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+    assert_eq!(f.client.get_region(&provider), None);
+}
+
+#[test]
+fn owner_sets_and_clears_its_own_region() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+
+    let region = String::from_str(&f.env, "ss0y");
+    f.client.set_region(&provider, &Some(region.clone()));
+    assert_eq!(f.client.get_region(&provider), Some(region));
+
+    f.client.set_region(&provider, &None);
+    assert_eq!(f.client.get_region(&provider), None);
+}
+
+#[test]
+fn region_outside_the_geohash_alphabet_is_rejected() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+
+    // 'a' and 'i' are valid base32 letters generally, but not in the
+    // geohash alphabet (it drops a, i, l, o to avoid confusion with 0/1).
+    let err = f
+        .client
+        .try_set_region(&provider, &Some(String::from_str(&f.env, "a")))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidRegion);
+}
+
+#[test]
+fn empty_region_is_rejected() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+
+    let err = f
+        .client
+        .try_set_region(&provider, &Some(String::from_str(&f.env, "")))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidRegion);
+}
+
+#[test]
+fn region_longer_than_the_cap_is_rejected() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+
+    // MAX_REGION_LEN is 12; 13 valid geohash characters should still fail.
+    let err = f
+        .client
+        .try_set_region(&provider, &Some(String::from_str(&f.env, "ssssssssssss0")))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidRegion);
+}
+
+#[test]
+fn region_at_the_cap_is_accepted() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+
+    let region = String::from_str(&f.env, "ssssssssssss"); // exactly 12 chars
+    f.client.set_region(&provider, &Some(region.clone()));
+    assert_eq!(f.client.get_region(&provider), Some(region));
+}
+
+#[test]
+fn stranger_cannot_set_anothers_region() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+    let stranger = Address::generate(&f.env);
+
+    // `require_auth` is mocked to succeed for anyone in tests, so this
+    // exercises `read_provider` against the wrong owner rather than auth
+    // itself — a stranger address has no provider record to update.
+    let err = f
+        .client
+        .try_set_region(&stranger, &Some(String::from_str(&f.env, "ss0y")))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ProviderNotFound);
+}
+
+#[test]
+fn providers_in_region_filters_by_prefix() {
+    let f = setup();
+    let matching = Address::generate(&f.env);
+    let other_region = Address::generate(&f.env);
+    let no_region = Address::generate(&f.env);
+
+    activate(&f, &matching);
+    activate(&f, &other_region);
+    activate(&f, &no_region);
+
+    f.client
+        .set_region(&matching, &Some(String::from_str(&f.env, "ss0y")));
+    f.client
+        .set_region(&other_region, &Some(String::from_str(&f.env, "gbsu")));
+    // no_region is left unset.
+
+    let found = f.client.providers_in_region(
+        &String::from_str(&f.env, "NG"),
+        &String::from_str(&f.env, "ss0"),
+        &0u32,
+        &10u32,
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found.get_unchecked(0).owner, matching);
+}

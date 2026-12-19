@@ -8,9 +8,10 @@ use soroban_sdk::{
 };
 
 use crate::{
-    Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
-    DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_STATUSES_PER_CALL,
+    Exposure, NextAction, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions,
+    VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
+    DEFAULT_MAX_VOUCHER_AMOUNT, DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS,
+    MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -2025,6 +2026,104 @@ fn refundable_at_is_expiry_for_unclaimed_voucher() {
     );
 }
 
+// ----- next_action (issue #404) -----
+
+#[test]
+fn next_action_is_claim_while_funded() {
+    let f = setup();
+    let id = fund(&f);
+    let (action, deadline) = f.voucher.next_action(&id);
+    assert_eq!(action, NextAction::Claim);
+    assert_eq!(deadline, f.voucher.get_voucher(&id).expires_at);
+}
+
+#[test]
+fn next_action_is_attest_while_claimed_with_grace_deadline() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    let (action, deadline) = f.voucher.next_action(&id);
+    assert_eq!(action, NextAction::Attest);
+    assert_eq!(
+        deadline,
+        f.voucher.get_voucher(&id).expires_at + crate::CLAIM_GRACE_SECS
+    );
+}
+
+#[test]
+fn next_action_is_settle_while_attested_with_dispute_deadline() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+
+    let (action, deadline) = f.voucher.next_action(&id);
+    assert_eq!(action, NextAction::Settle);
+    assert_eq!(deadline, f.voucher.get_voucher(&id).dispute_deadline);
+}
+
+#[test]
+fn next_action_is_resolve_dispute_while_disputed_with_resolution_deadline() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+
+    let (action, deadline) = f.voucher.next_action(&id);
+    assert_eq!(action, NextAction::ResolveDispute);
+    assert_eq!(
+        deadline,
+        f.voucher.get_voucher(&id).disputed_at + DISPUTE_RESOLUTION_SECS
+    );
+}
+
+#[test]
+fn next_action_is_none_once_settled() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW);
+    f.voucher.settle(&id);
+
+    assert_eq!(f.voucher.next_action(&id), (NextAction::None, 0));
+}
+
+#[test]
+fn next_action_is_none_once_refunded() {
+    let f = setup();
+    let id = fund(&f);
+    advance(&f.env, f.voucher.get_voucher(&id).expires_at - START_TIME);
+    f.voucher.refund(&id);
+
+    assert_eq!(f.voucher.next_action(&id), (NextAction::None, 0));
+}
+
+#[test]
+fn next_action_on_missing_voucher_errors() {
+    let f = setup();
+    let err = f.voucher.try_next_action(&999u64).err().unwrap().unwrap();
+    assert_eq!(err, VoucherError::VoucherNotFound);
+}
+
+#[test]
+fn next_action_never_extends_ttl() {
+    // Mirrors `statuses_does_not_extend_ttl`: a view read must not pay to
+    // bump storage it only reads.
+    let f = setup();
+    let id = fund(&f);
+
+    advance_days(&f, 65);
+    let before = voucher_ttl(&f, id);
+    f.voucher.next_action(&id);
+    assert_eq!(
+        voucher_ttl(&f, id),
+        before,
+        "next_action must not bump the voucher's TTL",
+    );
+}
+
 // ----- disputes -----
 
 #[test]
@@ -2563,6 +2662,76 @@ fn accept_admin_without_proposal_errors() {
     let f = setup();
     let someone = Address::generate(&f.env);
     let err = f.voucher.try_accept_admin(&someone).err().unwrap().unwrap();
+    assert_eq!(err, VoucherError::NoPendingAdmin);
+}
+
+// ----- upgrade authority (issue #406) -----
+
+#[test]
+fn upgrade_authority_starts_equal_to_admin() {
+    let f = setup();
+    assert_eq!(f.voucher.get_upgrade_authority(), Some(f.admin.clone()));
+    assert_eq!(f.voucher.get_pending_upgrade_authority(), None);
+}
+
+#[test]
+fn operational_admin_cannot_upgrade_once_authority_diverges() {
+    let f = setup();
+    let new_authority = Address::generate(&f.env);
+    f.voucher
+        .propose_upgrade_authority(&f.admin, &new_authority);
+    f.voucher.accept_upgrade_authority(&new_authority);
+    assert_eq!(f.voucher.get_upgrade_authority(), Some(new_authority));
+
+    // The operational admin, on its own, no longer has upgrade power: the
+    // whole point of a separate authority.
+    let err = f
+        .voucher
+        .try_upgrade(&f.admin, &BytesN::from_array(&f.env, &[7u8; 32]))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+}
+
+#[test]
+fn non_upgrade_authority_cannot_propose_upgrade_authority() {
+    let f = setup();
+    let err = f
+        .voucher
+        .try_propose_upgrade_authority(&f.funder, &f.funder)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+}
+
+#[test]
+fn only_the_nominee_can_accept_upgrade_authority() {
+    let f = setup();
+    let nominee = Address::generate(&f.env);
+    let intruder = Address::generate(&f.env);
+    f.voucher.propose_upgrade_authority(&f.admin, &nominee);
+
+    let err = f
+        .voucher
+        .try_accept_upgrade_authority(&intruder)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+}
+
+#[test]
+fn accept_upgrade_authority_without_proposal_errors() {
+    let f = setup();
+    let someone = Address::generate(&f.env);
+    let err = f
+        .voucher
+        .try_accept_upgrade_authority(&someone)
+        .err()
+        .unwrap()
+        .unwrap();
     assert_eq!(err, VoucherError::NoPendingAdmin);
 }
 

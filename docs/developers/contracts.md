@@ -78,6 +78,7 @@ pub struct Provider {
     pub reason_code: u32,     // why the last status change happened, 0 before any
     pub category: ProviderCategory,
     pub verification_evidence: Option<BytesN<32>>,
+    pub region: Option<String>,  // geohash prefix, coarser than exact coordinates
 }
 
 pub struct RegistrationDepositConfig {
@@ -120,6 +121,9 @@ pub struct ServiceItem {
 | `list_providers` | `start, limit: u32` | `Vec<Provider>` | view | — |
 | `provider_counts` | — | `(u32, u32, u32)` | view | — |
 | `providers_in` | `country: String, start, limit: u32` | `Vec<Provider>` | view | — |
+| `set_region` | `owner, region: Option<String>` | `()` | `owner` | `ProviderNotFound`, `InvalidRegion` |
+| `get_region` | `provider_addr` | `Option<String>` | view | — |
+| `providers_in_region` | `country, region_prefix: String, start, limit: u32` | `Vec<Provider>` | view | — |
 | `is_active_provider` | `provider_addr` | `bool` | view | — |
 | `get_service` | `provider_addr, code` | `ServiceItem` | view | `ServiceNotFound` |
 | `get_services` | `provider_addr, codes: Vec<u32>` | `Vec<ServiceItem>` | view | — |
@@ -225,6 +229,9 @@ Every public function, with the exact signer it demands — no signature that is
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
 | `providers_in` | none (view) |
+| `set_region` | `owner` |
+| `get_region` | none (view) |
+| `providers_in_region` | none (view) |
 | `is_active_provider` | none (view) |
 | `get_service` | none (view) |
 | `get_services` | none (view) |
