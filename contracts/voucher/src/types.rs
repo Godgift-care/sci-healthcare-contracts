@@ -1,5 +1,21 @@
 use soroban_sdk::{contracterror, contracttype, Address, BytesN};
 
+/// How fractional stroops from basis-point arithmetic are rounded.
+///
+/// The protocol fee is `amount * fee_bps / 10_000`. When this does not divide
+/// evenly, the remainder must go somewhere. The policy decides where.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundingPolicy {
+    /// Truncate toward zero — the clinic keeps the fraction. This is the
+    /// implicit behaviour before the policy was configurable.
+    Down = 0,
+    /// Round to the nearest stroop; ties go to the protocol.
+    Nearest = 1,
+    /// Round up — the protocol keeps the fraction.
+    Up = 2,
+}
+
 /// Lifecycle of a single care voucher.
 ///
 /// ```text
@@ -136,6 +152,9 @@ pub enum DataKey {
     /// Value above which a voucher must carry a presence commitment. Unset
     /// or 0 means no protocol-level requirement.
     PresenceThreshold,
+    /// How fractional stroops are rounded in fee calculations. Unset means
+    /// `RoundingPolicy::Down` (the pre-configuration default).
+    RoundingPolicy,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -222,6 +241,8 @@ pub enum VoucherError {
     /// the amount sent. Happens only with a token that charges transfer fees
     /// or runs hooks; USDC on Stellar never does. The whole call reverts.
     TokenAmountMismatch = 34,
+    /// The rounding policy value is not one of the recognised variants.
+    InvalidRoundingPolicy = 35,
     /// The registry price changed between the quote the funder saw and this
     /// call. Nothing was escrowed; re-quote before signing.
     PriceChanged = 42,

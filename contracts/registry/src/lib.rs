@@ -55,6 +55,9 @@ pub use storage::MAX_PROVIDERS_PAGE;
 /// price to call a change off, never needs the flag.
 pub const MAX_PRICE_JUMP: u32 = 5;
 
+/// Longest `metadata_uri` a service may carry (bytes, not characters).
+pub const MAX_METADATA_URI_LEN: u32 = 256;
+
 #[contract]
 pub struct Registry;
 
@@ -340,6 +343,7 @@ impl Registry {
         code: u32,
         label: String,
         price: i128,
+        metadata_uri: Option<String>,
     ) -> Result<(), RegistryError> {
         provider_addr.require_auth();
 
@@ -348,6 +352,11 @@ impl Registry {
         }
         if label.is_empty() {
             return Err(RegistryError::EmptyName);
+        }
+        if let Some(ref uri) = metadata_uri {
+            if uri.len() > MAX_METADATA_URI_LEN {
+                return Err(RegistryError::MetadataUriTooLong);
+            }
         }
 
         let provider = read_provider(&env, &provider_addr)?;
@@ -360,12 +369,11 @@ impl Registry {
                 if price > existing.price {
                     return Err(RegistryError::PriceIncreaseNeedsNotice);
                 }
-                // Re-pricing or relabelling a paused service must not quietly
-                // put it back on sale; only `set_service_available` does that.
                 ServiceItem {
                     label: label.clone(),
                     price,
                     active: true,
+                    metadata_uri: metadata_uri.clone(),
                     ..existing
                 }
             }
@@ -377,6 +385,7 @@ impl Registry {
                 available: true,
                 pending_price: 0,
                 effective_at: 0,
+                metadata_uri: metadata_uri.clone(),
             },
         };
         write_service(&env, &provider_addr, code, &item);
@@ -387,6 +396,7 @@ impl Registry {
             code,
             label,
             price,
+            metadata_uri,
         }
         .publish(&env);
         Ok(())

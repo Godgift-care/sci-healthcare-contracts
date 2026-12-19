@@ -295,7 +295,13 @@ fn provider_not_found() {
     // because it calls read_provider first.
     let err = f
         .client
-        .try_upsert_service(&unknown, &1u32, &String::from_str(&f.env, "X"), &100i128)
+        .try_upsert_service(
+            &unknown,
+            &1u32,
+            &String::from_str(&f.env, "X"),
+            &100i128,
+            &None::<String>,
+        )
         .err()
         .unwrap()
         .unwrap();

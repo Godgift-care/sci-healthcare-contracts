@@ -101,6 +101,8 @@ pub struct ServiceItem {
     pub pending_price: i128,
     /// When `pending_price` takes effect. 0 if nothing is scheduled.
     pub effective_at: u64,
+    /// Optional off-chain metadata URI describing this service.
+    pub metadata_uri: Option<String>,
 }
 
 impl ServiceItem {
@@ -177,6 +179,8 @@ pub enum RegistryError {
     /// "no status change yet" and is only ever written by registration, so a
     /// real change — above all reinstating a suspended clinic — must say why.
     MissingReasonCode = 16,
+    /// The metadata URI exceeds `MAX_METADATA_URI_LEN`.
+    MetadataUriTooLong = 17,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -284,6 +288,7 @@ mod tests {
             available: true,
             pending_price: 200,
             effective_at: 1000,
+            metadata_uri: None,
         };
         // Before effective_at: no change
         item.apply_due_price(999);

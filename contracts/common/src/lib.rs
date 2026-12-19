@@ -171,6 +171,539 @@ pub fn page_bounds(start: u32, limit: u32, total: u32, max: u32) -> Option<(u32,
     Some((start, end))
 }
 
+// ----- observability codes -----
+
+/// A mapping from an error's numeric code to its stable machine-readable
+/// string.  Off-chain tooling (the indexer, alert rules, Grafana dashboards)
+/// keys on `machine` rather than the numeric code, so it survives error
+/// renumbering.
+///
+/// The table is the **single source of truth**: the `error_codes_are_stable`
+/// test in this crate verifies that every variant in every contract's error
+/// enum appears exactly once, and that codes never collide.
+pub struct ErrorCode {
+    pub contract: &'static str,
+    pub code: u32,
+    pub machine: &'static str,
+}
+
+/// Every contract error in the protocol, keyed by contract and numeric code.
+///
+/// **Stability rule**: a row's `code` and `machine` values must never change
+/// once released.  New variants are appended; retired ones stay in the table
+/// with a `_RETIRED` suffix so dashboards do not break.
+pub const ERROR_CODES: &[ErrorCode] = &[
+    // ── common ──
+    ErrorCode {
+        contract: "common",
+        code: 1,
+        machine: "not_authorized",
+    },
+    ErrorCode {
+        contract: "common",
+        code: 2,
+        machine: "no_pending_admin",
+    },
+    // ── registry ──
+    ErrorCode {
+        contract: "registry",
+        code: 1,
+        machine: "already_initialized",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 2,
+        machine: "not_initialized",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 3,
+        machine: "not_authorized",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 4,
+        machine: "provider_not_found",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 5,
+        machine: "provider_exists",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 6,
+        machine: "provider_not_active",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 7,
+        machine: "service_not_found",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 8,
+        machine: "invalid_price",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 9,
+        machine: "invalid_country",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 10,
+        machine: "empty_name",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 11,
+        machine: "no_pending_admin",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 12,
+        machine: "price_notice_too_short",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 13,
+        machine: "price_increase_needs_notice",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 14,
+        machine: "invalid_transition",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 15,
+        machine: "large_price_jump_needs_confirmation",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 16,
+        machine: "missing_reason_code",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 17,
+        machine: "metadata_uri_too_long",
+    },
+    // ── voucher ──
+    ErrorCode {
+        contract: "voucher",
+        code: 1,
+        machine: "already_initialized",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 2,
+        machine: "not_initialized",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 3,
+        machine: "not_authorized",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 4,
+        machine: "voucher_not_found",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 5,
+        machine: "provider_not_active",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 6,
+        machine: "service_not_offered",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 7,
+        machine: "amount_below_price",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 8,
+        machine: "invalid_amount",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 9,
+        machine: "invalid_expiry",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 10,
+        machine: "invalid_status",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 11,
+        machine: "voucher_expired",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 12,
+        machine: "not_yet_expired",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 13,
+        machine: "dispute_window_open",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 14,
+        machine: "dispute_window_closed",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 15,
+        machine: "invalid_fee",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 16,
+        machine: "math_overflow",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 17,
+        machine: "no_pending_admin",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 18,
+        machine: "service_unavailable",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 19,
+        machine: "attestation_cap_reached",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 20,
+        machine: "invalid_attestation_cap",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 21,
+        machine: "invalid_attester_share",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 22,
+        machine: "amount_not_reduced",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 23,
+        machine: "escrow_shortfall",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 24,
+        machine: "token_transfer_failed",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 25,
+        machine: "provider_at_capacity",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 26,
+        machine: "escrow_cap_reached",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 27,
+        machine: "invalid_escrow_cap",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 28,
+        machine: "presence_proof_required",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 29,
+        machine: "invalid_presence_proof",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 30,
+        machine: "no_presence_commitment",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 31,
+        machine: "invalid_dispute_window",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 32,
+        machine: "presence_commitment_required",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 33,
+        machine: "invalid_presence_threshold",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 34,
+        machine: "token_amount_mismatch",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 35,
+        machine: "invalid_rounding_policy",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 42,
+        machine: "price_changed",
+    },
+    // ── receipt ──
+    ErrorCode {
+        contract: "receipt",
+        code: 1,
+        machine: "already_initialized",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 2,
+        machine: "not_initialized",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 3,
+        machine: "not_authorized",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 4,
+        machine: "receipt_exists",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 5,
+        machine: "receipt_not_found",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 6,
+        machine: "no_pending_admin",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 7,
+        machine: "invalid_minter",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 8,
+        machine: "invalid_amount",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 9,
+        machine: "receipt_already_voided",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 10,
+        machine: "void_reason_empty",
+    },
+    // ── faucet ──
+    ErrorCode {
+        contract: "faucet",
+        code: 1,
+        machine: "already_initialized",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 2,
+        machine: "not_initialized",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 3,
+        machine: "not_authorized",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 4,
+        machine: "daily_limit_exceeded",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 5,
+        machine: "no_pending_admin",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 6,
+        machine: "invalid_amount",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 7,
+        machine: "invalid_limit",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 8,
+        machine: "token_transfer_failed",
+    },
+    // ── sponsor ──
+    ErrorCode {
+        contract: "sponsor",
+        code: 1,
+        machine: "already_initialized",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 2,
+        machine: "not_initialized",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 3,
+        machine: "not_authorized",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 4,
+        machine: "sponsor_not_found",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 5,
+        machine: "sponsor_exists",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 6,
+        machine: "insufficient_budget",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 7,
+        machine: "voucher_not_eligible",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 8,
+        machine: "token_transfer_failed",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 9,
+        machine: "invalid_amount",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 10,
+        machine: "no_pending_admin",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 11,
+        machine: "rules_not_found",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 12,
+        machine: "sponsor_inactive",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 13,
+        machine: "invalid_country",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 14,
+        machine: "empty_name",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 15,
+        machine: "invalid_expiry",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 16,
+        machine: "daily_cap_reached",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 17,
+        machine: "per_voucher_cap_exceeded",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 18,
+        machine: "country_not_in_rules",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 19,
+        machine: "service_not_in_rules",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 20,
+        machine: "provider_not_eligible",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 21,
+        machine: "empty_countries",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 22,
+        machine: "empty_services",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 23,
+        machine: "invalid_min_max",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 24,
+        machine: "sponsor_paused",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 25,
+        machine: "empty_eligible_providers",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 26,
+        machine: "math_overflow",
+    },
+];
+
+/// Look up the machine string for a contract error.
+pub fn error_machine_string(contract: &str, code: u32) -> Option<&'static str> {
+    ERROR_CODES
+        .iter()
+        .find(|e| e.contract == contract && e.code == code)
+        .map(|e| e.machine)
+}
+
 // ----- tests -----
 
 #[cfg(test)]

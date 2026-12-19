@@ -230,7 +230,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
-| `service_upserted` | `provider`, `code` | `label`, `price` |
+| `service_upserted` | `provider`, `code` | `label`, `price`, `metadata_uri` |
 | `service_removed` | `provider` | `code` |
 | `service_price_scheduled` | `provider`, `code` | `price`, `effective_at` |
 | `service_availability_changed` | `provider`, `code` | `available` |

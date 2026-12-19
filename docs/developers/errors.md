@@ -43,6 +43,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 14 | `InvalidTransition` | The status change is not an allowed transition, or would leave `Retired`. | Check the allowed transitions in the contract reference. |
 | 15 | `LargePriceJumpNeedsConfirmation` | The scheduled price is `MAX_PRICE_JUMP` times the current one or more. | Fix the typo, or pass `confirm_large_change = true` if it is intended. |
 | 16 | `MissingReasonCode` | `set_provider_status` was called with `reason_code` 0. | Pass a non-zero reason code from the trust model. |
+| 17 | `MetadataUriTooLong` | The metadata URI exceeds `MAX_METADATA_URI_LEN` (256 bytes). | Shorten the URI. |
 
 ## voucher
 
@@ -84,6 +85,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 32 | `PresenceCommitmentRequired` | The voucher is above the presence threshold but has no commitment. | Fund it with a `presence_commitment`. |
 | 33 | `InvalidPresenceThreshold` | The presence threshold is negative. | Pass zero or a positive threshold. |
 | 34 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
+| 35 | `InvalidRoundingPolicy` | The rounding policy value is not a recognised variant. | Pass `Down` (0), `Nearest` (1) or `Up` (2). |
 | 42 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
 
 ## receipt

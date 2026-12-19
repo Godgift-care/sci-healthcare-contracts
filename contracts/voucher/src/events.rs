@@ -7,6 +7,8 @@ pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
 use soroban_sdk::{contractevent, Address, BytesN};
 
+use crate::types::RoundingPolicy;
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Initialized {
@@ -196,4 +198,13 @@ pub struct PresenceThresholdChanged {
     #[topic]
     pub admin: Address,
     pub threshold: i128,
+}
+
+/// The admin changed the fee-rounding policy.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoundingPolicyChanged {
+    #[topic]
+    pub admin: Address,
+    pub policy: RoundingPolicy,
 }

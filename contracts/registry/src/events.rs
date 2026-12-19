@@ -61,6 +61,7 @@ pub struct ServiceUpserted {
     pub code: u32,
     pub label: String,
     pub price: i128,
+    pub metadata_uri: Option<String>,
 }
 
 #[contractevent]

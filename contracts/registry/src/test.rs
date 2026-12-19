@@ -101,6 +101,7 @@ fn priced_service(f: &Fixture) -> Address {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
     provider
 }
@@ -376,7 +377,15 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
     let env = &f.f.env;
     let client = &f.f.client;
     let label = |text: &'static str| String::from_str(env, text);
-    let upsert = || client.upsert_service(&f.provider, &CONSULT, &label("Consult"), &PRICE);
+    let upsert = || {
+        client.upsert_service(
+            &f.provider,
+            &CONSULT,
+            &label("Consult"),
+            &PRICE,
+            &None::<String>,
+        )
+    };
 
     match function {
         // One-shot setup needs a fresh contract, so it cannot share the
@@ -963,11 +972,13 @@ fn service_upserted_event_snapshot() {
     let f = setup();
     let provider = register_active_provider(&f);
 
+    let uri = String::from_str(&f.env, "https://example.com/consult.json");
     f.client.upsert_service(
         &provider,
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &Some(uri),
     );
 
     let e = one_event(&f);
@@ -975,7 +986,7 @@ fn service_upserted_event_snapshot() {
         &e,
         "service_upserted",
         &[ScVal::from(&provider), ScVal::U32(CONSULT)],
-        &["label", "price"],
+        &["label", "metadata_uri", "price"],
     );
     assert_eq!(field_text(&e, "label"), "Outpatient consult");
     assert_eq!(field_i128(&e, "price"), PRICE);
@@ -990,6 +1001,7 @@ fn service_removed_event_snapshot() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     f.client.remove_service(&provider, &CONSULT);
@@ -1008,6 +1020,7 @@ fn service_price_scheduled_event_snapshot() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     f.client.schedule_service_price(
@@ -1038,6 +1051,7 @@ fn service_availability_changed_event_snapshot() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     f.client.set_service_available(&provider, &CONSULT, &false);
@@ -1521,6 +1535,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             available: false,
             pending_price: PRICE + 5_000_000,
             effective_at: 1_700_086_400,
+            metadata_uri: None,
         },
     );
 }
