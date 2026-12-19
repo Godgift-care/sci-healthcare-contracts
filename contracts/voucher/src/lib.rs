@@ -53,9 +53,10 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 #[allow(unused_imports)]
 pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCreated, VoucherDeclined,
-    VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
+    DisputeWindowBoundsChanged, EscrowCapChanged, FeeBoundsChanged, FeeBpsChanged, Initialized,
+    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
+    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
@@ -63,10 +64,11 @@ pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions
 use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_window_bounds,
-    read_escrow_cap, read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_voucher, write_attestation_cap, write_attestations, write_config,
-    write_dispute_window_bounds, write_escrow_cap, write_exposure, write_options,
-    write_pending_max_amount, write_voucher,
+    read_escrow_cap, read_exposure, read_fee_bounds, read_open_escrow, read_options,
+    read_pending_max_amount, read_presence_threshold, read_voucher, read_voucher_without_extend,
+    write_attestation_cap, write_attestations, write_config, write_dispute_window_bounds,
+    write_escrow_cap, write_exposure, write_fee_bounds, write_options, write_pending_max_amount,
+    write_presence_threshold, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -138,6 +140,14 @@ impl VoucherEscrow {
         }
         if fee_bps > MAX_FEE_BPS {
             return Err(VoucherError::InvalidFee);
+        }
+        // The band narrows only via `set_fee_bounds`, so before that it is
+        // the protocol-wide ceiling: `fee_bps > MAX_FEE_BPS` above already
+        // covers it, but checking the stored band too keeps `initialize` and
+        // `set_fee_bps` enforcing the exact same rule.
+        let (min_fee_bps, max_fee_bps) = read_fee_bounds(&env);
+        if fee_bps < min_fee_bps || fee_bps > max_fee_bps {
+            return Err(VoucherError::FeeOutOfBounds);
         }
         // The attester's share is carved out of the protocol fee, so it can
         // never be larger than the fee itself.
@@ -601,7 +611,7 @@ impl VoucherEscrow {
 
         voucher.status = VoucherStatus::Disputed;
         voucher.disputed_at = now;
-        write_voucher(&env, &voucher);
+        write_voucher(&env, &mut voucher);
 
         VoucherDisputed {
             funder,
@@ -859,6 +869,71 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Sets the band `set_fee_bps` must keep the protocol fee inside.
+    ///
+    /// `min` must be no more than `max`, and `max` no more than
+    /// `MAX_FEE_BPS` (`FeeOutOfBounds` otherwise): the band can only narrow
+    /// the protocol-wide ceiling, never widen it. Does not itself change the
+    /// current fee, even if it now falls outside the new band; the next
+    /// `set_fee_bps` must bring it back inside.
+    pub fn set_fee_bounds(
+        env: Env,
+        admin: Address,
+        min: u32,
+        max: u32,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if min > max || max > MAX_FEE_BPS {
+            return Err(VoucherError::FeeOutOfBounds);
+        }
+
+        write_fee_bounds(&env, (min, max));
+        extend_instance(&env);
+        FeeBoundsChanged {
+            admin,
+            min_fee_bps: min,
+            max_fee_bps: max,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The band the protocol fee must lie in: `(0, MAX_FEE_BPS)` until
+    /// narrowed with `set_fee_bounds`.
+    pub fn get_fee_bounds(env: Env) -> (u32, u32) {
+        read_fee_bounds(&env)
+    }
+
+    /// Changes the protocol fee, in basis points.
+    ///
+    /// Rejected with `FeeOutOfBounds` unless `fee_bps` lies inside the
+    /// current band from `get_fee_bounds` (or the protocol-wide
+    /// `MAX_FEE_BPS` ceiling if the band was never narrowed), and with
+    /// `InvalidAttesterShare` if it would now be below the configured
+    /// `attester_share_bps` — the attester's share is carved out of the fee,
+    /// so it can never exceed it. Affects settlements from this point on;
+    /// a voucher already funded settles with the fee in force when it
+    /// settles, not the one it was funded under.
+    pub fn set_fee_bps(env: Env, admin: Address, fee_bps: u32) -> Result<(), VoucherError> {
+        let mut config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        let (min, max) = read_fee_bounds(&env);
+        if fee_bps < min || fee_bps > max {
+            return Err(VoucherError::FeeOutOfBounds);
+        }
+        if config.attester_share_bps > fee_bps {
+            return Err(VoucherError::InvalidAttesterShare);
+        }
+
+        config.fee_bps = fee_bps;
+        write_config(&env, &config);
+        extend_instance(&env);
+        FeeBpsChanged { admin, fee_bps }.publish(&env);
+        Ok(())
+    }
+
     /// Sets the most value one clinic may hold in escrow at once, across all
     /// its open vouchers. `0` means unlimited, the default.
     ///
@@ -953,6 +1028,28 @@ impl VoucherEscrow {
     /// means the protocol imposes no requirement.
     pub fn get_presence_threshold(env: Env) -> i128 {
         read_presence_threshold(&env)
+    }
+
+    /// Sets the value above which a voucher must carry a presence
+    /// commitment. `0` removes the protocol-level requirement.
+    ///
+    /// Affects vouchers funded afterwards; a voucher already funded keeps
+    /// whatever the threshold was when it was created.
+    pub fn set_presence_threshold(
+        env: Env,
+        admin: Address,
+        threshold: i128,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if threshold < 0 {
+            return Err(VoucherError::InvalidAmount);
+        }
+
+        write_presence_threshold(&env, threshold);
+        extend_instance(&env);
+        PresenceThresholdChanged { admin, threshold }.publish(&env);
+        Ok(())
     }
 
     /// The clinic's open vouchers: how many, and how much they escrow.
@@ -1371,6 +1468,35 @@ impl VoucherEscrow {
                 .ok_or(VoucherError::MathOverflow),
             _ => Err(VoucherError::InvalidStatus),
         }
+    }
+
+    /// Mints the care receipt for a settlement, recording the same split the
+    /// clinic was actually paid: `amount` is the gross value settled (the
+    /// full voucher for `pay_out`, the provider's share for `pay_split`),
+    /// `fee` the protocol fee taken from it and `net` what the clinic
+    /// received — always `net + fee == amount`, matching what `receipt::mint`
+    /// requires. The receipt book is the authority for its own ids and
+    /// rejects a mint for a `voucher_id` it has already recorded, so this is
+    /// only ever called once per voucher.
+    fn mint_receipt(
+        env: &Env,
+        config: &Config,
+        voucher: &Voucher,
+        amount: i128,
+    ) -> Result<(), VoucherError> {
+        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let net = amount - fee;
+        ReceiptClient::new(env, &config.receipt_book).mint(
+            &env.current_contract_address(),
+            &voucher.id,
+            &voucher.beneficiary_ref,
+            &voucher.provider,
+            &voucher.service_code,
+            &amount,
+            &fee,
+            &net,
+        );
+        Ok(())
     }
 
     /// Basis-point fee. Integer math throughout; truncation favours the

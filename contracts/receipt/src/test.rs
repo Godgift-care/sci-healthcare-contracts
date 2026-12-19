@@ -5,7 +5,8 @@ use std::string::ToString;
 use soroban_sdk::{testutils::Address as _, Address, BytesN, Env, String, Vec};
 
 use crate::{
-    ReceiptBook, ReceiptBookClient, ReceiptError, MAX_RECEIPTS_PAGE, MAX_RECEIPTS_PER_CALL,
+    ReceiptBook, ReceiptBookClient, ReceiptError, MAX_RECEIPTS_PAGE, MAX_RECEIPTS_PER_BUMP,
+    MAX_RECEIPTS_PER_CALL,
 };
 
 struct Fixture {
@@ -36,6 +37,8 @@ fn global_receipt_count_overflow_is_refused() {
             &provider,
             &101u32,
             &10i128,
+            &1i128,
+            &9i128,
         )
         .err()
         .unwrap()
@@ -67,6 +70,8 @@ fn global_receipt_total_overflow_is_refused() {
             &provider,
             &101u32,
             &10i128,
+            &1i128,
+            &9i128,
         )
         .err()
         .unwrap()
@@ -99,8 +104,16 @@ fn bump_extends_receipt_ttl_without_changing_fields() {
     let f = setup();
     let provider = Address::generate(&f.env);
     let patient = bref(&f.env, 7);
-    f.client
-        .mint(&f.minter, &1u64, &patient, &provider, &101u32, &30_000_000);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &patient,
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
     let before = f.client.get_receipt(&1u64);
 
     advance_days(&f, 95);
@@ -127,6 +140,202 @@ fn bump_refuses_batches_over_the_limit() {
 
 fn bref(env: &Env, seed: u8) -> BytesN<32> {
     BytesN::from_array(env, &[seed; 32])
+}
+
+#[test]
+fn correct_receipt_supersedes_the_original_and_reflects_in_totals() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let patient = bref(&f.env, 7);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &patient,
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    assert_eq!(f.client.totals(), (1, 30_000_000));
+    assert_eq!(f.client.provider_stats(&provider), (1, 30_000_000));
+
+    let reason = String::from_str(&f.env, "amount was mistyped: should be 20,000,000");
+    f.client.correct_receipt(
+        &f.admin,
+        &1u64,
+        &2u64,
+        &20_000_000,
+        &200_000,
+        &19_800_000,
+        &reason,
+    );
+
+    let original = f.client.get_receipt(&1u64);
+    assert_eq!(original.superseded_by, Some(2u64));
+    assert_eq!(original.amount, 30_000_000);
+
+    let correction = f.client.get_receipt(&2u64);
+    assert_eq!(correction.corrects, Some(1u64));
+    assert_eq!(correction.correction_reason, Some(reason));
+    assert_eq!(correction.amount, 20_000_000);
+    assert_eq!(correction.beneficiary_ref, patient);
+    assert_eq!(correction.provider, provider);
+    assert_eq!(correction.service_code, 101);
+
+    // Totals reflect the corrected amount, not the original, and the
+    // episode is not double counted.
+    assert_eq!(f.client.totals(), (1, 20_000_000));
+    assert_eq!(f.client.provider_stats(&provider), (1, 20_000_000));
+}
+
+#[test]
+fn correct_receipt_cannot_be_applied_twice() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    f.client.correct_receipt(
+        &f.admin,
+        &1u64,
+        &2u64,
+        &20_000_000,
+        &200_000,
+        &19_800_000,
+        &reason,
+    );
+
+    let err = f
+        .client
+        .try_correct_receipt(&f.admin, &1u64, &3u64, &1, &0, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::AlreadyCorrected);
+}
+
+#[test]
+fn correct_receipt_rejects_the_original_id_as_the_new_id() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let err = f
+        .client
+        .try_correct_receipt(&f.admin, &1u64, &1u64, &1, &0, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::InvalidCorrection);
+}
+
+#[test]
+fn correct_receipt_requires_the_admin() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let not_admin = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_correct_receipt(&not_admin, &1u64, &2u64, &1, &0, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::NotAuthorized);
+}
+
+#[test]
+fn correct_receipt_rejects_a_mismatched_split() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let err = f
+        .client
+        .try_correct_receipt(&f.admin, &1u64, &2u64, &20_000_000, &1, &1, &reason)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::AmountSplitMismatch);
+}
+
+#[test]
+fn correct_receipt_rejects_a_new_id_that_already_names_a_receipt() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 7),
+        &provider,
+        &101u32,
+        &30_000_000,
+        &300_000,
+        &29_700_000,
+    );
+    f.client.mint(
+        &f.minter,
+        &2u64,
+        &bref(&f.env, 8),
+        &provider,
+        &101u32,
+        &10_000_000,
+        &0,
+        &10_000_000,
+    );
+    let reason = String::from_str(&f.env, "reason");
+    let err = f
+        .client
+        .try_correct_receipt(
+            &f.admin,
+            &1u64,
+            &2u64,
+            &20_000_000,
+            &0,
+            &20_000_000,
+            &reason,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, ReceiptError::ReceiptExists);
 }
 
 #[test]
@@ -937,6 +1146,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`minter`", minter_addr),
     },
     AuthCase {
+        function: "correct_receipt",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "bump",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "propose_admin",
         auth: signer("`admin`", admin_addr),
     },
@@ -1069,6 +1286,22 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "mint" => {
             mint_one(&f.f);
+        }
+        "correct_receipt" => {
+            mint_one(&f.f);
+            client.correct_receipt(
+                &f.f.admin,
+                &1u64,
+                &2u64,
+                &29_000_000i128,
+                &0i128,
+                &29_000_000i128,
+                &String::from_str(env, "typo in the amount"),
+            );
+        }
+        "bump" => {
+            mint_one(&f.f);
+            client.bump(&soroban_sdk::Vec::from_array(env, [1u64]));
         }
         "propose_admin" => {
             client.propose_admin(&f.f.admin, &f.new_admin);
@@ -2021,11 +2254,28 @@ fn stored_type_fixtures_decode_against_current_code() {
         },
     );
 
+    // The positional layout before corrections existed, pinned so a receipt
+    // minted by that release still decodes.
+    check_stored_type(
+        &env,
+        "receipt_v2",
+        crate::storage::StoredReceiptV2(
+            42,
+            bref(&env, 7),
+            provider.clone(),
+            101,
+            30_000_000,
+            300_000,
+            29_700_000,
+            1_700_000_000,
+        ),
+    );
+
     // The current positional layout, pinned so a later field change has to be
     // made deliberately and with a migration.
     check_stored_type(
         &env,
-        "receipt_v2",
+        "receipt_v3",
         crate::storage::StoredReceipt::from_receipt(&crate::Receipt {
             voucher_id: 42,
             beneficiary_ref: bref(&env, 7),
@@ -2035,6 +2285,9 @@ fn stored_type_fixtures_decode_against_current_code() {
             fee: 300_000,
             net: 29_700_000,
             settled_at: 1_700_000_000,
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         }),
     );
 }

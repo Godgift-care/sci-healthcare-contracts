@@ -2058,7 +2058,6 @@ fn capacity_changed_event_snapshot() {
     assert_eq!(field_u32(&e, "max_outstanding"), 12);
 }
 
-
 // ----- service categories -----
 
 #[test]
@@ -2182,9 +2181,6 @@ fn non_admin_cannot_manage_categories() {
     let f = setup();
     let stranger = Address::generate(&f.env);
     let label = String::from_str(&f.env, "Consultation");
-    assert!(f
-        .client
-        .try_add_category(&stranger, &1u32, &label)
-        .is_err());
+    assert!(f.client.try_add_category(&stranger, &1u32, &label).is_err());
     assert!(f.client.try_set_category_gate(&stranger, &true).is_err());
 }

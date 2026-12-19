@@ -25,6 +25,8 @@ mod test;
 use sci_common as common;
 use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
 
+use types::{DataKey, Provider, ProviderCategory, ProviderStatus, RegistryError, ServiceItem};
+
 pub use events::{
     AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, Initialized,
     ProviderRegistered, ProviderStatusChanged, ServiceAvailabilityChanged, ServicePriceScheduled,
@@ -62,7 +64,6 @@ pub const MAX_PRICE_JUMP: u32 = 5;
 
 #[contract]
 pub struct Registry;
-
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -479,7 +480,7 @@ impl Registry {
     /// `PriceIncreaseNeedsNotice`: use `schedule_service_price`, so a funder
     /// never sees one price and finds another minutes later. A price already
     /// scheduled is left in place.
-       fn check_category(env: &Env, code: u32) -> Result<(), Error> {
+    fn check_category(env: &Env, code: u32) -> Result<(), Error> {
         let gate: bool = env
             .storage()
             .persistent()
@@ -498,7 +499,7 @@ impl Registry {
             Some(_) => Ok(()),
         }
     }
-   
+
     pub fn upsert_service(
         env: Env,
         provider_addr: Address,
@@ -537,8 +538,8 @@ impl Registry {
                     ..existing
                 }
             }
-        
-        Err(_) => {
+
+            Err(_) => {
                 Self::check_category(&env, code)?;
                 ServiceItem {
                     code,
@@ -961,7 +962,7 @@ impl Registry {
     }
 
     // ----- internal -----
-        fn check_category(env: &Env, code: u32) -> Result<(), RegistryError> {
+    fn check_category(env: &Env, code: u32) -> Result<(), RegistryError> {
         let gate: bool = env
             .storage()
             .instance()

@@ -119,10 +119,7 @@ pub(crate) fn write_totals(env: &Env, totals: &Totals) {
 }
 
 /// Return the committed value for a given provider, if any.
-pub(crate) fn committed_for_provider(
-    account: &SponsorAccount,
-    provider: &Address,
-) -> i128 {
+pub(crate) fn committed_for_provider(account: &SponsorAccount, provider: &Address) -> i128 {
     for (p, amount) in &account.committed_per_provider {
         if p.eq(provider) {
             return amount;
