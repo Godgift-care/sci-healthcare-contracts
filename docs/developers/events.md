@@ -133,7 +133,7 @@ admin or provider calls.
 | `initialized` | — | `admin: Address` | `initialize` |
 | `provider_registered` | `provider: Address` | `name: String`, `country: String`, `registered_at: u64` | `register_provider` |
 | `provider_status_changed` | `provider: Address` | `status: ProviderStatus` (`0` pending, `1` active, `2` suspended) | `set_provider_status` |
-| `service_upserted` | `provider: Address`, `code: u32` | `label: String`, `price: i128` | `upsert_service` |
+| `service_upserted` | `provider: Address`, `code: u32` | `label: String`, `price: i128`, `metadata_uri: Option<String>` | `upsert_service` |
 | `service_removed` | `provider: Address` | `code: u32` | `remove_service` |
 | `service_price_scheduled` | `provider: Address`, `code: u32` | `price: i128`, `effective_at: u64` | `schedule_service_price` |
 | `service_availability_changed` | `provider: Address`, `code: u32` | `available: bool` | `set_service_available` |

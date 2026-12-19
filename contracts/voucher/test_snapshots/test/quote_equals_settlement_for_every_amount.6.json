@@ -129,7 +129,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -178,8 +179,9 @@
                   "string": "Cheap service"
                 },
                 {
-                  "i128": "101"
-                }
+                  "i128": "1"
+                },
+                "void"
               ]
             }
           },
@@ -870,6 +872,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "pending_price"
                     },
                     "val": {
@@ -957,6 +965,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "pending_price"
                     },
                     "val": {
@@ -968,7 +982,7 @@
                       "symbol": "price"
                     },
                     "val": {
-                      "i128": "101"
+                      "i128": "1"
                     }
                   }
                 ]
@@ -1200,7 +1214,7 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
-                    "u64": "0"
+                    "u32": 0
                   }
                 ]
               }
@@ -1273,14 +1287,6 @@
                             },
                             "val": {
                               "u32": 100
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "max_amount"
-                            },
-                            "val": {
-                              "i128": "1000000000"
                             }
                           },
                           {
@@ -1543,30 +1549,6 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "TotalAmount"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "i128": "101"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "TotalCount"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "u32": 1
                       }
                     }
                   ]

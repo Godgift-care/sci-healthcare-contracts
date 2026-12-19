@@ -147,7 +147,8 @@
                 },
                 {
                   "i128": "3000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -175,7 +176,8 @@
                 },
                 {
                   "i128": "100"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -786,6 +788,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "pending_price"
                     },
                     "val": {
@@ -870,6 +878,12 @@
                     "val": {
                       "string": "Follow-up note"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

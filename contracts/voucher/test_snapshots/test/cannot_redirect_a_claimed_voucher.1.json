@@ -129,7 +129,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -312,7 +313,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -1021,6 +1023,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "pending_price"
                     },
                     "val": {
@@ -1105,6 +1113,12 @@
                     "val": {
                       "string": "Outpatient consult"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -1319,7 +1333,7 @@
                   },
                   "void",
                   {
-                    "u64": "0"
+                    "u32": 0
                   }
                 ]
               }
@@ -1392,14 +1406,6 @@
                             },
                             "val": {
                               "u32": 100
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "max_amount"
-                            },
-                            "val": {
-                              "i128": "1000000000"
                             }
                           },
                           {

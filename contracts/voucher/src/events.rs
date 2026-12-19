@@ -5,8 +5,9 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
+
+use crate::types::RoundingPolicy;
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,15 +87,6 @@ pub struct VoucherDisputed {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeResponded {
-    #[topic]
-    pub provider: Address,
-    pub voucher_id: u64,
-    pub response_code: u32,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherSettled {
     #[topic]
     pub provider: Address,
@@ -153,16 +145,6 @@ pub struct VoucherRedirected {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherReassigned {
-    #[topic]
-    pub funder: Address,
-    pub voucher_id: u64,
-    pub old_ref: BytesN<32>,
-    pub new_ref: BytesN<32>,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisputeResolved {
     #[topic]
     pub admin: Address,
@@ -216,4 +198,13 @@ pub struct PresenceThresholdChanged {
     #[topic]
     pub admin: Address,
     pub threshold: i128,
+}
+
+/// The admin changed the fee-rounding policy.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoundingPolicyChanged {
+    #[topic]
+    pub admin: Address,
+    pub policy: RoundingPolicy,
 }

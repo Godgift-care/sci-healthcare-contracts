@@ -50,10 +50,10 @@ bytes to that entry and its rent.
 | --- | --- | --- | --- | --- | --- | --- |
 | `registry` | contract instance (`Admin`) | persistent | 518400 | 176 | 0.0880000 | 880000 |
 | `registry` | `Provider(owner)` | persistent | 1555200 | 408 | 0.6120000 | 6120000 |
-| `registry` | `Service(provider, code)` | persistent | 1555200 | 372 | 0.5580000 | 5580000 |
+| `registry` | `Service(provider, code)` | persistent | 1555200 | 396 | 0.5940000 | 5940000 |
 | `registry` | `Attester(address)` | persistent | 1555200 | 132 | 0.1980000 | 1980000 |
 | `voucher` | contract instance (`Config`, `NextId`, `OpenEscrow`, `AttestationCap`) | persistent | 518400 | 668 | 0.3340000 | 3340000 |
-| `voucher` | `Voucher(id)` | persistent | 1555200 | 344 | 0.5160000 | 5160000 |
+| `voucher` | `Voucher(id)` | persistent | 1555200 | 336 | 0.5040000 | 5040000 |
 | `voucher` | `Attestations(attester, day)` | temporary | 34560 | 148 | 0.0024667 | 24667 |
 | `receipt` | contract instance (`Admin`, `Minter`) | persistent | 518400 | 244 | 0.1220000 | 1220000 |
 | `receipt` | `Receipt(voucher_id)` | persistent | 1555200 | 280 | 0.4200000 | 4200000 |
@@ -64,8 +64,8 @@ bytes to that entry and its rent.
 The contract instance is one ledger entry shared by every key kept in instance
 storage. `PendingAdmin` (registry and voucher) and `PendingMinter` (receipt)
 live in that same entry, so a handover in progress makes it a little larger
-rather than creating a separate entry. Receipt's global count and amount totals
-also live there. The table shows the ordinary state with no handover pending.
+rather than creating a separate entry. The table shows the ordinary state with
+no handover pending.
 
 `OpenEscrow` and `NextId` are written by `create_voucher`; `AttestationCap` is
 written by the admin, and the instance row above includes it. A deployment
@@ -73,7 +73,7 @@ that never calls `set_attestation_cap` has a slightly smaller voucher instance.
 
 ## What a voucher costs
 
-A funded voucher keeps one `Voucher(id)` entry alive for 90 days: **0.504 XLM**
+A funded voucher keeps one `Voucher(id)` entry alive for 90 days: **0.492 XLM**
 at the parameters above. Settling it adds a `Receipt(voucher_id)`, a
 `Count(beneficiary_ref)` and two provider-index entries in the receipt book
 (0.420 + 0.198 + 0.210 + 0.228 = **1.06 XLM**), plus one temporary

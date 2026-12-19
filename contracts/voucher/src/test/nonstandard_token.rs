@@ -141,6 +141,7 @@ fn setup_mock_token() -> TokenFixture {
         &CONSULT,
         &String::from_str(&env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
 

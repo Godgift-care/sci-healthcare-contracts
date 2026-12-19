@@ -129,7 +129,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -317,7 +318,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -1593,6 +1595,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "pending_price"
                     },
                     "val": {
@@ -1677,6 +1685,12 @@
                     "val": {
                       "string": "Outpatient consult"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -1998,9 +2012,6 @@
                   },
                   {
                     "u32": 6
-                  },
-                  {
-                    "u32": 0
                   }
                 ]
               }
@@ -2066,9 +2077,6 @@
                   "void",
                   {
                     "u32": 8
-                  },
-                  {
-                    "u32": 0
                   }
                 ]
               }
@@ -2134,9 +2142,6 @@
                   "void",
                   {
                     "u32": 10
-                  },
-                  {
-                    "u32": 0
                   }
                 ]
               }
@@ -2204,9 +2209,6 @@
                   },
                   {
                     "u32": 14
-                  },
-                  {
-                    "u32": 0
                   }
                 ]
               }
@@ -2677,30 +2679,6 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "TotalAmount"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "i128": "45000000"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "TotalCount"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "u32": 2
                       }
                     }
                   ]

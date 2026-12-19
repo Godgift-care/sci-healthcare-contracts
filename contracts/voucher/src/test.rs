@@ -8,9 +8,9 @@ use soroban_sdk::{
 };
 
 use crate::{
-    Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
-    DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    MAX_AMOUNT_CHANGE_DELAY_SECS,
+    Exposure, RoundingPolicy, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions,
+    VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
+    MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -25,8 +25,6 @@ const ATTESTER_SHARE_BPS: u32 = 50;
 const START_TIME: u64 = 1_700_000_000;
 const CONSULT: u32 = 101;
 const CONSULT_PRICE: i128 = 30_000_000; // 3.00 USDC at 7 decimals
-const MAX_OVERPAID: i128 = CONSULT_PRICE + CONSULT_PRICE / 5;
-const MID_OVERPAID: i128 = CONSULT_PRICE + CONSULT_PRICE / 10;
 /// Registry reason code for a routine activation; see `docs/protocol/trust.md`.
 const REASON_VERIFIED: u32 = 1;
 /// Registry reason code given when a clinic closes, see the same table.
@@ -90,7 +88,6 @@ fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
         &registry_addr,
         &receipt_addr,
         &token_addr,
-        &DEFAULT_MAX_VOUCHER_AMOUNT,
         &DISPUTE_WINDOW,
         &fee_bps,
         &attester_share_bps,
@@ -110,6 +107,7 @@ fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
         &CONSULT,
         &String::from_str(&env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
 
@@ -301,30 +299,6 @@ fn create_voucher_escrows_funds() {
 }
 
 #[test]
-fn clinic_cannot_fund_its_own_voucher() {
-    let f = setup();
-    let funder_balance = f.token.balance(&f.provider);
-
-    let err = f
-        .voucher
-        .try_create_voucher(
-            &f.provider,
-            &patient(&f.env),
-            &f.provider,
-            &CONSULT,
-            &CONSULT_PRICE,
-            &(START_TIME + 1000),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-
-    assert_eq!(err, VoucherError::SelfFunded);
-    assert_eq!(f.token.balance(&f.provider), funder_balance);
-    assert_eq!(f.voucher.next_voucher_id(), 1);
-}
-
-#[test]
 fn voucher_ids_increment() {
     let f = setup();
     assert_eq!(fund(&f), 1);
@@ -402,6 +376,7 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &(CONSULT_PRICE / 2),
+        &None::<String>,
     );
 
     let err = f
@@ -603,6 +578,7 @@ fn redirect_moves_a_funded_voucher_and_emits_event() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
 
     f.voucher.redirect(&f.funder, &id, &new_provider);
@@ -634,6 +610,7 @@ fn only_funder_can_redirect() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     let stranger = Address::generate(&f.env);
 
@@ -692,6 +669,7 @@ fn cannot_redirect_to_a_paused_service() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     f.registry
         .set_service_available(&new_provider, &CONSULT, &false);
@@ -715,6 +693,7 @@ fn cannot_redirect_when_new_provider_price_exceeds_voucher_amount() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &(CONSULT_PRICE + 1),
+        &None::<String>,
     );
 
     let err = f
@@ -737,6 +716,7 @@ fn cannot_redirect_a_claimed_voucher() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
 
     let err = f
@@ -815,65 +795,6 @@ fn cannot_underfund_below_list_price() {
 }
 
 #[test]
-fn funding_at_max_overpayment_is_accepted() {
-    let f = setup();
-    let id = fund_overpaid(&f, MAX_OVERPAID);
-
-    assert_eq!(f.voucher.get_voucher(&id).amount, MAX_OVERPAID);
-    assert_escrow(&f, MAX_OVERPAID);
-}
-
-#[test]
-fn cannot_fund_above_max_overpayment() {
-    let f = setup();
-    let amount = MAX_OVERPAID + 1;
-    let err = f
-        .voucher
-        .try_create_voucher(
-            &f.funder,
-            &patient(&f.env),
-            &f.provider,
-            &CONSULT,
-            &amount,
-            &(START_TIME + 1000),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-
-    assert_eq!(err, VoucherError::AmountAboveMaxPrice);
-    assert_eq!(f.voucher.next_voucher_id(), 1, "no voucher was written");
-    assert_escrow(&f, 0);
-}
-
-#[test]
-fn overpayment_limit_rejects_overflowing_price_math() {
-    let f = setup();
-    f.registry.remove_service(&f.provider, &CONSULT);
-    f.registry.upsert_service(
-        &f.provider,
-        &CONSULT,
-        &String::from_str(&f.env, "Outpatient consult"),
-        &i128::MAX,
-    );
-
-    let err = f
-        .voucher
-        .try_create_voucher(
-            &f.funder,
-            &patient(&f.env),
-            &f.provider,
-            &CONSULT,
-            &i128::MAX,
-            &(START_TIME + 1000),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::MathOverflow);
-}
-
-#[test]
 fn rejects_non_positive_amount() {
     let f = setup();
     let err = f
@@ -911,64 +832,6 @@ fn rejects_expiry_in_the_past() {
     assert_eq!(err, VoucherError::InvalidExpiry);
 }
 
-// ----- reassigning a funded voucher's beneficiary -----
-
-#[test]
-fn reassign_changes_the_beneficiary_ref_and_emits_event() {
-    let f = setup();
-    let id = fund(&f);
-    let fixed = BytesN::from_array(&f.env, &[0x42u8; 32]);
-
-    f.voucher.reassign(&f.funder, &id, &fixed);
-
-    let e = one_event(&f);
-    assert_layout(
-        &e,
-        "voucher_reassigned",
-        &[ScVal::from(&f.funder)],
-        &["voucher_id", "old_ref", "new_ref"],
-    );
-    assert_eq!(field_u64(&e, "voucher_id"), id);
-
-    let voucher = f.voucher.get_voucher(&id);
-    assert_eq!(voucher.beneficiary_ref, fixed);
-    assert_eq!(voucher.status, VoucherStatus::Funded);
-    assert_eq!(voucher.provider, f.provider);
-    assert_eq!(voucher.amount, CONSULT_PRICE);
-}
-
-#[test]
-fn only_funder_can_reassign() {
-    let f = setup();
-    let id = fund(&f);
-    let stranger = Address::generate(&f.env);
-
-    let err = f
-        .voucher
-        .try_reassign(&stranger, &id, &BytesN::from_array(&f.env, &[0x42u8; 32]))
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::NotAuthorized);
-    assert_eq!(f.voucher.get_voucher(&id).beneficiary_ref, patient(&f.env));
-}
-
-#[test]
-fn cannot_reassign_a_claimed_voucher() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-
-    let err = f
-        .voucher
-        .try_reassign(&f.funder, &id, &BytesN::from_array(&f.env, &[0x42u8; 32]))
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::InvalidStatus);
-    assert_eq!(f.voucher.get_voucher(&id).beneficiary_ref, patient(&f.env));
-}
-
 // ----- reducing an overpayment -----
 //
 // A funder who paid more than the listed price can bring the escrowed
@@ -979,7 +842,7 @@ fn cannot_reassign_a_claimed_voucher() {
 fn reduce_to_the_listed_price_succeeds() {
     let f = setup();
     let before = f.token.balance(&f.funder);
-    let overpaid = MAX_OVERPAID;
+    let overpaid = CONSULT_PRICE * 2;
     let id = fund_overpaid(&f, overpaid);
     assert_eq!(f.token.balance(&f.funder), before - overpaid);
 
@@ -1004,12 +867,13 @@ fn reduce_to_the_listed_price_succeeds() {
 fn reducing_twice_returns_the_difference_each_time() {
     let f = setup();
     let before = f.token.balance(&f.funder);
-    let overpaid = MAX_OVERPAID;
+    let overpaid = CONSULT_PRICE * 3;
     let id = fund_overpaid(&f, overpaid);
 
-    f.voucher.reduce_amount(&f.funder, &id, &MID_OVERPAID);
-    assert_eq!(f.token.balance(&f.funder), before - MID_OVERPAID);
-    assert_eq!(f.voucher.get_voucher(&id).amount, MID_OVERPAID);
+    f.voucher
+        .reduce_amount(&f.funder, &id, &(CONSULT_PRICE * 2));
+    assert_eq!(f.token.balance(&f.funder), before - CONSULT_PRICE * 2);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE * 2);
 
     f.voucher.reduce_amount(&f.funder, &id, &CONSULT_PRICE);
     // The funder recovers exactly the difference each time, and the escrow
@@ -1023,7 +887,7 @@ fn reducing_twice_returns_the_difference_each_time() {
 #[test]
 fn cannot_reduce_below_the_listed_price() {
     let f = setup();
-    let overpaid = MAX_OVERPAID;
+    let overpaid = CONSULT_PRICE * 2;
     let id = fund_overpaid(&f, overpaid);
 
     let err = f
@@ -1042,7 +906,7 @@ fn cannot_reduce_below_the_listed_price() {
 #[test]
 fn cannot_reduce_after_the_voucher_is_claimed() {
     let f = setup();
-    let id = fund_overpaid(&f, MAX_OVERPAID);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
     f.voucher.claim(&f.provider, &id);
 
     let err = f
@@ -1052,13 +916,13 @@ fn cannot_reduce_after_the_voucher_is_claimed() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::InvalidStatus);
-    assert_eq!(f.voucher.get_voucher(&id).amount, MAX_OVERPAID);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE * 2);
 }
 
 #[test]
 fn cannot_reduce_after_the_voucher_is_settled() {
     let f = setup();
-    let id = fund_overpaid(&f, MAX_OVERPAID);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
     f.voucher.claim(&f.provider, &id);
     f.voucher.attest(&f.attester, &id);
     advance(&f.env, DISPUTE_WINDOW + 1);
@@ -1076,7 +940,7 @@ fn cannot_reduce_after_the_voucher_is_settled() {
 #[test]
 fn only_the_funder_can_reduce_the_amount() {
     let f = setup();
-    let id = fund_overpaid(&f, MAX_OVERPAID);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
     let stranger = Address::generate(&f.env);
 
     let err = f
@@ -1086,13 +950,13 @@ fn only_the_funder_can_reduce_the_amount() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::NotAuthorized);
-    assert_eq!(f.voucher.get_voucher(&id).amount, MAX_OVERPAID);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE * 2);
 }
 
 #[test]
 fn cannot_reduce_to_the_same_or_a_higher_amount() {
     let f = setup();
-    let overpaid = MAX_OVERPAID;
+    let overpaid = CONSULT_PRICE * 2;
     let id = fund_overpaid(&f, overpaid);
 
     let err = f
@@ -1116,7 +980,7 @@ fn cannot_reduce_to_the_same_or_a_higher_amount() {
 #[test]
 fn rejects_a_non_positive_new_amount() {
     let f = setup();
-    let id = fund_overpaid(&f, MAX_OVERPAID);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
 
     let err = f
         .voucher
@@ -1133,7 +997,7 @@ fn rejects_a_non_positive_new_amount() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::InvalidAmount);
-    assert_eq!(f.voucher.get_voucher(&id).amount, MAX_OVERPAID);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE * 2);
 }
 
 #[test]
@@ -1141,7 +1005,7 @@ fn cannot_reduce_when_the_service_is_no_longer_offered() {
     // No listed price means no floor to reduce towards. The funder can
     // still refund the voucher at expiry.
     let f = setup();
-    let id = fund_overpaid(&f, MAX_OVERPAID);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
     f.registry.remove_service(&f.provider, &CONSULT);
 
     let err = f
@@ -1151,14 +1015,14 @@ fn cannot_reduce_when_the_service_is_no_longer_offered() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::ServiceNotOffered);
-    assert_eq!(f.voucher.get_voucher(&id).amount, MAX_OVERPAID);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE * 2);
 }
 
 #[test]
 fn reduce_uses_the_price_at_call_time() {
     // A clinic that lowers its price frees the funder to reduce further.
     let f = setup();
-    let overpaid = MAX_OVERPAID;
+    let overpaid = CONSULT_PRICE * 2;
     let id = fund_overpaid(&f, overpaid);
     let cheaper = CONSULT_PRICE / 2;
 
@@ -1167,6 +1031,7 @@ fn reduce_uses_the_price_at_call_time() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &cheaper,
+        &None::<String>,
     );
 
     f.voucher.reduce_amount(&f.funder, &id, &cheaper);
@@ -1177,7 +1042,7 @@ fn reduce_uses_the_price_at_call_time() {
 fn cannot_reduce_below_a_price_the_clinic_has_raised() {
     // The floor is the price at call time, not the price at funding time.
     let f = setup();
-    let overpaid = MAX_OVERPAID;
+    let overpaid = CONSULT_PRICE * 2;
     let id = fund_overpaid(&f, overpaid);
     let effective_at = START_TIME + MIN_PRICE_NOTICE_SECS;
     f.registry.schedule_service_price(
@@ -1202,7 +1067,7 @@ fn cannot_reduce_below_a_price_the_clinic_has_raised() {
 #[test]
 fn a_reduced_voucher_settles_at_the_reduced_amount() {
     let f = setup();
-    let id = fund_overpaid(&f, MAX_OVERPAID);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
     f.voucher.reduce_amount(&f.funder, &id, &CONSULT_PRICE);
 
     f.voucher.claim(&f.provider, &id);
@@ -1227,7 +1092,7 @@ fn a_reduced_voucher_settles_at_the_reduced_amount() {
 #[test]
 fn amount_reduced_event_snapshot() {
     let f = setup();
-    let overpaid = MAX_OVERPAID;
+    let overpaid = CONSULT_PRICE * 2;
     let id = fund_overpaid(&f, overpaid);
 
     f.voucher.reduce_amount(&f.funder, &id, &CONSULT_PRICE);
@@ -1406,6 +1271,7 @@ fn quote_equals_settlement_for_every_amount() {
     // division rounds the fee down), amounts that land exactly on a unit,
     // ordinary prices, and the largest amount the fixture can fund.
     const CHEAP: u32 = 202;
+    const CHEAP_PRICE: i128 = 1;
     // The funder starts with 1_000_000_000 units, so this is the maximum
     // amount a single voucher can carry in this fixture.
     const MAX_AMOUNT: i128 = 1_000_000_000;
@@ -1431,9 +1297,8 @@ fn quote_equals_settlement_for_every_amount() {
             &f.provider,
             &CHEAP,
             &String::from_str(&f.env, "Cheap service"),
-            // Priced at the amount: a voucher can be at most
-            // MAX_OVERPAY_BPS above its listed price.
-            &amount,
+            &CHEAP_PRICE,
+            &None::<String>,
         );
 
         let (fee, net) = f.voucher.quote(&amount);
@@ -1511,6 +1376,77 @@ fn quote_rejects_an_amount_whose_fee_overflows() {
 }
 
 #[test]
+fn rounding_policy_defaults_to_down() {
+    let f = setup();
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Down);
+}
+
+#[test]
+fn set_rounding_policy_round_trip() {
+    let f = setup();
+    f.voucher
+        .set_rounding_policy(&f.admin, &RoundingPolicy::Nearest);
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Nearest);
+    f.voucher.set_rounding_policy(&f.admin, &RoundingPolicy::Up);
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Up);
+    f.voucher
+        .set_rounding_policy(&f.admin, &RoundingPolicy::Down);
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Down);
+}
+
+#[test]
+fn rounding_down_truncates_in_favour_of_clinic() {
+    let f = setup();
+    // fee_bps = 100 (1%). Amount 101: fee = 101 * 100 / 10_000 = 1.01 → 1
+    let (fee, net) = f.voucher.quote(&101);
+    assert_eq!(fee, 1);
+    assert_eq!(net, 100);
+}
+
+#[test]
+fn rounding_nearest_rounds_to_closer_value() {
+    let f = setup();
+    f.voucher
+        .set_rounding_policy(&f.admin, &RoundingPolicy::Nearest);
+    // 101 * 100 = 10100; 10100 / 10000 = 1 remainder 100.
+    // 100 * 2 = 200 < 10000, so rounds down.
+    assert_eq!(f.voucher.quote(&101).0, 1);
+    // 150 * 100 = 15000; 15000 / 10000 = 1 remainder 5000.
+    // 5000 * 2 = 10000 >= 10000, so rounds up.
+    assert_eq!(f.voucher.quote(&150).0, 2);
+}
+
+#[test]
+fn rounding_up_favours_protocol() {
+    let f = setup();
+    f.voucher.set_rounding_policy(&f.admin, &RoundingPolicy::Up);
+    // 101 * 100 = 10100; remainder 100 > 0, so fee = 2.
+    assert_eq!(f.voucher.quote(&101).0, 2);
+    // Exact division: 100 * 100 = 10000 / 10000 = 1 remainder 0.
+    assert_eq!(f.voucher.quote(&100).0, 1);
+}
+
+#[test]
+fn settlement_shares_sum_to_escrow_under_every_policy() {
+    for policy in [
+        RoundingPolicy::Down,
+        RoundingPolicy::Nearest,
+        RoundingPolicy::Up,
+    ] {
+        for amount in [1i128, 3, 99, 101, 150, 999, 10_001, 30_000_000] {
+            let f = setup();
+            f.voucher.set_rounding_policy(&f.admin, &policy);
+            let (fee, net) = f.voucher.quote(&amount);
+            assert_eq!(
+                fee + net,
+                amount,
+                "fee + net != amount for {amount} under {policy:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn settlement_is_permissionless() {
     // A provider must not depend on the funder or an operator to get paid.
     let f = setup();
@@ -1585,155 +1521,6 @@ fn cannot_claim_twice() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::InvalidStatus);
-}
-
-// ----- release claim -----
-
-#[test]
-fn release_claim_resets_voucher_to_funded_and_clears_claimed_at() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-
-    let claimed = f.voucher.get_voucher(&id);
-    assert_eq!(claimed.status, VoucherStatus::Claimed);
-    assert_eq!(claimed.claimed_at, START_TIME);
-
-    f.voucher.release_claim(&f.provider, &id);
-
-    let e = one_event(&f);
-    assert_name_and_topic(&e, "claim_released");
-    assert_eq!(field_u64(&e, "voucher_id"), id);
-    assert_eq!(field_names(&e), ["voucher_id"]);
-
-    let released = f.voucher.get_voucher(&id);
-    assert_eq!(released.status, VoucherStatus::Funded);
-    assert_eq!(released.claimed_at, 0);
-}
-
-#[test]
-fn non_provider_cannot_release_claim() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-
-    let impostor = Address::generate(&f.env);
-    let err = f
-        .voucher
-        .try_release_claim(&impostor, &id)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::NotAuthorized);
-
-    let err = f
-        .voucher
-        .try_release_claim(&f.funder, &id)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::NotAuthorized);
-
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
-}
-
-#[test]
-fn cannot_release_claim_when_already_attested() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.attest(&f.attester, &id);
-
-    let err = f
-        .voucher
-        .try_release_claim(&f.provider, &id)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::InvalidStatus);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Attested);
-}
-
-#[test]
-fn cannot_release_claim_when_not_claimed() {
-    let f = setup();
-    let id = fund(&f);
-
-    // Funded state
-    let err = f
-        .voucher
-        .try_release_claim(&f.provider, &id)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::InvalidStatus);
-
-    // Refunded state
-    advance(&f.env, 31 * 24 * 60 * 60);
-    f.voucher.refund(&id);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
-
-    let err = f
-        .voucher
-        .try_release_claim(&f.provider, &id)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::InvalidStatus);
-}
-
-#[test]
-fn released_voucher_can_be_reclaimed_or_refunded() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.release_claim(&f.provider, &id);
-
-    // Reclaim post-release
-    f.voucher.claim(&f.provider, &id);
-    let reclaimed = f.voucher.get_voucher(&id);
-    assert_eq!(reclaimed.status, VoucherStatus::Claimed);
-    assert_ne!(reclaimed.claimed_at, 0);
-
-    // Release again
-    f.voucher.release_claim(&f.provider, &id);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
-
-    // Refund post-release once expired
-    advance(&f.env, 31 * 24 * 60 * 60);
-    f.voucher.refund(&id);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
-}
-
-#[test]
-fn released_voucher_with_presence_commitment_can_be_reclaimed_with_proof() {
-    let f = setup();
-    let secret = Bytes::from_slice(&f.env, b"patient secret");
-    let id = fund_with(
-        &f,
-        &VoucherOptions {
-            presence_commitment: Some(commit(&f.env, &secret)),
-            dispute_window: None,
-        },
-    );
-    f.voucher.claim_with_proof(&f.provider, &id, &secret);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
-
-    f.voucher.release_claim(&f.provider, &id);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
-
-    // Cannot plain claim
-    let err = f
-        .voucher
-        .try_claim(&f.provider, &id)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::PresenceProofRequired);
-
-    // Reclaim with proof succeeds
-    f.voucher.claim_with_proof(&f.provider, &id, &secret);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
 }
 
 // ----- attestation -----
@@ -2016,44 +1803,6 @@ fn funder_disputes_claimed_but_undelivered_care() {
 
     f.voucher.dispute(&f.funder, &id, &1u32);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Disputed);
-    assert_eq!(f.voucher.get_voucher(&id).disputed_at, START_TIME);
-}
-
-#[test]
-fn disputed_voucher_cannot_be_refunded_before_resolution_deadline() {
-    let f = setup();
-    let before = f.token.balance(&f.funder);
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.dispute(&f.funder, &id, &1u32);
-
-    let refundable_at = START_TIME + DISPUTE_RESOLUTION_SECS;
-    assert_eq!(f.voucher.refundable_at(&id), refundable_at);
-    f.env
-        .ledger()
-        .with_mut(|li| li.timestamp = refundable_at - 1);
-
-    let err = f.voucher.try_refund(&id).err().unwrap().unwrap();
-    assert_eq!(err, VoucherError::NotYetExpired);
-    assert_eq!(f.token.balance(&f.funder), before - CONSULT_PRICE);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Disputed);
-}
-
-#[test]
-fn disputed_voucher_refunds_to_funder_after_resolution_deadline() {
-    let f = setup();
-    let before = f.token.balance(&f.funder);
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.dispute(&f.funder, &id, &1u32);
-    advance(&f.env, DISPUTE_RESOLUTION_SECS);
-
-    f.voucher.refund(&id);
-
-    assert_eq!(f.token.balance(&f.funder), before);
-    assert_eq!(f.token.balance(&f.provider), 0);
-    assert_eq!(f.token.balance(&f.fee_account), 0);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
 }
 
 #[test]
@@ -2066,77 +1815,6 @@ fn funder_disputes_within_window() {
 
     f.voucher.dispute(&f.funder, &id, &2u32);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Disputed);
-    assert_eq!(
-        f.voucher.get_voucher(&id).disputed_at,
-        START_TIME + DISPUTE_WINDOW - 10
-    );
-}
-
-#[test]
-fn clinic_responds_to_dispute_once() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.dispute(&f.funder, &id, &1u32);
-
-    f.voucher.respond_to_dispute(&f.provider, &id, &2u32);
-    assert_eq!(f.voucher.get_voucher(&id).response_code, 2);
-
-    let err = f
-        .voucher
-        .try_respond_to_dispute(&f.provider, &id, &3u32)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::DisputeAlreadyResponded);
-}
-
-#[test]
-fn cannot_respond_to_a_non_disputed_voucher() {
-    let f = setup();
-    let id = fund(&f);
-
-    let err = f
-        .voucher
-        .try_respond_to_dispute(&f.provider, &id, &1u32)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::InvalidStatus);
-}
-
-#[test]
-fn only_the_voucher_provider_can_respond_to_a_dispute() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.dispute(&f.funder, &id, &1u32);
-    let stranger = Address::generate(&f.env);
-
-    let err = f
-        .voucher
-        .try_respond_to_dispute(&stranger, &id, &1u32)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::NotAuthorized);
-}
-
-#[test]
-fn response_code_zero_is_reserved_for_no_response() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.dispute(&f.funder, &id, &1u32);
-
-    let err = f
-        .voucher
-        .try_respond_to_dispute(&f.provider, &id, &0u32)
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::InvalidResponseCode);
-    assert_eq!(f.voucher.get_voucher(&id).response_code, 0);
 }
 
 #[test]
@@ -2193,7 +1871,6 @@ fn resolving_for_funder_refunds() {
     let id = fund(&f);
     f.voucher.claim(&f.provider, &id);
     f.voucher.dispute(&f.funder, &id, &1u32);
-    advance(&f.env, DISPUTE_RESOLUTION_SECS - 1);
 
     f.voucher.resolve_dispute(&f.admin, &id, &true);
 
@@ -2402,7 +2079,6 @@ fn initialize_is_single_shot() {
             &a,
             &a,
             &a,
-            &DEFAULT_MAX_VOUCHER_AMOUNT,
             &DISPUTE_WINDOW,
             &FEE_BPS,
             &ATTESTER_SHARE_BPS,
@@ -2423,17 +2099,7 @@ fn excessive_fee_rejected_at_init() {
     let client = VoucherEscrowClient::new(&env, &addr);
 
     let err = client
-        .try_initialize(
-            &a,
-            &a,
-            &a,
-            &a,
-            &DEFAULT_MAX_VOUCHER_AMOUNT,
-            &DISPUTE_WINDOW,
-            &1_001u32,
-            &0u32,
-            &a,
-        )
+        .try_initialize(&a, &a, &a, &a, &DISPUTE_WINDOW, &1_001u32, &0u32, &a)
         .err()
         .unwrap()
         .unwrap();
@@ -2456,7 +2122,6 @@ fn excessive_attester_share_rejected_at_init() {
             &a,
             &a,
             &a,
-            &DEFAULT_MAX_VOUCHER_AMOUNT,
             &DISPUTE_WINDOW,
             &FEE_BPS,
             &(FEE_BPS + 1),
@@ -3003,22 +2668,6 @@ fn dispute_event_snapshot_carries_service_and_amount() {
 }
 
 #[test]
-fn dispute_responded_event_snapshot_carries_response_code() {
-    let f = setup();
-    let id = fund(&f);
-    f.voucher.claim(&f.provider, &id);
-    f.voucher.dispute(&f.funder, &id, &1u32);
-
-    f.voucher.respond_to_dispute(&f.provider, &id, &2u32);
-
-    let e = one_event(&f);
-    assert_name_and_topic(&e, "dispute_responded");
-    assert_eq!(field_u64(&e, "voucher_id"), id);
-    assert_eq!(field_u32(&e, "response_code"), 2);
-    assert_eq!(field_names(&e), ["response_code", "voucher_id"]);
-}
-
-#[test]
 fn settle_event_snapshot_carries_service_and_amount() {
     let f = setup();
     let id = fund(&f);
@@ -3199,10 +2848,6 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`funder`", funder_addr),
     },
     AuthCase {
-        function: "reassign",
-        auth: signer("`funder`", funder_addr),
-    },
-    AuthCase {
         function: "claim",
         auth: signer("`provider`", provider_addr),
     },
@@ -3221,10 +2866,6 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "dispute",
         auth: signer("`funder`", funder_addr),
-    },
-    AuthCase {
-        function: "respond_to_dispute",
-        auth: signer("`provider`", provider_addr),
     },
     AuthCase {
         function: "settle",
@@ -3255,16 +2896,8 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
-        function: "schedule_max_amount",
+        function: "set_presence_threshold",
         auth: signer("`admin`", admin_addr),
-    },
-    AuthCase {
-        function: "activate_max_amount",
-        auth: Auth::Free("none (permissionless)"),
-    },
-    AuthCase {
-        function: "get_pending_max_amount",
-        auth: Auth::Free("none (view)"),
     },
     AuthCase {
         function: "propose_admin",
@@ -3387,7 +3020,6 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &a,
                 &a,
                 &a,
-                &DEFAULT_MAX_VOUCHER_AMOUNT,
                 &DISPUTE_WINDOW,
                 &FEE_BPS,
                 &ATTESTER_SHARE_BPS,
@@ -3413,7 +3045,7 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             );
         }
         "reduce_amount" => {
-            let id = fund_overpaid(&f.f, MAX_OVERPAID);
+            let id = fund_overpaid(&f.f, CONSULT_PRICE * 2);
             voucher.reduce_amount(&f.f.funder, &id, &CONSULT_PRICE);
         }
         "redirect" => {
@@ -3436,12 +3068,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &CONSULT,
                 &String::from_str(env, "Outpatient consult"),
                 &CONSULT_PRICE,
+                &None::<String>,
             );
             voucher.redirect(&f.f.funder, &id, &provider);
-        }
-        "reassign" => {
-            let id = fund(&f.f);
-            voucher.reassign(&f.f.funder, &id, &BytesN::from_array(env, &[0x42u8; 32]));
         }
         "claim" => {
             let id = fund(&f.f);
@@ -3457,11 +3086,6 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 },
             );
             voucher.claim_with_proof(&f.f.provider, &id, &secret);
-        }
-        "release_claim" => {
-            let id = fund(&f.f);
-            voucher.claim(&f.f.provider, &id);
-            voucher.release_claim(&f.f.provider, &id);
         }
         "set_dispute_window_bounds" => {
             voucher.set_dispute_window_bounds(&f.f.admin, &60, &(60 * 60));
@@ -3486,12 +3110,6 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             let id = fund(&f.f);
             voucher.claim(&f.f.provider, &id);
             voucher.dispute(&f.f.funder, &id, &1u32);
-        }
-        "respond_to_dispute" => {
-            let id = fund(&f.f);
-            voucher.claim(&f.f.provider, &id);
-            voucher.dispute(&f.f.funder, &id, &1u32);
-            voucher.respond_to_dispute(&f.f.provider, &id, &1u32);
         }
         "settle" => {
             let id = fund(&f.f);
@@ -3523,24 +3141,8 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "set_max_escrow_per_provider" => {
             voucher.set_max_escrow_per_provider(&f.f.admin, &CONSULT_PRICE);
         }
-        "schedule_max_amount" => {
-            voucher.schedule_max_amount(
-                &f.f.admin,
-                &(CONSULT_PRICE * 2),
-                &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS),
-            );
-        }
-        "activate_max_amount" => {
-            voucher.schedule_max_amount(
-                &f.f.admin,
-                &(CONSULT_PRICE * 2),
-                &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS),
-            );
-            advance(env, MAX_AMOUNT_CHANGE_DELAY_SECS);
-            voucher.activate_max_amount();
-        }
-        "get_pending_max_amount" => {
-            voucher.get_pending_max_amount();
+        "set_presence_threshold" => {
+            voucher.set_presence_threshold(&f.f.admin, &CONSULT_PRICE);
         }
         "get_max_escrow_per_provider" => {
             voucher.get_max_escrow_per_provider();
@@ -4032,7 +3634,6 @@ fn initialized_event_snapshot() {
         &a,
         &a,
         &a,
-        &DEFAULT_MAX_VOUCHER_AMOUNT,
         &DISPUTE_WINDOW,
         &FEE_BPS,
         &ATTESTER_SHARE_BPS,
@@ -4724,6 +4325,7 @@ fn updated_ledger_is_stamped_by_every_transition() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
 
     sequence += 1;
@@ -4992,7 +4594,7 @@ fn clawback_then_resolving_a_dispute_returns_escrow_shortfall() {
 fn clawback_then_reducing_the_amount_returns_escrow_shortfall() {
     let f = setup();
     let issuer = issuer_with_clawback(&f);
-    let id = fund_overpaid(&f, MAX_OVERPAID);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
     issuer.clawback(&f.voucher.address, &1);
 
     let err = f
@@ -5002,7 +4604,7 @@ fn clawback_then_reducing_the_amount_returns_escrow_shortfall() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::EscrowShortfall);
-    assert_eq!(f.voucher.get_voucher(&id).amount, MAX_OVERPAID);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE * 2);
 }
 
 #[test]
@@ -5102,7 +4704,7 @@ fn not_initialized_errors() {
         .try_create_voucher(
             &a,
             &BytesN::from_array(&env, &[1u8; 32]),
-            &Address::generate(&env),
+            &a,
             &1u32,
             &100i128,
             &(env.ledger().timestamp() + 1000),
@@ -5150,6 +4752,7 @@ fn math_overflow_in_fee_calculation() {
         &CONSULT,
         &String::from_str(&env, "Consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
 
@@ -5167,29 +4770,26 @@ fn math_overflow_in_fee_calculation() {
         &registry_addr,
         &receipt_addr,
         &token_addr,
-        &i128::MAX,
         &DISPUTE_WINDOW,
         &1_000u32,
         &0u32,
         &fee_account,
     );
 
-    // The overpayment cap refuses an amount this far above the listed price
-    // when the voucher is funded, so the fee arithmetic at settlement never
-    // sees it.
-    let err = voucher
-        .try_create_voucher(
-            &funder,
-            &patient(&env),
-            &provider,
-            &CONSULT,
-            &i128::MAX,
-            &(START_TIME + 30 * 24 * 60 * 60),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::AmountAboveMaxPrice);
+    let id = voucher.create_voucher(
+        &funder,
+        &patient(&env),
+        &provider,
+        &CONSULT,
+        &i128::MAX,
+        &(START_TIME + 30 * 24 * 60 * 60),
+    );
+    // settle() calls fee_for internally which can overflow
+    voucher.claim(&provider, &id);
+    voucher.attest(&attester, &id);
+    advance(&env, DISPUTE_WINDOW + 1);
+    let err = voucher.try_settle(&id).err().unwrap().unwrap();
+    assert_eq!(err, VoucherError::MathOverflow);
 }
 
 // ----- clinic capacity and per-clinic escrow cap -----
@@ -5428,9 +5028,8 @@ fn split_resolution_releases_open_escrow_and_exposure() {
 #[test]
 fn reducing_a_voucher_lowers_the_clinics_exposure() {
     let f = setup();
-    let overpaid = CONSULT_PRICE * 6 / 5;
-    fund_overpaid(&f, overpaid);
-    let id = fund_overpaid(&f, overpaid);
+    fund_overpaid(&f, CONSULT_PRICE * 2);
+    let id = fund_overpaid(&f, CONSULT_PRICE * 2);
 
     f.voucher.reduce_amount(&f.funder, &id, &CONSULT_PRICE);
 
@@ -5438,135 +5037,15 @@ fn reducing_a_voucher_lowers_the_clinics_exposure() {
         f.voucher.get_exposure(&f.provider),
         Exposure {
             vouchers: 2,
-            value: overpaid + CONSULT_PRICE
+            value: 3 * CONSULT_PRICE
         }
     );
     let (open_escrow, _) = f.voucher.escrow_summary();
-    assert_eq!(open_escrow, overpaid + CONSULT_PRICE);
+    assert_eq!(open_escrow, 3 * CONSULT_PRICE);
 }
-
-// ----- configurable maximum voucher amount -----
-
-#[test]
-fn maximum_voucher_amount_is_inclusive() {
-    let f = setup();
-    let id = fund_overpaid(&f, DEFAULT_MAX_VOUCHER_AMOUNT);
-    assert_eq!(
-        f.voucher.get_voucher(&id).amount,
-        DEFAULT_MAX_VOUCHER_AMOUNT
-    );
-}
-
-#[test]
-fn amount_above_maximum_is_rejected_before_escrow() {
-    let f = setup();
-    let err = f
-        .voucher
-        .try_create_voucher(
-            &f.funder,
-            &patient(&f.env),
-            &f.provider,
-            &CONSULT,
-            &(DEFAULT_MAX_VOUCHER_AMOUNT + 1),
-            &(START_TIME + 30 * 24 * 60 * 60),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::AmountExceedsMax);
-    assert_escrow(&f, 0);
-}
-
-#[test]
-fn zero_maximum_rejected_at_init() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let a = Address::generate(&env);
-    let address = env.register(VoucherEscrow, ());
-    let err = VoucherEscrowClient::new(&env, &address)
-        .try_initialize(
-            &a,
-            &a,
-            &a,
-            &a,
-            &0i128,
-            &DISPUTE_WINDOW,
-            &FEE_BPS,
-            &ATTESTER_SHARE_BPS,
-            &a,
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::InvalidMaxAmount);
-}
-
-#[test]
-fn max_amount_change_obeys_its_notice_period() {
-    let f = setup();
-    let new_max = CONSULT_PRICE * 2;
-    let effective_at = START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS;
-    f.voucher
-        .schedule_max_amount(&f.admin, &new_max, &effective_at);
-
-    assert_eq!(
-        f.voucher.get_config().max_amount,
-        DEFAULT_MAX_VOUCHER_AMOUNT
-    );
-    assert_eq!(
-        f.voucher.get_pending_max_amount(),
-        Some((new_max, effective_at))
-    );
-    let early_err = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
-    assert_eq!(early_err, VoucherError::MaxAmountChangeNotReady);
-
-    advance(&f.env, MAX_AMOUNT_CHANGE_DELAY_SECS);
-    f.voucher.activate_max_amount();
-    assert_eq!(f.voucher.get_config().max_amount, new_max);
-    assert_eq!(f.voucher.get_pending_max_amount(), None);
-
-    let id = fund_overpaid(&f, new_max);
-    assert_eq!(f.voucher.get_voucher(&id).amount, new_max);
-    let err = f
-        .voucher
-        .try_create_voucher(
-            &f.funder,
-            &patient(&f.env),
-            &f.provider,
-            &CONSULT,
-            &(new_max + 1),
-            &(START_TIME + 30 * 24 * 60 * 60),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(err, VoucherError::AmountExceedsMax);
-}
-
-#[test]
-fn invalid_or_missing_max_amount_changes_are_rejected() {
-    let f = setup();
-    let now = START_TIME;
-    let invalid_amount = f
-        .voucher
-        .try_schedule_max_amount(&f.admin, &0i128, &(now + MAX_AMOUNT_CHANGE_DELAY_SECS))
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(invalid_amount, VoucherError::InvalidMaxAmount);
-
-    let too_soon = f
-        .voucher
-        .try_schedule_max_amount(
-            &f.admin,
-            &CONSULT_PRICE,
-            &(now + MAX_AMOUNT_CHANGE_DELAY_SECS - 1),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(too_soon, VoucherError::MaxAmountNoticeTooShort);
-
-    let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
-    assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
-}
+#[cfg(test)]
+mod costs;
+#[cfg(test)]
+mod dispute_fuzz;
+#[cfg(test)]
+mod nonstandard_token;
