@@ -74,6 +74,7 @@ step() {
 
 on_error() {
   printf '\n\033[31mFAILED at: %s\033[0m\n' "$STEP" >&2
+  # shellcheck disable=SC2016 # the backticks and $ are literal text for the user to type, not shell syntax
   printf 'Set DEBUG=1 and re-run with `bash -x` for the command that failed.\n' >&2
 }
 
@@ -149,6 +150,7 @@ step "Seeding with scripts/seed.sh"
 step "Checking that voucher 1 is Attested on chain"
 # shellcheck disable=SC1090
 set -a
+# shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
 

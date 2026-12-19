@@ -65,9 +65,9 @@ run() {
 
 command -v stellar >/dev/null || die "the stellar CLI is required"
 
-ADMIN_ADDR="$(stellar keys address "$ADMIN" 2>/dev/null)" || \
+stellar keys address "$ADMIN" >/dev/null 2>&1 || \
   die "no identity named $ADMIN — run: stellar keys generate $ADMIN"
-ISSUER_ADDR="$(stellar keys address "$ISSUER" 2>/dev/null)" || \
+stellar keys address "$ISSUER" >/dev/null 2>&1 || \
   die "no identity named $ISSUER — run: stellar keys generate $ISSUER"
 
 RPC_FLAG=""
@@ -126,6 +126,7 @@ fi
 # ── Step 6: Print follow-up variables ────────────────────────────────────
 
 if [ "$DRY_RUN" -eq 0 ] && [ -f "$ENV_FILE" ]; then
+  # shellcheck disable=SC1090
   set -a; source "$ENV_FILE"; set +a
   say "Deployment complete — update these variables downstream"
   cat <<BLOCK

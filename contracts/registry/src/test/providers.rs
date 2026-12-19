@@ -582,3 +582,114 @@ fn reinstating_with_reason_zero_is_rejected() {
     assert_eq!(err, RegistryError::MissingReasonCode);
     assert_still_suspended(&f, &provider);
 }
+
+// ----- verification expiry warning (#396) -----
+
+#[test]
+fn warns_once_inside_the_window_before_expiry() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let now = f.env.ledger().timestamp();
+    let window = 7 * 24 * 60 * 60;
+    let expires_at = now + window + 1;
+    f.client
+        .set_verification_expiry(&f.admin, &provider, &expires_at);
+
+    // Too early: still outside the window.
+    assert!(!f.client.check_verification_expiry(&provider));
+
+    f.env
+        .ledger()
+        .with_mut(|li| li.timestamp = expires_at - window);
+
+    assert!(f.client.check_verification_expiry(&provider));
+    // Firing again in the same cycle is a no-op.
+    assert!(!f.client.check_verification_expiry(&provider));
+}
+
+#[test]
+fn does_not_warn_once_verification_has_already_lapsed() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let now = f.env.ledger().timestamp();
+    let expires_at = now + 100;
+    f.client
+        .set_verification_expiry(&f.admin, &provider, &expires_at);
+
+    f.env.ledger().with_mut(|li| li.timestamp = expires_at);
+    assert!(!f.client.check_verification_expiry(&provider));
+}
+
+#[test]
+fn no_expiry_set_never_warns() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    assert!(!f.client.check_verification_expiry(&provider));
+}
+
+#[test]
+fn renewing_the_expiry_starts_a_fresh_warning_cycle() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let now = f.env.ledger().timestamp();
+    let window = 7 * 24 * 60 * 60;
+    let expires_at = now + window;
+    f.client
+        .set_verification_expiry(&f.admin, &provider, &expires_at);
+    assert!(f.client.check_verification_expiry(&provider));
+    assert!(!f.client.check_verification_expiry(&provider));
+
+    // Renewed further out, then brought back into the window: warns again.
+    let new_expiry = expires_at + 1000;
+    f.client
+        .set_verification_expiry(&f.admin, &provider, &new_expiry);
+    f.env
+        .ledger()
+        .with_mut(|li| li.timestamp = new_expiry - window);
+    assert!(f.client.check_verification_expiry(&provider));
+}
+
+#[test]
+fn custom_warning_window_is_honoured() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let now = f.env.ledger().timestamp();
+    let custom_window = 2 * 24 * 60 * 60;
+    f.client.set_expiry_warning_window(&f.admin, &custom_window);
+
+    let expires_at = now + custom_window + 10;
+    f.client
+        .set_verification_expiry(&f.admin, &provider, &expires_at);
+    assert!(!f.client.check_verification_expiry(&provider));
+
+    f.env
+        .ledger()
+        .with_mut(|li| li.timestamp = expires_at - custom_window);
+    assert!(f.client.check_verification_expiry(&provider));
+}
+
+#[test]
+fn zero_warning_window_is_rejected() {
+    let f = setup();
+    let err = f
+        .client
+        .try_set_expiry_warning_window(&f.admin, &0u64)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidExpiryWarningWindow);
+}
+
+#[test]
+fn only_admin_or_verifier_may_set_expiry() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let stranger = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_set_verification_expiry(&stranger, &provider, &(f.env.ledger().timestamp() + 100))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+}
