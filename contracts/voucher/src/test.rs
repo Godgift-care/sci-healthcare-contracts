@@ -4875,6 +4875,152 @@ fn old_voucher_layout_still_decodes() {
 }
 
 #[test]
+fn v2_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 78u64;
+    let old = crate::storage::StoredVoucherV2(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, 0);
+    assert_eq!(v.response_code, 0);
+    assert_eq!(v.outcome_code, 0);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
+fn v3_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 79u64;
+    let old = crate::storage::StoredVoucherV3(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Disputed,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+        START_TIME + 25,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.response_code, 0);
+    assert_eq!(v.outcome_code, 0);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
+fn v4_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 80u64;
+    let old = crate::storage::StoredVoucherV4(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Disputed,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+        START_TIME + 25,
+        7,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.response_code, 7);
+    assert_eq!(v.outcome_code, 0);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
+fn v5_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 81u64;
+    let old = crate::storage::StoredVoucherV5(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+        START_TIME + 25,
+        7,
+        crate::types::OUTCOME_TREATED,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.response_code, 7);
+    assert_eq!(v.outcome_code, crate::types::OUTCOME_TREATED);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
 fn voucher_with_an_unexpected_layout_is_not_found() {
     let f = setup();
     let id = 1u64;

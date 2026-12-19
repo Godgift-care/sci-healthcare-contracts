@@ -53,7 +53,9 @@ FUNDER_ID="${FUNDER_ID:-sci-funder}"
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
 [ -f "$ENV_FILE" ] || { echo "No deployment found at $ENV_FILE. Run deploy.sh first."; exit 1; }
 # shellcheck disable=SC1090
-set -a; source "$ENV_FILE"; set +a
+set -a
+source "$ENV_FILE"
+set +a
 
 N="--network $NETWORK"
 ADMIN_ADDR="$(stellar keys address "$ADMIN")"

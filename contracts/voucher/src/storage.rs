@@ -73,79 +73,79 @@ pub(crate) struct StoredVoucherV1(
 #[contracttype]
 #[derive(Clone)]
 pub(crate) struct StoredVoucherV2(
-    Address,
-    BytesN<32>,
-    Address,
-    u32,
-    i128,
-    VoucherStatus,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    Option<Address>,
-    u32, // updated_ledger
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
 );
 
 #[contracttype]
 #[derive(Clone)]
 pub(crate) struct StoredVoucherV3(
-    Address,
-    BytesN<32>,
-    Address,
-    u32,
-    i128,
-    VoucherStatus,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    Option<Address>,
-    u32, // updated_ledger
-    u64, // disputed_at
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
+    pub(crate) u64, // disputed_at
 );
 
 #[contracttype]
 #[derive(Clone)]
 pub(crate) struct StoredVoucherV4(
-    Address,
-    BytesN<32>,
-    Address,
-    u32,
-    i128,
-    VoucherStatus,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    Option<Address>,
-    u32, // updated_ledger
-    u64, // disputed_at
-    u32, // response_code
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
+    pub(crate) u64, // disputed_at
+    pub(crate) u32, // response_code
 );
 
 #[contracttype]
 #[derive(Clone)]
 pub(crate) struct StoredVoucherV5(
-    Address,
-    BytesN<32>,
-    Address,
-    u32,
-    i128,
-    VoucherStatus,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    Option<Address>,
-    u32, // updated_ledger
-    u64, // disputed_at
-    u32, // response_code
-    u32, // outcome_code
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
+    pub(crate) u64, // disputed_at
+    pub(crate) u32, // response_code
+    pub(crate) u32, // outcome_code
 );
 
 impl StoredVoucher {

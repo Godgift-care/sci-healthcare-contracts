@@ -54,7 +54,9 @@ command -v stellar >/dev/null || die "the stellar CLI is required: https://githu
 command -v jq >/dev/null || die "jq is required"
 [ -f "$ENV_FILE" ] || die "no deployment file at $ENV_FILE"
 # shellcheck disable=SC1090
-set -a; source "$ENV_FILE"; set +a
+set -a
+source "$ENV_FILE"
+set +a
 
 for var in REGISTRY_CONTRACT_ID VOUCHER_CONTRACT_ID RECEIPT_CONTRACT_ID USDC_CONTRACT_ID ADMIN_ADDRESS; do
   [ -n "${!var:-}" ] || die "$var is not set in $ENV_FILE"

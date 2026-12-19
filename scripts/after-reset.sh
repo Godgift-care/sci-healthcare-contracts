@@ -127,7 +127,9 @@ fi
 
 if [ "$DRY_RUN" -eq 0 ] && [ -f "$ENV_FILE" ]; then
   # shellcheck disable=SC1090
-  set -a; source "$ENV_FILE"; set +a
+  set -a
+  source "$ENV_FILE"
+  set +a
   say "Deployment complete — update these variables downstream"
   cat <<BLOCK
 

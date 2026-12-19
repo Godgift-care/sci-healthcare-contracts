@@ -65,7 +65,9 @@ command -v stellar >/dev/null || die "the stellar CLI is required: https://githu
 command -v jq >/dev/null || die "jq is required"
 [ -f "$ENV_FILE" ] || die "no deployment at $ENV_FILE"
 # shellcheck disable=SC1090
-set -a; source "$ENV_FILE"; set +a
+set -a
+source "$ENV_FILE"
+set +a
 
 ADMIN_ADDR="$(stellar keys address "$ADMIN")" || die "no identity named $ADMIN (set ADMIN to the current admin's identity)"
 NEW_ADDR="$(stellar keys address "$NEW_ID")" || die "no identity named $NEW_ID"

@@ -51,7 +51,9 @@ fi
 
 [ -f "$ENV_FILE" ] || die "no deployment at $ENV_FILE; run scripts/deploy.sh $NETWORK first"
 # shellcheck disable=SC1090
-set -a; source "$ENV_FILE"; set +a
+set -a
+source "$ENV_FILE"
+set +a
 
 # contract-variable -> display name
 CONTRACTS=(
