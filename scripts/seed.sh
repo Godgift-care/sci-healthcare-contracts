@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2086 # $N ("--network $NETWORK") is deliberately unquoted to split into two CLI args
 #
 # Seeds a deployed SCI Healthcare instance with a demo provider, service,
 # attester and one full voucher lifecycle. Safe to run against testnet only.
@@ -112,7 +113,8 @@ stellar contract invoke --id "$REGISTRY_CONTRACT_ID" --source-account "$ADMIN" $
 for entry in "1:Consultation" "2:Laboratory" "3:Imaging" "4:Medication" "5:Procedure" "6:Dental" "7:Vision"; do
   code="${entry%%:*}"
   label="${entry#*:}"
-  stellar contract invoke <FLAGS> -- add_category --admin <ADMIN> --code "$code" --label "$label"
+  stellar contract invoke --id "$REGISTRY_CONTRACT_ID" --source-account "$ADMIN" "$N" \
+    -- add_category --admin "$ADMIN_ADDR" --code "$code" --label "$label"
 done
 
 # BytesN is passed as raw hex, not JSON. This stands in for the HMAC the
