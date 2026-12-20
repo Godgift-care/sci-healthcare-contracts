@@ -779,6 +779,16 @@ times the service price, whatever the ratio, is refused. The voucher contract ex
 `voucher_summary` for this check, declared over primitives so the two
 contracts share no types.
 
+**`reclaim_expired_budget`** - caller is the sponsor. `rules.ends_at` is set
+(not `0`, `NoExpiryConfigured`) and has passed (`CampaignNotExpired`
+otherwise). Reconciles the sponsor's books the same way `withdraw` does, then
+transfers out whatever is left unmatched (`available_of`) and publishes
+`budget_reclaimed`. Money already committed to an open or settled match is
+untouched, since `available_of` never counts it. It is `withdraw` narrowed to
+a single, auditable sweep for a finished campaign, with its own event so the
+indexer can tell the two apart; a sponsor can still call `withdraw` for the
+same money at any time, expiry or not.
+
 ### Authorisation matrix
 
 Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contracts/sponsor/src/test.rs` drives both `authorisation_matrix_matches_every_public_function` and this table, through `authorisation_table_in_the_docs_matches_the_matrix`.
@@ -790,6 +800,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_rules` | `sponsor` |
 | `match_voucher` | `sponsor` |
 | `withdraw` | `sponsor` |
+| `reclaim_expired_budget` | `sponsor` |
 | `reconcile_sponsor` | none (permissionless) |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
@@ -823,6 +834,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 13 | `ServiceNotEligible` | 26 | `CapExceeded` |
 | | | 27 | `NoPendingAdmin` |
 | | | 28 | `MatchExceedsShareCap` |
+| | | 29 | `NoExpiryConfigured` |
+| | | 30 | `CampaignNotExpired` |
 
 ### Events
 
@@ -834,6 +847,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `match_created` | `sponsor`, `original_voucher_id` | `matched_voucher_id`, `provider`, `service_code`, `amount`, `matched_at` |
 | `match_settled` | `sponsor` | `matched_voucher_id`, `amount` |
 | `match_refunded` | `sponsor` | `matched_voucher_id`, `amount` |
+| `budget_reclaimed` | `sponsor` | `amount`, `available` |
 | `budget_withdrawn` | `sponsor` | `amount`, `available` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.

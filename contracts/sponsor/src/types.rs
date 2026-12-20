@@ -225,6 +225,12 @@ pub enum SponsorError {
     /// The match would exceed `max_match_share_bps` of the matched voucher's
     /// own amount.
     MatchExceedsShareCap = 28,
+    /// `reclaim_expired_budget` was called but the sponsor has not set
+    /// `rules.ends_at` (it is `0`), so there is no configured expiry to
+    /// reclaim against.
+    NoExpiryConfigured = 29,
+    /// `reclaim_expired_budget` was called before `rules.ends_at`.
+    CampaignNotExpired = 30,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

@@ -807,6 +807,136 @@ fn a_withdrawal_of_nothing_is_refused() {
     );
 }
 
+// ----- reclaiming expired budget -----
+
+#[test]
+fn reclaim_without_a_configured_expiry_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // `rules()` leaves `ends_at` at its default, `0`.
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::NoExpiryConfigured))
+    );
+}
+
+#[test]
+fn reclaim_before_the_sponsors_own_rules_have_ever_been_set_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // No `set_rules` call at all: `ends_at` reads as `0`, same as an
+    // explicit but unset campaign.
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::NoExpiryConfigured))
+    );
+}
+
+#[test]
+fn reclaim_before_the_expiry_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::CampaignNotExpired))
+    );
+
+    // Still refused exactly at the expiry: it must have passed, not merely
+    // arrived.
+    advance(&f.env, DAY);
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::CampaignNotExpired))
+    );
+}
+
+#[test]
+fn reclaim_after_the_expiry_returns_all_unmatched_budget() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    advance(&f.env, DAY + 1);
+    let reclaimed = f.desk.reclaim_expired_budget(&f.sponsor);
+
+    assert_eq!(reclaimed, BUDGET);
+    assert_eq!(f.desk.available_budget(&f.sponsor), 0);
+    assert_eq!(f.token.balance(&f.sponsor), 1_000_000_000);
+}
+
+#[test]
+fn reclaim_leaves_an_already_matched_voucher_untouched() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    // Matched before the campaign expires.
+    let original = fund(&f);
+    let matched = f.desk.match_voucher(&f.sponsor, &original);
+
+    advance(&f.env, DAY + 1);
+    let reclaimed = f.desk.reclaim_expired_budget(&f.sponsor);
+
+    // Only the unmatched remainder came back; the match itself, and its
+    // escrow, are untouched.
+    assert_eq!(reclaimed, BUDGET - CONSULT_PRICE);
+    assert_eq!(f.desk.available_budget(&f.sponsor), 0);
+    let account = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(account.committed, CONSULT_PRICE);
+    let summary = f.voucher.voucher_summary(&matched).unwrap();
+    assert_eq!(
+        summary.4, CONSULT_PRICE,
+        "the matching voucher is unaffected"
+    );
+
+    // The clinic can still claim, be attested and settled normally.
+    f.voucher.claim(&f.provider, &matched);
+    f.voucher.attest(&f.attester, &matched);
+    advance(&f.env, 72 * 60 * 60 + 1);
+    f.voucher.settle(&matched);
+}
+
+#[test]
+fn reclaiming_twice_in_a_row_reclaims_nothing_the_second_time() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    advance(&f.env, DAY + 1);
+    f.desk.reclaim_expired_budget(&f.sponsor);
+    let second = f.desk.reclaim_expired_budget(&f.sponsor);
+
+    assert_eq!(second, 0, "there is nothing left to reclaim");
+    assert_eq!(f.token.balance(&f.sponsor), 1_000_000_000);
+}
+
+#[test]
+fn reclaim_needs_the_sponsors_signature() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+    advance(&f.env, DAY + 1);
+
+    f.env.mock_auths(&[]);
+    let err = f.desk.try_reclaim_expired_budget(&f.sponsor);
+    assert!(err.is_err(), "an unsigned reclaim must not go through");
+}
+
 // ----- refunds and settlement -----
 
 #[test]
@@ -1072,6 +1202,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`sponsor`", sponsor_addr),
     },
     AuthCase {
+        function: "reclaim_expired_budget",
+        auth: signer("`sponsor`", sponsor_addr),
+    },
+    AuthCase {
         function: "reconcile_sponsor",
         auth: Auth::Free("none (permissionless)"),
     },
@@ -1184,6 +1318,14 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "withdraw" => {
             desk.deposit(&f.f.sponsor, &BUDGET);
             desk.withdraw(&f.f.sponsor, &BUDGET);
+        }
+        "reclaim_expired_budget" => {
+            desk.deposit(&f.f.sponsor, &BUDGET);
+            let mut r = rules(env, ONE_FOR_ONE, CAP);
+            r.ends_at = f.f.env.ledger().timestamp() + 1;
+            desk.set_rules(&f.f.sponsor, &r);
+            advance(&f.f.env, 2);
+            desk.reclaim_expired_budget(&f.f.sponsor);
         }
         "reconcile_sponsor" => {
             desk.reconcile_sponsor(&f.f.sponsor);
@@ -1704,6 +1846,31 @@ fn budget_withdrawn_event_snapshot() {
     );
     assert_eq!(field_i128(withdrawn, "amount"), 1_000);
     assert_eq!(field_i128(withdrawn, "available"), BUDGET - 1_000);
+}
+
+#[test]
+fn budget_reclaimed_event_snapshot() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+    advance(&f.env, DAY + 1);
+    f.desk.reclaim_expired_budget(&f.sponsor);
+
+    let list = desk_events(&f);
+    let reclaimed = list
+        .iter()
+        .find(|e| symbol(&topics(e)[0]) == Some("budget_reclaimed"))
+        .expect("the reclaim publishes an event");
+    assert_layout(
+        reclaimed,
+        "budget_reclaimed",
+        &[ScVal::from(&f.sponsor)],
+        &["amount", "available"],
+    );
+    assert_eq!(field_i128(reclaimed, "amount"), BUDGET);
+    assert_eq!(field_i128(reclaimed, "available"), 0);
 }
 
 #[test]

@@ -97,3 +97,16 @@ pub struct BudgetWithdrawn {
     /// The sponsor's unused budget after the withdrawal.
     pub available: i128,
 }
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BudgetReclaimed {
+    #[topic]
+    pub sponsor: Address,
+    /// What was reclaimed. Only ever the sponsor's unmatched budget; money
+    /// committed to an open or settled match is never included.
+    pub amount: i128,
+    /// The sponsor's unused budget after the reclaim. Always zero: the call
+    /// reclaims everything unmatched at once.
+    pub available: i128,
+}
