@@ -201,6 +201,12 @@
                         "symbol": "presence_commitment"
                       },
                       "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "purpose_tag"
+                      },
+                      "val": "void"
                     }
                   ]
                 }
@@ -319,6 +325,12 @@
                         "symbol": "presence_commitment"
                       },
                       "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "purpose_tag"
+                      },
+                      "val": "void"
                     }
                   ]
                 }
@@ -435,6 +447,12 @@
                     {
                       "key": {
                         "symbol": "presence_commitment"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "purpose_tag"
                       },
                       "val": "void"
                     }
@@ -1405,6 +1423,12 @@
                       "symbol": "presence_commitment"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "purpose_tag"
+                    },
+                    "val": "void"
                   }
                 ]
               }
@@ -1447,6 +1471,12 @@
                       "symbol": "presence_commitment"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "purpose_tag"
+                    },
+                    "val": "void"
                   }
                 ]
               }
@@ -1487,6 +1517,12 @@
                   {
                     "key": {
                       "symbol": "presence_commitment"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "purpose_tag"
                     },
                     "val": "void"
                   }

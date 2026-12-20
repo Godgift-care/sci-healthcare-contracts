@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, BytesN};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
 
 /// Lifecycle of a single care voucher.
 ///
@@ -83,6 +83,12 @@ pub struct VoucherOptions {
     /// protocol-wide `Config.dispute_window`. Must lie within the dispute
     /// window bounds.
     pub dispute_window: Option<u64>,
+    /// A funder-set accounting tag, echoed back in `voucher_created` and
+    /// `voucher_settled` so downstream accounting can group vouchers by
+    /// program or purpose without an off-chain lookup. Bounded to
+    /// `MAX_PURPOSE_TAG_LEN` bytes (`PurposeTagTooLong` otherwise). Carries
+    /// no protocol meaning: the contract never reads it to make a decision.
+    pub purpose_tag: Option<String>,
 }
 
 /// Protocol-level settings, fixed at initialization.
@@ -257,6 +263,8 @@ pub enum VoucherError {
     InvalidPresenceThreshold = 47,
     /// The receipt book refused to mint a care receipt for this settlement.
     ReceiptMintFailed = 48,
+    /// `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`.
+    PurposeTagTooLong = 49,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

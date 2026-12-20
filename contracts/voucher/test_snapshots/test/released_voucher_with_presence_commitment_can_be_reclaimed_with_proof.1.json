@@ -201,6 +201,12 @@
                       "val": {
                         "bytes": "98674f7a8bc35ee7bd499a22673abd361b19a3ab6de9b181c0af357082517e61"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "purpose_tag"
+                      },
+                      "val": "void"
                     }
                   ]
                 }
@@ -1070,6 +1076,12 @@
                     "val": {
                       "bytes": "98674f7a8bc35ee7bd499a22673abd361b19a3ab6de9b181c0af357082517e61"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "purpose_tag"
+                    },
+                    "val": "void"
                   }
                 ]
               }
