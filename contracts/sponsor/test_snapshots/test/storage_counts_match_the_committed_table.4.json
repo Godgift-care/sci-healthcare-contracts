@@ -251,14 +251,6 @@
                     },
                     {
                       "key": {
-                        "symbol": "eligible_providers"
-                      },
-                      "val": {
-                        "vec": []
-                      }
-                    },
-                    {
-                      "key": {
                         "symbol": "eligible_service_codes"
                       },
                       "val": {
@@ -1133,6 +1125,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "max_amount"
+                            },
+                            "val": {
+                              "i128": "170141183460469231731687303715884105727"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "receipt_book"
                             },
                             "val": {
@@ -1300,14 +1300,6 @@
                         {
                           "key": {
                             "symbol": "eligible_countries"
-                          },
-                          "val": {
-                            "vec": []
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "eligible_providers"
                           },
                           "val": {
                             "vec": []

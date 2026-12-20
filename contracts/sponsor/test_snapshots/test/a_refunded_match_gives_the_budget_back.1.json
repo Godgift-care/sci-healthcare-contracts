@@ -294,14 +294,6 @@
                     },
                     {
                       "key": {
-                        "symbol": "eligible_providers"
-                      },
-                      "val": {
-                        "vec": []
-                      }
-                    },
-                    {
-                      "key": {
                         "symbol": "eligible_service_codes"
                       },
                       "val": {
@@ -1351,6 +1343,12 @@
                   "void",
                   {
                     "u64": "0"
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
                   }
                 ]
               }
@@ -1416,6 +1414,12 @@
                   "void",
                   {
                     "u64": "0"
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
                   }
                 ]
               }
@@ -1802,14 +1806,6 @@
                         {
                           "key": {
                             "symbol": "eligible_countries"
-                          },
-                          "val": {
-                            "vec": []
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "eligible_providers"
                           },
                           "val": {
                             "vec": []

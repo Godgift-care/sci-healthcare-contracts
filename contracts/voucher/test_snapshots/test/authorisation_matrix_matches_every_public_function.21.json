@@ -166,13 +166,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "propose_admin",
+              "function_name": "set_dispute_window_bounds",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                  "u64": "60"
+                },
+                {
+                  "u64": "3600"
                 }
               ]
             }
@@ -910,12 +913,19 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "PendingAdmin"
+                            "symbol": "DisputeWindowBounds"
                           }
                         ]
                       },
                       "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                        "vec": [
+                          {
+                            "u64": "60"
+                          },
+                          {
+                            "u64": "3600"
+                          }
+                        ]
                       }
                     }
                   ]
@@ -1184,7 +1194,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "admin_proposed"
+                "symbol": "dispute_window_bounds_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1194,10 +1204,18 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "pending_admin"
+                    "symbol": "max"
                   },
                   "val": {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                    "u64": "3600"
+                  }
+                },
+                {
+                  "key": {
+                    "symbol": "min"
+                  },
+                  "val": {
+                    "u64": "60"
                   }
                 }
               ]

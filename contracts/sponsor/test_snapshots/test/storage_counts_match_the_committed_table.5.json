@@ -294,14 +294,6 @@
                     },
                     {
                       "key": {
-                        "symbol": "eligible_providers"
-                      },
-                      "val": {
-                        "vec": []
-                      }
-                    },
-                    {
-                      "key": {
                         "symbol": "eligible_service_codes"
                       },
                       "val": {
@@ -1345,6 +1337,9 @@
                   },
                   "void",
                   {
+                    "u64": "0"
+                  },
+                  {
                     "u32": 0
                   },
                   {
@@ -1412,6 +1407,9 @@
                     "u64": "0"
                   },
                   "void",
+                  {
+                    "u64": "0"
+                  },
                   {
                     "u32": 0
                   },
@@ -1489,6 +1487,14 @@
                             },
                             "val": {
                               "u32": 100
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "max_amount"
+                            },
+                            "val": {
+                              "i128": "170141183460469231731687303715884105727"
                             }
                           },
                           {
@@ -1827,14 +1833,6 @@
                         {
                           "key": {
                             "symbol": "eligible_countries"
-                          },
-                          "val": {
-                            "vec": []
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "eligible_providers"
                           },
                           "val": {
                             "vec": []

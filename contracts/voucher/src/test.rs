@@ -420,9 +420,17 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         .unwrap();
     assert_eq!(err, VoucherError::PriceChanged);
 
-    // The old entry point is unchanged: it funds at the current price.
-    let id = fund(&f);
-    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
+    // The old entry point is unchanged: it funds at the current (lowered)
+    // price.
+    let id = f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &(CONSULT_PRICE / 2),
+        &(START_TIME + 30 * 24 * 60 * 60),
+    );
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE / 2);
     assert!(f.token.balance(&f.funder) > 0);
 }
 
@@ -856,6 +864,13 @@ fn overpayment_limit_rejects_overflowing_price_math() {
         &String::from_str(&f.env, "Outpatient consult"),
         &i128::MAX,
     );
+    // Raise the protocol maximum too, so funding at `i128::MAX` reaches the
+    // overpayment math rather than tripping `AmountExceedsMax` first.
+    let effective_at = START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS;
+    f.voucher
+        .schedule_max_amount(&f.admin, &i128::MAX, &effective_at);
+    advance(&f.env, MAX_AMOUNT_CHANGE_DELAY_SECS);
+    f.voucher.activate_max_amount();
 
     let err = f
         .voucher
@@ -865,7 +880,7 @@ fn overpayment_limit_rejects_overflowing_price_math() {
             &f.provider,
             &CONSULT,
             &i128::MAX,
-            &(START_TIME + 1000),
+            &(f.env.ledger().timestamp() + 1000),
         )
         .err()
         .unwrap()
@@ -3211,6 +3226,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`provider`", provider_addr),
     },
     AuthCase {
+        function: "release_claim",
+        auth: signer("`provider`", provider_addr),
+    },
+    AuthCase {
         function: "decline",
         auth: signer("`provider`", provider_addr),
     },
@@ -3252,6 +3271,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "set_max_escrow_per_provider",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "set_presence_threshold",
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
@@ -3522,6 +3545,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "set_max_escrow_per_provider" => {
             voucher.set_max_escrow_per_provider(&f.f.admin, &CONSULT_PRICE);
+        }
+        "set_presence_threshold" => {
+            voucher.set_presence_threshold(&f.f.admin, &CONSULT_PRICE);
         }
         "schedule_max_amount" => {
             voucher.schedule_max_amount(
@@ -4381,6 +4407,17 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
     let f = setup();
     assert_eq!(f.voucher.get_presence_threshold(), 0);
 
+    // Raise the listed price to match, so funding this expensive voucher
+    // does not also trip the unrelated overpayment cap.
+    f.registry.schedule_service_price(
+        &f.provider,
+        &CONSULT,
+        &(CONSULT_PRICE * 10),
+        &(START_TIME + MIN_PRICE_NOTICE_SECS),
+        &true,
+    );
+    advance(&f.env, MIN_PRICE_NOTICE_SECS);
+
     // With no threshold configured, an expensive voucher needs no proof.
     let id = fund_overpaid(&f, CONSULT_PRICE * 10);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
@@ -4390,6 +4427,16 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
 fn presence_threshold_requires_a_commitment_above_it() {
     let f = setup();
     let threshold = 2 * CONSULT_PRICE;
+    // Raise the listed price to match, so funding near the threshold does
+    // not also trip the unrelated overpayment cap.
+    f.registry.schedule_service_price(
+        &f.provider,
+        &CONSULT,
+        &(threshold - 1),
+        &(START_TIME + MIN_PRICE_NOTICE_SECS),
+        &false,
+    );
+    advance(&f.env, MIN_PRICE_NOTICE_SECS);
     f.voucher.set_presence_threshold(&f.admin, &threshold);
     assert_eq!(f.voucher.get_presence_threshold(), threshold);
 
@@ -4698,7 +4745,7 @@ fn updated_ledger_is_stamped_by_every_transition() {
     let mut sequence = f.env.ledger().sequence();
 
     set_ledger(&f.env, sequence);
-    let id = fund_overpaid(&f, 2 * CONSULT_PRICE);
+    let id = fund_overpaid(&f, MAX_OVERPAID);
     assert_updated(&f, id, sequence);
 
     sequence += 1;
@@ -5450,6 +5497,16 @@ fn reducing_a_voucher_lowers_the_clinics_exposure() {
 #[test]
 fn maximum_voucher_amount_is_inclusive() {
     let f = setup();
+    // Raise the listed price to match, so funding at the protocol maximum
+    // does not also trip the unrelated overpayment cap.
+    f.registry.schedule_service_price(
+        &f.provider,
+        &CONSULT,
+        &DEFAULT_MAX_VOUCHER_AMOUNT,
+        &(START_TIME + MIN_PRICE_NOTICE_SECS),
+        &true,
+    );
+    advance(&f.env, MIN_PRICE_NOTICE_SECS);
     let id = fund_overpaid(&f, DEFAULT_MAX_VOUCHER_AMOUNT);
     assert_eq!(
         f.voucher.get_voucher(&id).amount,
@@ -5505,6 +5562,15 @@ fn zero_maximum_rejected_at_init() {
 fn max_amount_change_obeys_its_notice_period() {
     let f = setup();
     let new_max = CONSULT_PRICE * 2;
+    // Raise the listed price to match, so funding at `new_max` later does not
+    // also trip the unrelated overpayment cap.
+    f.registry.schedule_service_price(
+        &f.provider,
+        &CONSULT,
+        &new_max,
+        &(START_TIME + MIN_PRICE_NOTICE_SECS),
+        &false,
+    );
     let effective_at = START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS;
     f.voucher
         .schedule_max_amount(&f.admin, &new_max, &effective_at);

@@ -298,14 +298,6 @@
                     },
                     {
                       "key": {
-                        "symbol": "eligible_providers"
-                      },
-                      "val": {
-                        "vec": []
-                      }
-                    },
-                    {
-                      "key": {
                         "symbol": "eligible_service_codes"
                       },
                       "val": {
@@ -1309,6 +1301,12 @@
                   "void",
                   {
                     "u64": "0"
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
                   }
                 ]
               }
@@ -1591,14 +1589,6 @@
                                 "string": "KE"
                               }
                             ]
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "eligible_providers"
-                          },
-                          "val": {
-                            "vec": []
                           }
                         },
                         {

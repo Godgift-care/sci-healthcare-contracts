@@ -3,15 +3,14 @@
 use std::string::ToString;
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype,
-    testutils::{Address as _, IssuerFlags, Ledger as _},
+    testutils::{Address as _, Ledger as _},
     token::{self},
     Address, BytesN, Env, String, Vec,
 };
 
 use crate::{
-    Provider, ProviderCategory, ProviderStatus, Registry, RegistryClient, RegistryError,
-    ServiceItem, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
+    ProviderCategory, ProviderStatus, Registry, RegistryClient, RegistryError, MAX_PRICE_JUMP,
+    MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
 };
 
 mod admin;
@@ -994,6 +993,22 @@ const AUTH_MATRIX: &[AuthCase] = &[
         function: "version",
         auth: Auth::Free("none (view)"),
     },
+    AuthCase {
+        function: "add_category",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "deprecate_category",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "set_category_gate",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "is_category_active",
+        auth: Auth::Free("none (view)"),
+    },
 ];
 
 /// The signers the host recorded for the invocation that just ran.
@@ -1201,6 +1216,22 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "version" => {
             client.version();
+        }
+        "list_attesters" => {
+            client.list_attesters(&0u32, &10u32);
+        }
+        "add_category" => {
+            client.add_category(&f.f.admin, &1u32, &String::from_str(env, "Consultation"));
+        }
+        "deprecate_category" => {
+            client.add_category(&f.f.admin, &1u32, &String::from_str(env, "Consultation"));
+            client.deprecate_category(&f.f.admin, &1u32);
+        }
+        "set_category_gate" => {
+            client.set_category_gate(&f.f.admin, &true);
+        }
+        "is_category_active" => {
+            client.is_category_active(&1u32);
         }
         other => {
             panic!("no call is defined for `{other}`, so the matrix test cannot check it")

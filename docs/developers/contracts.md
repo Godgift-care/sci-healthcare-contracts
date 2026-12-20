@@ -204,7 +204,10 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_registration_deposit` | `admin` |
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
+| `update_provider_category` | `provider_addr` |
 | `set_provider_status` | `caller` |
+| `set_verification_evidence` | `admin` |
+| `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
 | `schedule_service_price` | `provider_addr` |
 | `remove_service` | `provider_addr` |
@@ -233,6 +236,10 @@ Every public function, with the exact signer it demands — no signature that is
 | `get_capacity` | none (view) |
 | `is_verifier` | none (view) |
 | `version` | none (view) |
+| `add_category` | `admin` |
+| `deprecate_category` | `admin` |
+| `set_category_gate` | `admin` |
+| `is_category_active` | none (view) |
 
 A signer is not the same as a role: `admin` must be the stored admin **and** sign, and the two checks are ordered so a wrong `admin` argument fails before any signature is requested.
 
@@ -253,10 +260,16 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 11 | `NoPendingAdmin` |
 | 12 | `PriceNoticeTooShort` |
 | 13 | `PriceIncreaseNeedsNotice` |
-| 14 | `InvalidTransition` |
-| 15 | `LargePriceJumpNeedsConfirmation` |
-| 16 | `MissingReasonCode` |
-| 17 | `ValueTooLong` |
+| 14 | `InvalidDepositAmount` |
+| 15 | `ValueTooLong` |
+| 16 | `InvalidTransition` |
+| 17 | `LargePriceJumpNeedsConfirmation` |
+| 18 | `TokenTransferFailed` |
+| 19 | `TokenAmountMismatch` |
+| 20 | `MissingReasonCode` |
+| 90 | `UnknownCategory` |
+| 91 | `CategoryDeprecated` |
+| 92 | `CategoryExists` |
 
 ### Events
 
@@ -387,6 +400,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `reassign` | `funder` |
 | `claim` | `provider` |
 | `claim_with_proof` | `provider` |
+| `release_claim` | `provider` |
 | `decline` | `provider` |
 | `attest` | `attester` |
 | `dispute` | `funder` |
@@ -398,6 +412,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_attestation_cap` | `admin` |
 | `set_dispute_window_bounds` | `admin` |
 | `set_max_escrow_per_provider` | `admin` |
+| `set_presence_threshold` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
 | `propose_admin` | `admin` |
