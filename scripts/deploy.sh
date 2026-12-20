@@ -53,6 +53,7 @@ NETWORK="${NETWORK:-testnet}"
 
 ADMIN="${ADMIN:-sci-admin}"
 ISSUER="${ISSUER:-sci-issuer}"
+SPONSOR="${SPONSOR:-sci-sponsor}"
 DISPUTE_WINDOW="${DISPUTE_WINDOW:-259200}"   # 72 hours, in seconds
 FEE_BPS="${FEE_BPS:-100}"                    # 1%
 ATTESTER_SHARE_BPS="${ATTESTER_SHARE_BPS:-50}" # half the fee, in bps of the amount
