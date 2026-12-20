@@ -57,6 +57,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        eligible_providers: soroban_sdk::Vec::new(env),
     }
 }
 

@@ -204,10 +204,14 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_registration_deposit` | `admin` |
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
+| `update_provider` | `owner` |
+| `update_provider_category` | `provider_addr` |
 | `set_provider_status` | `caller` |
+| `set_verification_evidence` | `admin` |
+| `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
-| `schedule_service_price` | `provider_addr` |
 | `remove_service` | `provider_addr` |
+| `schedule_service_price` | `provider_addr` |
 | `set_service_available` | `provider_addr` |
 | `set_capacity` | `provider_addr` |
 | `add_attester` | `admin` |
@@ -216,13 +220,14 @@ Every public function, with the exact signer it demands — no signature that is
 | `remove_verifier` | `admin` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
+| `providers_in` | none (view) |
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
-| `providers_in` | none (view) |
 | `is_active_provider` | none (view) |
+| `get_provider_country` | none (view) |
 | `get_service` | none (view) |
 | `get_services` | none (view) |
 | `get_service_price` | none (view) |
@@ -233,6 +238,10 @@ Every public function, with the exact signer it demands — no signature that is
 | `get_capacity` | none (view) |
 | `is_verifier` | none (view) |
 | `version` | none (view) |
+| `add_category` | `admin` |
+| `deprecate_category` | `admin` |
+| `set_category_gate` | `admin` |
+| `is_category_active` | none (view) |
 
 A signer is not the same as a role: `admin` must be the stored admin **and** sign, and the two checks are ordered so a wrong `admin` argument fails before any signature is requested.
 

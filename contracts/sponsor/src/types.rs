@@ -61,6 +61,9 @@ pub struct Rules {
     /// committed value per clinic and refuses matches that would exceed it.
     /// The cap is reduced when a matched voucher is refunded.
     pub cap_per_provider: i128,
+    /// The clinics eligible for a match, by address. Empty means any
+    /// clinic qualifies (subject to `eligible_countries`).
+    pub eligible_providers: Vec<Address>,
 }
 
 /// A match the sponsor has made whose matching voucher is still open.

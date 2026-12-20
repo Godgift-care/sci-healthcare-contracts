@@ -20,7 +20,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "string": "Ikeja General Clinic"
+                  "string": "Clinic"
                 },
                 {
                   "string": "NG"
@@ -230,7 +230,7 @@
                       "symbol": "name"
                     },
                     "val": {
-                      "string": "Ikeja General Clinic"
+                      "string": "Clinic"
                     }
                   },
                   {

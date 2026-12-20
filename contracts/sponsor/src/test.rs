@@ -154,6 +154,7 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        eligible_providers: Vec::new(env),
     }
 }
 
@@ -223,6 +224,7 @@ fn rules_are_stored_and_read_back() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        eligible_providers: Vec::new(env),
     };
     f.desk.set_rules(&f.sponsor, &rules);
 
@@ -2103,6 +2105,7 @@ fn stored_type_fixtures_decode_against_current_code() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        eligible_providers: Vec::new(&env),
     };
 
     check_stored_type(
