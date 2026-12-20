@@ -25,10 +25,9 @@ mod test;
 use sci_common as common;
 use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
 
-use types::{
-    Category, DataKey, Provider, ProviderCategory, ProviderStatus, RegistrationDepositConfig,
-    RegistryError, ServiceItem,
-};
+use types::{Category, DataKey, RegistrationDepositConfig};
+
+pub use types::{Provider, ProviderCategory, ProviderStatus, RegistryError, ServiceItem};
 
 pub use events::{
     AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, CategoryAdded,

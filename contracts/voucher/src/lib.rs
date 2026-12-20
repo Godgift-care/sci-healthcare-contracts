@@ -52,11 +52,11 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, FeeBoundsChanged, FeeBpsChanged, Initialized,
-    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
-    VoucherRefunded, VoucherSettled,
+    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
+    DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, FeeBoundsChanged,
+    FeeBpsChanged, Initialized, PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested,
+    VoucherClaimed, VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned,
+    VoucherRedirected, VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
@@ -488,6 +488,34 @@ impl VoucherEscrow {
         secret: Bytes,
     ) -> Result<(), VoucherError> {
         Self::claim_voucher(&env, provider, voucher_id, Some(secret))
+    }
+
+    /// Releases a clinic's claim on a voucher, returning it to `Funded` so
+    /// it can be reclaimed (by this clinic or, once it expires unclaimed
+    /// again, refunded). Lets a clinic back out of a claim it made in error
+    /// without waiting for expiry. Only the claiming clinic may release it,
+    /// and only while it is still `Claimed` — not once it has been attested.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        provider.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        write_voucher(&env, &mut voucher);
+
+        ClaimReleased {
+            provider,
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Declines a funded voucher the clinic cannot provide and returns the
@@ -1043,7 +1071,7 @@ impl VoucherEscrow {
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         if threshold < 0 {
-            return Err(VoucherError::InvalidAmount);
+            return Err(VoucherError::InvalidPresenceThreshold);
         }
 
         write_presence_threshold(&env, threshold);

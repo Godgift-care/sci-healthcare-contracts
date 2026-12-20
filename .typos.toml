@@ -9,6 +9,10 @@
 # soroban-sdk macro-generated identifiers:
 ser = "ser"      # serde derive helper
 wasm = "wasm"    # WebAssembly target / file extension
+# Igbo words that appear in link text on docs/SUMMARY.md (outside docs/ig/**,
+# which is otherwise excluded below):
+maka = "maka"    # Igbo: "for"
+ba = "ba"        # Igbo: part of "ụgwọ ọgwụgwọ ... maka"
 
 [files]
 # Non-English documentation is excluded: French (fr), Swahili (sw), Amharic
@@ -24,4 +28,8 @@ extend-exclude = [
   "docs/ig/**",
   "docs/pt/**",
   "docs/yo/**",
+  # Generated test fixtures: contain base32 Stellar contract/account
+  # addresses, which are not English text and routinely contain substrings
+  # the spell-checker misreads as words (e.g. "...ND34..." as "AND").
+  "**/test_snapshots/**",
 ]

@@ -688,7 +688,13 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
-            let summary = vouchers.voucher_summary(&open.matched_voucher_id).unwrap();
+            let Some(summary) = vouchers.voucher_summary(&open.matched_voucher_id) else {
+                // The matched voucher always exists once recorded; keep the
+                // match open rather than lose track of it on this defensive
+                // path.
+                still_open.push_back(open.clone());
+                continue;
+            };
             let provider = summary.2;
             let status = summary.5;
             match status {

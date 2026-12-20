@@ -214,6 +214,8 @@ pub enum VoucherError {
     PriceChanged = 46,
     /// The token moved a different amount than the call expected.
     TokenAmountMismatch = 47,
+    /// `set_presence_threshold` was given a negative threshold.
+    InvalidPresenceThreshold = 48,
     /// The clinic has paused this service; it cannot be funded until it
     /// is made available again.
     ServiceUnavailable = 18,
