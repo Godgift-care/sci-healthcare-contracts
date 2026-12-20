@@ -318,6 +318,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "max_match_share_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "min_voucher_age_secs"
                       },
                       "val": {
@@ -9417,6 +9425,14 @@
                           },
                           "val": {
                             "u32": 10000
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "max_match_share_bps"
+                          },
+                          "val": {
+                            "u32": 0
                           }
                         },
                         {

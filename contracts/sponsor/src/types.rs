@@ -61,6 +61,16 @@ pub struct Rules {
     /// committed value per clinic and refuses matches that would exceed it.
     /// The cap is reduced when a matched voucher is refunded.
     pub cap_per_provider: i128,
+    /// The most a match may be, as a share of the *matched voucher's own
+    /// amount*, in basis points. `10_000` means the match can never exceed
+    /// the voucher's own amount, so the original funder always keeps at
+    /// least half the total funding (skin in the game). `0` means no
+    /// percentage cap: only `match_bps` and `cap_per_voucher` apply.
+    ///
+    /// This is distinct from `cap_per_voucher`, which is a fixed amount: a
+    /// percentage cap scales with each voucher, a fixed cap does not.
+    /// Exceeding it is refused with `MatchExceedsShareCap`, not clamped.
+    pub max_match_share_bps: u32,
 }
 
 /// A match the sponsor has made whose matching voucher is still open.
@@ -212,6 +222,9 @@ pub enum SponsorError {
     CapExceeded = 26,
     /// There is no admin nomination waiting to be accepted.
     NoPendingAdmin = 27,
+    /// The match would exceed `max_match_share_bps` of the matched voucher's
+    /// own amount.
+    MatchExceedsShareCap = 28,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

@@ -57,6 +57,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     }
 }
 
@@ -119,10 +120,7 @@ pub(crate) fn write_totals(env: &Env, totals: &Totals) {
 }
 
 /// Return the committed value for a given provider, if any.
-pub(crate) fn committed_for_provider(
-    account: &SponsorAccount,
-    provider: &Address,
-) -> i128 {
+pub(crate) fn committed_for_provider(account: &SponsorAccount, provider: &Address) -> i128 {
     for (p, amount) in &account.committed_per_provider {
         if p.eq(provider) {
             return amount;
@@ -161,46 +159,29 @@ pub(crate) fn reduce_committed_for_provider(
     amount: i128,
 ) -> Result<(), SponsorError> {
     let vec = &mut account.committed_per_provider;
-    let mut found = false;
-    for _i in (0..vec.len()).rev() {
-        let idx = vec.iter().position(|(p, _)| p == *provider);
-        match idx {
-            Some(_) => {
-                // Soroban Vec does not support indexing, so we drain and rebuild.
-                let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
-                for entry in vec.iter() {
-                    let (p, a) = entry.clone();
-                    if p == *provider {
-                        found = true;
-                        let new_a = a.checked_sub(amount).unwrap_or(0);
-                        if new_a > 0 {
-                            remaining.push_back((provider.clone(), new_a));
-                        }
-                        // If new_a == 0, the entry is removed (not re-added)
-                    } else {
-                        remaining.push_back(entry);
-                    }
-                }
-                *vec = remaining;
+    // Soroban Vec does not support indexing or retain, so we drain and
+    // rebuild, reducing or dropping the matching entry as we go.
+    let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
+    for (p, a) in vec.iter() {
+        if p == *provider {
+            let new_amount = a.checked_sub(amount).unwrap_or(0);
+            if new_amount > 0 {
+                remaining.push_back((provider.clone(), new_amount));
             }
-            None => {}
+            // If `new_amount` is zero the entry is dropped, not re-added.
+        } else {
+            remaining.push_back((p, a));
         }
     }
-    if found {
-        // Also decrease the total committed balance.
-        account.committed = account
-            .committed
-            .checked_sub(amount)
-            .ok_or(SponsorError::MathOverflow)?;
-    }
-    // If provider not found but amount > 0, still decrease total committed
-    // to avoid getting stuck (defensive).
-    if !found && amount > 0 {
-        account.committed = account
-            .committed
-            .checked_sub(amount)
-            .ok_or(SponsorError::MathOverflow)?;
-    }
+    *vec = remaining;
+
+    // The sponsor's total committed balance decreases regardless of whether
+    // a per-provider entry existed: the per-provider tracking is only kept
+    // for callers that set `cap_per_provider`.
+    account.committed = account
+        .committed
+        .checked_sub(amount)
+        .ok_or(SponsorError::MathOverflow)?;
     Ok(())
 }
 

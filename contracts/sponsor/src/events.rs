@@ -41,6 +41,9 @@ pub struct RulesSet {
     pub starts_at: u64,
     /// The campaign end time, in ledger seconds since the epoch.
     pub ends_at: u64,
+    /// The most a match may be, as a share of the matched voucher's own
+    /// amount, in basis points. `0` means no percentage cap.
+    pub max_match_share_bps: u32,
 }
 
 #[contractevent]

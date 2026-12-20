@@ -758,6 +758,10 @@ open and refunded ones return to the budget.
 | `min_voucher_age_secs` | How long a voucher must have been funded before it qualifies (the anti-farming wait). |
 | `eligible_countries` | ISO 3166-1 alpha-2 codes the clinic must be registered in. Empty means any country. |
 | `eligible_service_codes` | Service codes that qualify. Empty means any service. |
+| `starts_at` | The campaign start time, in ledger seconds since the epoch. `0` means unbounded in the past. |
+| `ends_at` | The campaign end time, in ledger seconds since the epoch. `0` means unbounded in the future. |
+| `cap_per_provider` | The most the sponsor will commit, in total, to matches for one clinic. `0` means no cap. |
+| `max_match_share_bps` | The most a match may be, as a share of the *matched voucher's own amount*, in basis points. `10_000` caps the match at one-for-one with the voucher. `0` means no percentage cap. Exceeded matches are refused (`MatchExceedsShareCap`), not clamped. |
 
 **`match_voucher`** - caller is the sponsor. The desk is not paused; the
 sponsor has rules; the voucher exists, is `Funded`, is not expired and has not
@@ -765,8 +769,9 @@ been matched; the sponsor did not fund it and neither did the desk (no
 self-matching, no matching a match); it is old enough and large enough; the
 clinic's country (`registry.get_provider_country`) and the service code are
 eligible; the match (`amount * match_bps / 10_000`, capped at
-`cap_per_voucher`) is not zero and fits the available budget; and the sponsor
-has fewer than `MAX_OPEN_MATCHES` (20) open matches. The voucher contract then
+`cap_per_voucher`) is not zero, does not exceed `max_match_share_bps` of the
+voucher's own amount (when set), and fits the available budget; and the
+sponsor has fewer than `MAX_OPEN_MATCHES` (20) open matches. The voucher contract then
 creates the matching voucher and applies its own checks (clinic active,
 service listed and not paused, amount between the service price and 20% above
 it); a refusal comes back as `VoucherCallFailed`. So a match larger than 1.2
@@ -815,7 +820,9 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 10 | `AlreadyMatched` | 23 | `ServiceUnavailable` |
 | 11 | `SelfMatchNotAllowed` | 24 | `MatchTooSmall` |
 | 12 | `CountryNotEligible` | 25 | `MathOverflow` |
-| 13 | `ServiceNotEligible` | 26 | `NoPendingAdmin` |
+| 13 | `ServiceNotEligible` | 26 | `CapExceeded` |
+| | | 27 | `NoPendingAdmin` |
+| | | 28 | `MatchExceedsShareCap` |
 
 ### Events
 
@@ -823,7 +830,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- | --- |
 | `initialized` | - | `admin` |
 | `budget_deposited` | `sponsor` | `amount`, `available` |
-| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at` |
+| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at`, `max_match_share_bps` |
 | `match_created` | `sponsor`, `original_voucher_id` | `matched_voucher_id`, `provider`, `service_code`, `amount`, `matched_at` |
 | `match_settled` | `sponsor` | `matched_voucher_id`, `amount` |
 | `match_refunded` | `sponsor` | `matched_voucher_id`, `amount` |

@@ -169,3 +169,4 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
 | 26 | `CapExceeded` | The sponsor has exceeded the per-provider cap set in rules. | Raise `cap_per_provider`, or match a different clinic. |
 | 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
+| 28 | `MatchExceedsShareCap` | The match would exceed `max_match_share_bps` of the matched voucher's own amount. | Lower `max_match_share_bps`, raise it, or match a larger voucher. |

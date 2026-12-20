@@ -61,10 +61,9 @@ pub use types::{
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
 use storage::{
-    available_of, extend_instance, has_config,
-    read_account, read_config, read_match, read_original_of, read_totals,
-    reduce_committed_for_provider, record_movement, write_account, write_config,
-    write_match, write_original_of, write_totals,
+    available_of, extend_instance, has_config, read_account, read_config, read_match,
+    read_original_of, read_totals, record_movement, reduce_committed_for_provider, write_account,
+    write_config, write_match, write_original_of, write_totals,
 };
 
 /// Basis points in one hundred per cent.
@@ -173,6 +172,7 @@ impl SponsorDesk {
             min_voucher_age_secs: rules.min_voucher_age_secs,
             starts_at: rules.starts_at,
             ends_at: rules.ends_at,
+            max_match_share_bps: rules.max_match_share_bps,
         }
         .publish(&env);
         Ok(())
@@ -204,6 +204,8 @@ impl SponsorDesk {
     ///   sponsor's rules.
     /// - `MatchBelowPrice` — the match is worth less than the service, and
     ///   a voucher cannot be funded below the price of the care it pays for.
+    /// - `MatchExceedsShareCap` — the match would exceed `max_match_share_bps`
+    ///   of the matched voucher's own amount.
     /// - `BudgetExhausted` — the sponsor's budget cannot cover the match.
     pub fn match_voucher(env: Env, sponsor: Address, voucher_id: u64) -> Result<u64, SponsorError> {
         let config = Self::read_config(&env)?;
@@ -285,6 +287,22 @@ impl SponsorDesk {
             return Err(SponsorError::MatchTooSmall);
         }
 
+        // A match may never exceed the sponsor's configured share of the
+        // matched voucher's own amount, so the original funder always keeps
+        // at least that much of the total funding. Unlike `cap_per_voucher`
+        // (a fixed amount), this scales with the voucher, and exceeding it
+        // is refused outright rather than clamped.
+        if rules.max_match_share_bps > 0 {
+            let share_cap = amount
+                .checked_mul(rules.max_match_share_bps as i128)
+                .ok_or(SponsorError::MathOverflow)?
+                .checked_div(BPS_DENOMINATOR)
+                .ok_or(SponsorError::MathOverflow)?;
+            if match_amount > share_cap {
+                return Err(SponsorError::MatchExceedsShareCap);
+            }
+        }
+
         let available = Self::budget_for(&env, &config, &mut account, &mut totals, match_amount)?;
         if available < match_amount {
             return Err(SponsorError::BudgetExhausted);
@@ -295,9 +313,7 @@ impl SponsorDesk {
 
         // Enforce per-provider cap if set.
         let current_committed = storage::committed_for_provider(&account, &provider);
-        if rules.cap_per_provider > 0
-            && current_committed + match_amount > rules.cap_per_provider
-        {
+        if rules.cap_per_provider > 0 && current_committed + match_amount > rules.cap_per_provider {
             return Err(SponsorError::CapExceeded);
         }
         // Track the committed value per provider.
@@ -555,6 +571,9 @@ impl SponsorDesk {
         if rules.cap_per_provider < 0 {
             return Err(SponsorError::InvalidRules);
         }
+        if rules.max_match_share_bps > MAX_MATCH_BPS {
+            return Err(SponsorError::InvalidRules);
+        }
         if rules.min_voucher_amount < 0 {
             return Err(SponsorError::InvalidRules);
         }
@@ -688,7 +707,9 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
-            let summary = vouchers.voucher_summary(&open.matched_voucher_id).unwrap();
+            let summary = vouchers
+                .voucher_summary(&open.matched_voucher_id)
+                .ok_or(SponsorError::VoucherNotFound)?;
             let provider = summary.2;
             let status = summary.5;
             match status {
@@ -707,12 +728,7 @@ impl SponsorDesk {
                         .checked_add(open.amount)
                         .ok_or(SponsorError::MathOverflow)?;
                     // The per-provider committed balance should also decrease.
-                    reduce_committed_for_provider(
-                        account,
-                        env,
-                        &provider,
-                        open.amount,
-                    )?;
+                    reduce_committed_for_provider(account, env, &provider, open.amount)?;
                     MatchRefunded {
                         sponsor: account.sponsor.clone(),
                         matched_voucher_id: open.matched_voucher_id,

@@ -154,6 +154,7 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     }
 }
 
@@ -223,6 +224,7 @@ fn rules_are_stored_and_read_back() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     };
     f.desk.set_rules(&f.sponsor, &rules);
 
@@ -263,6 +265,13 @@ fn rules_outside_what_the_desk_accepts_are_rejected() {
 
     let mut bad = rules(&f.env, ONE_FOR_ONE, 1_000);
     bad.eligible_countries = vec![&f.env, String::from_str(&f.env, "NGA")];
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, 1_000);
+    bad.max_match_share_bps = MAX_MATCH_BPS + 1;
     assert_eq!(
         f.desk.try_set_rules(&f.sponsor, &bad),
         Err(Ok(SponsorError::InvalidRules))
@@ -354,6 +363,55 @@ fn the_ratio_decides_how_much_is_added() {
         CONSULT_PRICE * 6 / 5,
         "1.2 times the funded amount"
     );
+}
+
+#[test]
+fn max_match_share_bps_rejects_a_match_above_it() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // 1.2 to 1, the most the voucher contract accepts above the price, but
+    // capped at matching the voucher's own amount one-for-one: the match
+    // would be 3,600,000 and the cap only allows 3,000,000.
+    let mut rules = rules(&f.env, 12_000, CAP);
+    rules.max_match_share_bps = ONE_FOR_ONE;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::MatchExceedsShareCap))
+    );
+}
+
+#[test]
+fn max_match_share_bps_allows_a_match_at_or_under_it() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // The same 1.2x match, but the cap is now 150% of the voucher's own
+    // amount (4,500,000), well above the 3,600,000 match.
+    let mut rules = rules(&f.env, 12_000, CAP);
+    rules.max_match_share_bps = 15_000;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    let matched = f.desk.match_voucher(&f.sponsor, &original);
+
+    let summary = f.voucher.voucher_summary(&matched).unwrap();
+    assert_eq!(summary.4, CONSULT_PRICE * 6 / 5);
+}
+
+#[test]
+fn max_match_share_bps_zero_means_no_percentage_cap() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // The default from `rules()`: no percentage cap, only the ratio and the
+    // absolute cap apply.
+    f.desk.set_rules(&f.sponsor, &rules(&f.env, 12_000, CAP));
+
+    let original = fund(&f);
+    let matched = f.desk.match_voucher(&f.sponsor, &original);
+    let summary = f.voucher.voucher_summary(&matched).unwrap();
+    assert_eq!(summary.4, CONSULT_PRICE * 6 / 5);
 }
 
 #[test]
@@ -1528,12 +1586,14 @@ fn rules_set_event_snapshot() {
             "min_voucher_age_secs",
             "starts_at",
             "ends_at",
+            "max_match_share_bps",
         ],
     );
     assert_eq!(field_u32(&e, "match_bps"), ONE_FOR_ONE);
     assert_eq!(field_i128(&e, "cap_per_voucher"), CAP);
     assert_eq!(field_i128(&e, "min_voucher_amount"), 0);
     assert_eq!(field_u64(&e, "min_voucher_age_secs"), 0);
+    assert_eq!(field_u32(&e, "max_match_share_bps"), 0);
 }
 
 #[test]
@@ -2103,6 +2163,7 @@ fn stored_type_fixtures_decode_against_current_code() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     };
 
     check_stored_type(
@@ -2143,7 +2204,7 @@ fn stored_type_fixtures_decode_against_current_code() {
                 },
             ],
             committed_per_provider: Vec::new(&env),
-        }
+        },
     );
     check_stored_type(
         &env,
