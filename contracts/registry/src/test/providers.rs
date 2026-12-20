@@ -313,7 +313,12 @@ fn update_provider_moves_an_active_provider_between_country_indexes() {
     let f = setup();
     let provider = register_active_provider(&f);
     // provider is now active in NG (see register_active_provider).
-    assert_eq!(f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10).len(), 1);
+    assert_eq!(
+        f.client
+            .providers_in(&String::from_str(&f.env, "NG"), &0, &10)
+            .len(),
+        1
+    );
 
     f.client.update_provider(
         &provider,
@@ -321,8 +326,15 @@ fn update_provider_moves_an_active_provider_between_country_indexes() {
         &String::from_str(&f.env, "KE"),
     );
 
-    assert_eq!(f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10).len(), 0);
-    let ke = f.client.providers_in(&String::from_str(&f.env, "KE"), &0, &10);
+    assert_eq!(
+        f.client
+            .providers_in(&String::from_str(&f.env, "NG"), &0, &10)
+            .len(),
+        0
+    );
+    let ke = f
+        .client
+        .providers_in(&String::from_str(&f.env, "KE"), &0, &10);
     assert_eq!(ke.len(), 1);
     assert_eq!(ke.get(0).unwrap().owner, provider);
 }
@@ -334,7 +346,12 @@ fn update_provider_moves_the_non_last_entry_out_of_its_old_country_index() {
     let second = register_active_provider(&f);
     // Both are active in NG; moving the first (not the last) one away must
     // swap the last entry into its slot rather than leaving a hole.
-    assert_eq!(f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10).len(), 2);
+    assert_eq!(
+        f.client
+            .providers_in(&String::from_str(&f.env, "NG"), &0, &10)
+            .len(),
+        2
+    );
 
     f.client.update_provider(
         &first,
@@ -342,7 +359,9 @@ fn update_provider_moves_the_non_last_entry_out_of_its_old_country_index() {
         &String::from_str(&f.env, "KE"),
     );
 
-    let ng = f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10);
+    let ng = f
+        .client
+        .providers_in(&String::from_str(&f.env, "NG"), &0, &10);
     assert_eq!(ng.len(), 1);
     assert_eq!(ng.get(0).unwrap().owner, second);
 }
@@ -358,9 +377,14 @@ fn update_provider_same_country_does_not_touch_the_country_index() {
         &String::from_str(&f.env, "NG"),
     );
 
-    let ng = f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10);
+    let ng = f
+        .client
+        .providers_in(&String::from_str(&f.env, "NG"), &0, &10);
     assert_eq!(ng.len(), 1);
-    assert_eq!(ng.get(0).unwrap().name, String::from_str(&f.env, "Renamed Clinic"));
+    assert_eq!(
+        ng.get(0).unwrap().name,
+        String::from_str(&f.env, "Renamed Clinic")
+    );
 }
 
 #[test]
@@ -384,9 +408,37 @@ fn suspending_a_non_last_active_provider_swaps_it_out_of_the_country_index() {
         &REASON_VERIFIED,
     );
 
-    let ng = f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10);
+    let ng = f
+        .client
+        .providers_in(&String::from_str(&f.env, "NG"), &0, &10);
     assert_eq!(ng.len(), 1);
     assert_eq!(ng.get(0).unwrap().owner, second);
+}
+
+#[test]
+fn provider_country_is_empty_for_an_unregistered_provider() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.client.get_provider_country(&stranger),
+        String::from_str(&f.env, "")
+    );
+}
+
+#[test]
+fn provider_country_matches_registration() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, "KE"),
+        &ProviderCategory::Clinic,
+    );
+    assert_eq!(
+        f.client.get_provider_country(&provider),
+        String::from_str(&f.env, "KE")
+    );
 }
 
 #[test]
