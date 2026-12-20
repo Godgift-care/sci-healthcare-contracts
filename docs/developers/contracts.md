@@ -323,6 +323,7 @@ pub struct Config {
 pub struct VoucherOptions {                       // create_voucher_with_options
     pub presence_commitment: Option<BytesN<32>>,  // sha256 of the patient's secret
     pub dispute_window: Option<u64>,              // per-voucher window, within the bounds
+    pub purpose_tag: Option<String>,              // funder's accounting tag, <= MAX_PURPOSE_TAG_LEN bytes
 }
 
 pub struct Exposure {            // a clinic's open vouchers
@@ -331,7 +332,7 @@ pub struct Exposure {            // a clinic's open vouchers
 }
 ```
 
-`Voucher` is what every function takes and returns. In storage it is kept positionally — an XDR vec of its values, without the id, which is already in the key — rather than as a map carrying every field name; for an attested voucher that is 276 bytes instead of 552, exactly half, and rent is charged on entry size (`stored_voucher_is_smaller_than_the_named_layout` prints both). Appending `updated_ledger` added 8 bytes to the stored entry (268 → 276); a voucher written before the field existed still decodes and reports `updated_ledger = 0`, meaning the ledger is unknown. `VoucherOptions` lives in its own entry, written only for a voucher that sets one.
+`Voucher` is what every function takes and returns. In storage it is kept positionally — an XDR vec of its values, without the id, which is already in the key — rather than as a map carrying every field name; for an attested voucher that is 276 bytes instead of 552, exactly half, and rent is charged on entry size (`stored_voucher_is_smaller_than_the_named_layout` prints both). Appending `updated_ledger` added 8 bytes to the stored entry (268 → 276); a voucher written before the field existed still decodes and reports `updated_ledger = 0`, meaning the ledger is unknown. `VoucherOptions` lives in its own entry, written only for a voucher that sets one. `purpose_tag` is a funder-set accounting tag — a program code or grant reference — bounded to `MAX_PURPOSE_TAG_LEN` (64) bytes (`PurposeTagTooLong` otherwise) and echoed verbatim in `voucher_created` and `voucher_settled` so downstream accounting can group vouchers without an off-chain lookup. It carries no protocol meaning: the contract never reads it to make a decision.
 
 ### Functions
 
@@ -450,7 +451,7 @@ rejects the voucher's own provider even if it holds that role.
 
 **`reduce_amount`** — caller is the funder of this voucher (`NotAuthorized`); status is `Funded` (`InvalidStatus`); `new_amount` > 0 (`InvalidAmount`) and strictly below the escrowed amount (`AmountNotReduced`); the service is still listed (`ServiceNotOffered`); and `new_amount` ≥ the price the registry lists **at call time** (`AmountBelowPrice`). The difference goes straight back to the funder and the escrow keeps the rest; no fee is taken on money that never became care, and the `open_escrow` total follows the difference down. The price at call time is the floor, not the price at funding time: a clinic that has raised its price cannot have a funded voucher reduced below that price, and a clinic that has lowered it frees the funder to reduce further. A voucher whose service has been delisted cannot be reduced at all — there is no floor to reduce towards — and is refunded at expiry instead. Once the clinic has claimed the voucher the amount is what the clinic expects to be paid, so the reduction is closed.
 
-**`create_voucher_with_options`** — everything `create_voucher` checks, plus: a `dispute_window`, when set, lies within `get_dispute_window_bounds()` (`InvalidDisputeWindow`). A voucher whose amount is above the presence threshold must set `presence_commitment` (`PresenceCommitmentRequired`). With both options unset and the threshold at 0 it is exactly `create_voucher`.
+**`create_voucher_with_options`** — everything `create_voucher` checks, plus: a `dispute_window`, when set, lies within `get_dispute_window_bounds()` (`InvalidDisputeWindow`). A voucher whose amount is above the presence threshold must set `presence_commitment` (`PresenceCommitmentRequired`). A `purpose_tag`, when set, is at most `MAX_PURPOSE_TAG_LEN` (64) bytes (`PurposeTagTooLong` otherwise); it carries no protocol meaning and is only ever echoed back in `voucher_created` and `voucher_settled` for downstream accounting. With every option unset and the threshold at 0 it is exactly `create_voucher`.
 
 **`claim`** — caller is the named provider; provider is still `Active` in the registry; status is `Funded`; not expired; the voucher has no presence commitment (`PresenceProofRequired`).
 
@@ -516,19 +517,20 @@ rejects the voucher's own provider even if it holds that role.
 |  |  | 30 | `NoPresenceCommitment` |
 |  |  | 31 | `InvalidDisputeWindow` |
 |  |  | 35 | `AmountAboveMaxPrice` |
+|  |  | 49 | `PurposeTagTooLong` |
 
 ### Events
 
 | Event | Topics | Data |
 | --- | --- | --- |
 | `initialized` | — | `admin` |
-| `voucher_created` | `funder`, `provider`, `beneficiary_ref` | `voucher_id`, `service_code`, `amount`, `created_at`, `expires_at` |
+| `voucher_created` | `funder`, `provider`, `beneficiary_ref` | `voucher_id`, `service_code`, `amount`, `created_at`, `expires_at`, `purpose_tag` |
 | `voucher_claimed` | `provider` | `voucher_id`, `claimed_at`, `service_code`, `amount` |
 | `voucher_declined` | `provider` | `voucher_id`, `reason_code`, `service_code`, `amount` |
 | `voucher_attested` | `attester` | `voucher_id`, `attested_at`, `dispute_deadline`, `service_code`, `amount`, `remaining_today` |
 | `voucher_disputed` | `funder` | `voucher_id`, `reason_code`, `service_code`, `amount` |
 | `dispute_responded` | `provider` | `voucher_id`, `response_code` |
-| `voucher_settled` | `provider` | `voucher_id`, `net`, `fee`, `service_code`, `amount`, `attester_share` |
+| `voucher_settled` | `provider` | `voucher_id`, `net`, `fee`, `service_code`, `amount`, `attester_share`, `purpose_tag` |
 | `voucher_refunded` | `funder` | `voucher_id`, `amount`, `service_code` |
 | `voucher_amount_reduced` | `funder` | `voucher_id`, `service_code`, `previous_amount`, `amount`, `refunded` |
 | `voucher_redirected` | `funder`, `new_provider` | `voucher_id`, `previous_provider`, `service_code` |
@@ -990,6 +992,37 @@ just stored-type-fixtures
 
 The same tests honour `UPDATE_STORAGE_COUNTS=1` and
 `UPDATE_STORED_TYPE_FIXTURES=1` when run directly with `cargo test`.
+
+### Event XDR golden files
+
+Every `#[contractevent]` the contracts publish — one topic naming it, the rest
+of its `#[topic]` fields, and its data map — is the shape the indexer in
+sci-healthcare-backend decodes. A field added, renamed, reordered or moved
+between the topic list and the data map changes that shape, often silently,
+since Rust alone does not fail a struct literal that merely gained a field with
+a sensible default.
+
+Each contract's own test suite golden-checks the exact XDR of a representative
+instance of every event it emits against a committed fixture under
+`contracts/<crate>/fixtures/event_xdr/<event>.hex`, via the shared
+`sci_common::test::event_xdr_fixture::check_event_xdr` helper, defined in
+`contracts/common/src/test.rs` so the coverage job's own exclusion of
+`src/test.rs` applies to it too (gated behind the `testutils` Cargo feature,
+enabled only in each contract's `[dev-dependencies]`, so it never reaches the
+wasm build). The test fails with
+a byte-level diff the moment an event's encoding changes, whether or not any
+other assertion in the same test would have caught it.
+
+Regenerate intentionally, after confirming the new shape is the one you meant,
+with:
+
+```bash
+just event-xdr-fixtures
+# or: ./scripts/refresh-event-xdr-fixtures.sh
+```
+
+The same tests honour `UPDATE_EVENT_XDR_FIXTURES=1` when run directly with
+`cargo test -p <crate>`.
 
 ---
 

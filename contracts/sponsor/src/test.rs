@@ -1671,6 +1671,13 @@ fn desk_events(f: &Fixture) -> std::vec::Vec<ContractEvent> {
     events.events().to_vec()
 }
 
+/// Golden-checks `event`'s XDR against the committed fixture at
+/// `fixtures/event_xdr/<name>.hex`. Regenerate with
+/// `UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p sci-sponsor`.
+fn golden(name: &str, event: &ContractEvent) {
+    sci_common::test::event_xdr_fixture::check_event_xdr(env!("CARGO_MANIFEST_DIR"), name, event);
+}
+
 #[test]
 fn initialized_event_snapshot() {
     let env = Env::default();
@@ -1686,6 +1693,7 @@ fn initialized_event_snapshot() {
 
     assert_layout(&e, "initialized", &[], &["admin"]);
     assert_eq!(field_address(&env, &e, "admin"), a);
+    golden("initialized", &e);
 }
 
 #[test]
@@ -1705,6 +1713,7 @@ fn budget_deposited_event_snapshot() {
     );
     assert_eq!(field_i128(&e, "amount"), BUDGET);
     assert_eq!(field_i128(&e, "available"), BUDGET);
+    golden("budget_deposited", &e);
 }
 
 #[test]
@@ -1736,6 +1745,7 @@ fn rules_set_event_snapshot() {
     assert_eq!(field_i128(&e, "min_voucher_amount"), 0);
     assert_eq!(field_u64(&e, "min_voucher_age_secs"), 0);
     assert_eq!(field_u32(&e, "max_match_share_bps"), 0);
+    golden("rules_set", &e);
 }
 
 #[test]
@@ -1768,6 +1778,7 @@ fn match_created_event_snapshot() {
     assert_eq!(field_u32(&e, "service_code"), CONSULT);
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(field_u64(&e, "matched_at"), START_TIME);
+    golden("match_created", &e);
 }
 
 #[test]
@@ -1798,6 +1809,7 @@ fn match_settled_and_refunded_event_snapshots() {
     );
     assert_eq!(field_u64(refunded, "matched_voucher_id"), matched);
     assert_eq!(field_i128(refunded, "amount"), CONSULT_PRICE);
+    golden("match_refunded", refunded);
 
     // A settled match publishes the other event.
     let f = setup();
@@ -1825,6 +1837,7 @@ fn match_settled_and_refunded_event_snapshots() {
     );
     assert_eq!(field_u64(settled, "matched_voucher_id"), matched);
     assert_eq!(field_i128(settled, "amount"), CONSULT_PRICE);
+    golden("match_settled", settled);
 }
 
 #[test]
@@ -1846,6 +1859,7 @@ fn budget_withdrawn_event_snapshot() {
     );
     assert_eq!(field_i128(withdrawn, "amount"), 1_000);
     assert_eq!(field_i128(withdrawn, "available"), BUDGET - 1_000);
+    golden("budget_withdrawn", withdrawn);
 }
 
 #[test]
@@ -1871,6 +1885,7 @@ fn budget_reclaimed_event_snapshot() {
     );
     assert_eq!(field_i128(reclaimed, "amount"), BUDGET);
     assert_eq!(field_i128(reclaimed, "available"), 0);
+    golden("budget_reclaimed", reclaimed);
 }
 
 #[test]
@@ -1891,6 +1906,7 @@ fn admin_events_snapshot() {
         &["pending_admin"],
     );
     assert_eq!(field_address(&f.env, proposed, "pending_admin"), new_admin);
+    golden("admin_proposed", proposed);
 
     f.desk.accept_admin(&new_admin);
     let list = desk_events(&f);
@@ -1900,6 +1916,7 @@ fn admin_events_snapshot() {
         .expect("the handover publishes an event");
     assert_layout(changed, "admin_changed", &[], &["new_admin"]);
     assert_eq!(field_address(&f.env, changed, "new_admin"), new_admin);
+    golden("admin_changed", changed);
 }
 
 // ----- storage lifetime (TTL) -----

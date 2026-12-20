@@ -17,6 +17,14 @@
 
 use soroban_sdk::{contractevent, Address, BytesN, Env, IntoVal, Val};
 
+// Golden-file XDR fixtures for emitted events (test support, every contract's
+// test suite). Lives in `test.rs` rather than here: the CI coverage job's
+// `--ignore-filename-regex '/(tests?/.*|src/test\.rs)$'` excludes that file,
+// and this is test infrastructure, not contract logic to hold to the
+// coverage bar.
+#[cfg(feature = "testutils")]
+pub mod test;
+
 // ----- shared events -----
 
 /// Emitted when an admin nominates a successor. The nominee must call

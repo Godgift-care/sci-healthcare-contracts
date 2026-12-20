@@ -102,6 +102,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 46 | `PresenceCommitmentRequired` | The voucher is above the presence threshold but has no commitment. | Fund it with a `presence_commitment`. |
 | 47 | `InvalidPresenceThreshold` | The presence threshold is negative. | Pass zero or a positive threshold. |
 | 48 | `ReceiptMintFailed` | The receipt book refused to mint a care receipt for this settlement. | Nothing moved; check the receipt book's diagnostic event. |
+| 49 | `PurposeTagTooLong` | `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`. | Shorten the tag. |
 
 ## receipt
 

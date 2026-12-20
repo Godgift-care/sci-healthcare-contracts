@@ -404,6 +404,13 @@ fn last_event_u64(env: &Env, contract: &Address, name: &str) -> u64 {
     }
 }
 
+/// Golden-checks the last event in `list` against the committed fixture at
+/// `fixtures/event_xdr/<name>.hex`. Regenerate with
+/// `UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p sci-faucet`.
+fn golden(name: &str, event: &ContractEvent) {
+    sci_common::test::event_xdr_fixture::check_event_xdr(env!("CARGO_MANIFEST_DIR"), name, event);
+}
+
 #[test]
 fn set_drip_emits_drip_changed_event() {
     let f = setup();
@@ -415,6 +422,22 @@ fn set_drip_emits_drip_changed_event() {
     assert_eq!(last_event_name(&f.env, contract), "drip_changed");
     assert_eq!(last_event_i128(&f.env, contract, "amount"), 10);
     assert_eq!(last_event_u64(&f.env, contract, "cooldown"), 0);
+    golden("drip_changed", events.last().unwrap());
+}
+
+#[test]
+fn drip_emits_dripped_event() {
+    let f = setup();
+    let contract = &f.faucet.address;
+    let user = Address::generate(&f.env);
+
+    f.faucet.drip(&user);
+
+    let events = faucet_events(&f.env, contract);
+    assert_eq!(events.len(), 1, "drip must publish exactly one event");
+    assert_eq!(last_event_name(&f.env, contract), "dripped");
+    assert_eq!(last_event_i128(&f.env, contract, "amount"), DRIP);
+    golden("dripped", events.last().unwrap());
 }
 
 #[test]
