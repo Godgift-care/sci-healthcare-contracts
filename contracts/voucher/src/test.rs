@@ -859,8 +859,11 @@ fn overpayment_limit_rejects_overflowing_price_math() {
     );
     // Raise the maximum voucher amount out of the way, so the overflowing
     // overpayment math is what this amount actually hits.
-    f.voucher
-        .schedule_max_amount(&f.admin, &i128::MAX, &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS));
+    f.voucher.schedule_max_amount(
+        &f.admin,
+        &i128::MAX,
+        &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS),
+    );
     advance(&f.env, MAX_AMOUNT_CHANGE_DELAY_SECS);
     f.voucher.activate_max_amount();
 

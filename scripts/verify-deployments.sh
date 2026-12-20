@@ -50,7 +50,7 @@ NETWORK="${NETWORK:-testnet}"
 
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
 [ -f "$ENV_FILE" ] || { printf 'error: no deployment file at %s\n' "$ENV_FILE" >&2; exit 1; }
-# shellcheck disable=SC1090
+# shellcheck source=/dev/null
 set -a; source "$ENV_FILE"; set +a
 
 command -v stellar >/dev/null || { printf 'error: the stellar CLI is required: https://github.com/stellar/stellar-cli\n' >&2; exit 1; }

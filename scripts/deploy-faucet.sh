@@ -62,7 +62,7 @@ LIFETIME_CAP="${LIFETIME_CAP:-0}"   # 0 = unlimited; otherwise per address, ever
 
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
 [ -f "$ENV_FILE" ] || die "No deployment found at $ENV_FILE. Run deploy.sh first."
-# shellcheck disable=SC1090
+# shellcheck source=/dev/null
 set -a; source "$ENV_FILE"; set +a
 
 ADMIN_ADDR="$(stellar keys address "$ADMIN")"

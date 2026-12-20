@@ -147,7 +147,7 @@ step "Seeding with scripts/seed.sh"
 "$ROOT/scripts/seed.sh" "$NETWORK"
 
 step "Checking that voucher 1 is Attested on chain"
-# shellcheck disable=SC1090
+# shellcheck source=/dev/null
 set -a
 source "$ENV_FILE"
 set +a

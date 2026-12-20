@@ -50,7 +50,7 @@ MAX_WAIT="${MAX_WAIT:-300}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
 [ -f "$ENV_FILE" ] || { echo "No deployment found at $ENV_FILE. Run deploy.sh first."; exit 1; }
-# shellcheck disable=SC1090
+# shellcheck source=/dev/null
 set -a; source "$ENV_FILE"; set +a
 command -v jq >/dev/null || { echo "jq is required"; exit 1; }
 

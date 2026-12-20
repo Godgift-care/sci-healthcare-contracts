@@ -48,9 +48,9 @@ load_network_env() {
   local network="$2"
   local path
   path="$(network_env_file "$root" "$network")"
-  # shellcheck disable=SC1090
+  # shellcheck source=/dev/null
   set -a
-  # shellcheck disable=SC1090
+  # shellcheck source=/dev/null
   source "$path"
   set +a
 }

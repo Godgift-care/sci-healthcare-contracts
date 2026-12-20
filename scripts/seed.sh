@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# $N is meant to word-split into its two "--network $NETWORK" arguments
+# wherever it is used below.
+# shellcheck disable=SC2086
 #
 # Seeds a deployed SCI Healthcare instance with a demo provider, service,
 # attester and one full voucher lifecycle. Safe to run against testnet only.
@@ -51,7 +54,7 @@ FUNDER_ID="${FUNDER_ID:-sci-funder}"
 
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
 [ -f "$ENV_FILE" ] || { echo "No deployment found at $ENV_FILE. Run deploy.sh first."; exit 1; }
-# shellcheck disable=SC1090
+# shellcheck source=/dev/null
 set -a; source "$ENV_FILE"; set +a
 
 N="--network $NETWORK"

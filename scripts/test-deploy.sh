@@ -42,6 +42,9 @@ while [ $# -gt 0 ]; do
     -*) printf 'error: unknown option %s\n' "$1" >&2; exit 2 ;;
     *) printf 'error: unexpected argument %s\n' "$1" >&2; exit 2 ;;
   esac
+  # Every branch above exits, so this never runs with today's single flag;
+  # kept so a future non-exiting option doesn't skip advancing $@.
+  # shellcheck disable=SC2317
   shift
 done
 
