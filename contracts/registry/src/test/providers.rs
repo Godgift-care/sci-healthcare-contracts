@@ -164,6 +164,199 @@ fn set_verification_evidence_unknown_provider() {
 }
 
 #[test]
+fn update_provider_changes_name_and_country() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Old Name"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+
+    f.client.update_provider(
+        &provider,
+        &String::from_str(&f.env, "New Name"),
+        &String::from_str(&f.env, "KE"),
+    );
+
+    let stored = f.client.get_provider(&provider);
+    assert_eq!(stored.name, String::from_str(&f.env, "New Name"));
+    assert_eq!(stored.country, String::from_str(&f.env, "KE"));
+}
+
+#[test]
+fn update_provider_rejects_empty_name() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+
+    let err = f
+        .client
+        .try_update_provider(
+            &provider,
+            &String::from_str(&f.env, ""),
+            &String::from_str(&f.env, "NG"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::EmptyName);
+}
+
+#[test]
+fn update_provider_rejects_a_name_above_the_maximum_length() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+
+    let too_long = "A".repeat((crate::MAX_NAME_LEN + 1) as usize);
+    let err = f
+        .client
+        .try_update_provider(
+            &provider,
+            &String::from_str(&f.env, &too_long),
+            &String::from_str(&f.env, "NG"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ValueTooLong);
+}
+
+#[test]
+fn update_provider_rejects_an_invalid_country_code() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+
+    let err = f
+        .client
+        .try_update_provider(
+            &provider,
+            &String::from_str(&f.env, "Clinic"),
+            &String::from_str(&f.env, "NGA"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidCountry);
+}
+
+#[test]
+fn update_provider_unknown_provider_fails() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_update_provider(
+            &stranger,
+            &String::from_str(&f.env, "Clinic"),
+            &String::from_str(&f.env, "NG"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ProviderNotFound);
+}
+
+#[test]
+fn update_provider_moves_an_active_provider_between_country_indexes() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    // provider is now active in NG (see register_active_provider).
+    assert_eq!(f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10).len(), 1);
+
+    f.client.update_provider(
+        &provider,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, "KE"),
+    );
+
+    assert_eq!(f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10).len(), 0);
+    let ke = f.client.providers_in(&String::from_str(&f.env, "KE"), &0, &10);
+    assert_eq!(ke.len(), 1);
+    assert_eq!(ke.get(0).unwrap().owner, provider);
+}
+
+#[test]
+fn update_provider_moves_the_non_last_entry_out_of_its_old_country_index() {
+    let f = setup();
+    let first = register_active_provider(&f);
+    let second = register_active_provider(&f);
+    // Both are active in NG; moving the first (not the last) one away must
+    // swap the last entry into its slot rather than leaving a hole.
+    assert_eq!(f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10).len(), 2);
+
+    f.client.update_provider(
+        &first,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, "KE"),
+    );
+
+    let ng = f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10);
+    assert_eq!(ng.len(), 1);
+    assert_eq!(ng.get(0).unwrap().owner, second);
+}
+
+#[test]
+fn update_provider_same_country_does_not_touch_the_country_index() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    f.client.update_provider(
+        &provider,
+        &String::from_str(&f.env, "Renamed Clinic"),
+        &String::from_str(&f.env, "NG"),
+    );
+
+    let ng = f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10);
+    assert_eq!(ng.len(), 1);
+    assert_eq!(ng.get(0).unwrap().name, String::from_str(&f.env, "Renamed Clinic"));
+}
+
+#[test]
+fn suspending_a_non_last_active_provider_swaps_it_out_of_the_country_index() {
+    let f = setup();
+    let first = register_active_provider(&f);
+    let second = register_active_provider(&f);
+    assert_eq!(
+        f.client
+            .providers_in(&String::from_str(&f.env, "NG"), &0, &10)
+            .len(),
+        2
+    );
+
+    // Suspending the first (not the last) active provider must swap the
+    // last entry into its slot rather than leaving a hole.
+    f.client.set_provider_status(
+        &f.admin,
+        &first,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+
+    let ng = f.client.providers_in(&String::from_str(&f.env, "NG"), &0, &10);
+    assert_eq!(ng.len(), 1);
+    assert_eq!(ng.get(0).unwrap().owner, second);
+}
+
+#[test]
 fn suspended_provider_is_not_active() {
     let f = setup();
     let provider = register_active_provider(&f);

@@ -52,6 +52,10 @@ fn setup() -> Fixture {
 }
 
 fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
+    setup_with_max_amount(fee_bps, attester_share_bps, DEFAULT_MAX_VOUCHER_AMOUNT)
+}
+
+fn setup_with_max_amount(fee_bps: u32, attester_share_bps: u32, max_amount: i128) -> Fixture {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().with_mut(|li| li.timestamp = START_TIME);
@@ -90,7 +94,7 @@ fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
         &registry_addr,
         &receipt_addr,
         &token_addr,
-        &DEFAULT_MAX_VOUCHER_AMOUNT,
+        &max_amount,
         &DISPUTE_WINDOW,
         &fee_bps,
         &attester_share_bps,
@@ -2397,6 +2401,45 @@ fn cannot_split_an_undisputed_voucher() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::InvalidStatus);
+}
+
+// ----- storage version / migration -----
+
+#[test]
+fn storage_version_defaults_to_zero() {
+    let f = setup();
+    assert_eq!(f.voucher.get_storage_version(), 0);
+}
+
+#[test]
+fn migrate_bumps_the_storage_version() {
+    let f = setup();
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 2);
+}
+
+#[test]
+fn migrate_requires_the_admin() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let err = f.voucher.try_migrate(&stranger).err().unwrap().unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+}
+
+#[test]
+fn upgrade_requires_the_admin() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let fake_hash = BytesN::from_array(&f.env, &[0u8; 32]);
+    let err = f
+        .voucher
+        .try_upgrade(&stranger, &fake_hash)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
 }
 
 // ----- config -----
@@ -5903,6 +5946,82 @@ fn co_funder_cannot_top_up_a_claimed_voucher() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::InvalidStatus);
+}
+
+#[test]
+fn co_funder_contribution_must_be_positive() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &0i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidCoFunderAmount);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &-1i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidCoFunderAmount);
+}
+
+#[test]
+fn co_funder_cannot_push_the_voucher_past_the_configured_maximum() {
+    let f = setup_with_max_amount(FEE_BPS, ATTESTER_SHARE_BPS, CONSULT_PRICE);
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &1i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::AmountExceedsMax);
+}
+
+#[test]
+fn co_funder_cannot_push_the_voucher_above_the_overpayment_cap() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    // Stays within DEFAULT_MAX_VOUCHER_AMOUNT but is above
+    // MAX_OVERPAY_BPS (20%) over the listed service price.
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &10_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::AmountAboveMaxPrice);
+}
+
+#[test]
+fn co_funder_cannot_push_a_clinic_past_its_escrow_cap() {
+    let f = setup();
+    f.voucher
+        .set_max_escrow_per_provider(&f.admin, &CONSULT_PRICE);
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &1i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::EscrowCapReached);
 }
 
 #[test]
