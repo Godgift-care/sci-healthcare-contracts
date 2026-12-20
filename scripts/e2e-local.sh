@@ -74,6 +74,8 @@ step() {
 
 on_error() {
   printf '\n\033[31mFAILED at: %s\033[0m\n' "$STEP" >&2
+  # The backticks here are literal, not meant to run as a command.
+  # shellcheck disable=SC2016
   printf 'Set DEBUG=1 and re-run with `bash -x` for the command that failed.\n' >&2
 }
 
@@ -147,8 +149,8 @@ step "Seeding with scripts/seed.sh"
 "$ROOT/scripts/seed.sh" "$NETWORK"
 
 step "Checking that voucher 1 is Attested on chain"
-# shellcheck source=/dev/null
 set -a
+# shellcheck source=/dev/null
 source "$ENV_FILE"
 set +a
 

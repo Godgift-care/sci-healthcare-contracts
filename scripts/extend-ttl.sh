@@ -50,8 +50,10 @@ elif ! stellar keys address "$EXTEND_IDENTITY" >/dev/null 2>&1; then
 fi
 
 [ -f "$ENV_FILE" ] || die "no deployment at $ENV_FILE; run scripts/deploy.sh $NETWORK first"
+set -a
 # shellcheck source=/dev/null
-set -a; source "$ENV_FILE"; set +a
+source "$ENV_FILE"
+set +a
 
 # contract-variable -> display name
 CONTRACTS=(

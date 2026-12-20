@@ -126,8 +126,10 @@ fi
 # ── Step 6: Print follow-up variables ────────────────────────────────────
 
 if [ "$DRY_RUN" -eq 0 ] && [ -f "$ENV_FILE" ]; then
+  set -a
   # shellcheck source=/dev/null
-  set -a; source "$ENV_FILE"; set +a
+  source "$ENV_FILE"
+  set +a
   say "Deployment complete — update these variables downstream"
   cat <<BLOCK
 

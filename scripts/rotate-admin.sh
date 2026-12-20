@@ -64,8 +64,10 @@ die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 command -v stellar >/dev/null || die "the stellar CLI is required: https://github.com/stellar/stellar-cli"
 command -v jq >/dev/null || die "jq is required"
 [ -f "$ENV_FILE" ] || die "no deployment at $ENV_FILE"
+set -a
 # shellcheck source=/dev/null
-set -a; source "$ENV_FILE"; set +a
+source "$ENV_FILE"
+set +a
 
 ADMIN_ADDR="$(stellar keys address "$ADMIN")" || die "no identity named $ADMIN (set ADMIN to the current admin's identity)"
 NEW_ADDR="$(stellar keys address "$NEW_ID")" || die "no identity named $NEW_ID"

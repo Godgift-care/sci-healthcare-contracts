@@ -96,6 +96,8 @@ run_quiet_or_already_deployed() {
 capture() {
   local var="$1"
   shift
+  # The $(...) here is literal printf output, not meant to expand.
+  # shellcheck disable=SC2016
   printf '+ %s="$(%s)"\n' "$var" "$(quote_cmd "$@")"
   if [ "$DRY_RUN" -eq 1 ]; then
     printf -v "$var" '<%s>' "$var"

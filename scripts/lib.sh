@@ -48,7 +48,6 @@ load_network_env() {
   local network="$2"
   local path
   path="$(network_env_file "$root" "$network")"
-  # shellcheck source=/dev/null
   set -a
   # shellcheck source=/dev/null
   source "$path"
