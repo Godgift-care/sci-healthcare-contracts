@@ -2356,6 +2356,43 @@ fn old_format_receipt_still_decodes() {
 }
 
 #[test]
+fn pre_correction_receipt_still_decodes() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 42u64;
+
+    // Exactly what the release before `correct_receipt` existed wrote: the
+    // fee/net split, but no correction fields. It must read back as an
+    // uncorrected receipt.
+    let old = crate::storage::StoredReceiptV2(
+        id,
+        bref(&f.env, 7),
+        provider.clone(),
+        101,
+        30_000_000,
+        300_000,
+        29_700_000,
+        1_700_000_000,
+    );
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    let r = f.client.get_receipt(&id);
+    assert_eq!(r.voucher_id, id);
+    assert_eq!(r.provider, provider);
+    assert_eq!(r.fee, 300_000);
+    assert_eq!(r.net, 29_700_000);
+    assert_eq!(r.superseded_by, None);
+    assert_eq!(r.corrects, None);
+    assert_eq!(r.correction_reason, None);
+}
+
+#[test]
 fn upgrade_and_migrate_receipt() {
     let f = setup();
     f.env.mock_all_auths();

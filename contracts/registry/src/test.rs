@@ -2389,6 +2389,76 @@ fn non_admin_cannot_manage_categories() {
     assert!(f.client.try_set_category_gate(&stranger, &true).is_err());
 }
 
+// ----- name/label length limits -----
+
+/// 65 ASCII characters: one past `MAX_NAME_LEN` (64) and `MAX_LABEL_LEN` (48).
+const TOO_LONG: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+#[test]
+fn register_provider_rejects_a_too_long_name() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_register_provider(
+            &owner,
+            &String::from_str(&f.env, TOO_LONG),
+            &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ValueTooLong);
+}
+
+#[test]
+fn upsert_service_rejects_a_too_long_label() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    activate(&f, &owner);
+    let err = f
+        .client
+        .try_upsert_service(&owner, &1u32, &String::from_str(&f.env, TOO_LONG), &100i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ValueTooLong);
+}
+
+// ----- get_provider_country and get_services -----
+
+#[test]
+fn get_provider_country_is_empty_for_an_unknown_provider() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.client.get_provider_country(&stranger),
+        String::from_str(&f.env, "")
+    );
+}
+
+#[test]
+fn get_services_skips_delisted_and_unknown_codes() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    activate(&f, &owner);
+    f.client.upsert_service(
+        &owner,
+        &1u32,
+        &String::from_str(&f.env, "Consult"),
+        &100i128,
+    );
+    f.client
+        .upsert_service(&owner, &2u32, &String::from_str(&f.env, "Lab"), &200i128);
+    f.client.remove_service(&owner, &2u32);
+
+    let codes = Vec::from_array(&f.env, [1u32, 2u32, 999u32]);
+    let items = f.client.get_services(&owner, &codes);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items.get_unchecked(0).code, 1);
+}
+
 // ----- update_provider -----
 
 #[test]
@@ -2408,6 +2478,18 @@ fn update_provider_rejects_invalid_fields() {
             .unwrap()
             .unwrap(),
         RegistryError::EmptyName
+    );
+    assert_eq!(
+        f.client
+            .try_update_provider(
+                &owner,
+                &String::from_str(&f.env, TOO_LONG),
+                &String::from_str(&f.env, "NG"),
+            )
+            .err()
+            .unwrap()
+            .unwrap(),
+        RegistryError::ValueTooLong
     );
     assert_eq!(
         f.client

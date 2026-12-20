@@ -5009,6 +5009,43 @@ fn old_voucher_layout_still_decodes() {
 }
 
 #[test]
+fn pre_updated_ledger_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 78u64;
+    let old = crate::storage::StoredVoucherV2(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Disputed,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        START_TIME + 25,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.id, id);
+    assert_eq!(v.status, VoucherStatus::Disputed);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.updated_ledger, 0, "the pre-ledger-stamp layout has none");
+    assert_eq!(
+        v.response_code, 0,
+        "no response code existed in this layout"
+    );
+}
+
+#[test]
 fn voucher_with_an_unexpected_layout_is_not_found() {
     let f = setup();
     let id = 1u64;

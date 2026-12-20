@@ -91,19 +91,19 @@ impl StoredVoucher {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucherV2(
-    Address,         // funder
-    BytesN<32>,      // beneficiary_ref
-    Address,         // provider
-    u32,             // service_code
-    i128,            // amount
-    VoucherStatus,   // status
-    u64,             // created_at
-    u64,             // expires_at
-    u64,             // claimed_at
-    u64,             // attested_at
-    u64,             // dispute_deadline
-    Option<Address>, // attester
-    u64,             // disputed_at
+    pub(crate) Address,         // funder
+    pub(crate) BytesN<32>,      // beneficiary_ref
+    pub(crate) Address,         // provider
+    pub(crate) u32,             // service_code
+    pub(crate) i128,            // amount
+    pub(crate) VoucherStatus,   // status
+    pub(crate) u64,             // created_at
+    pub(crate) u64,             // expires_at
+    pub(crate) u64,             // claimed_at
+    pub(crate) u64,             // attested_at
+    pub(crate) u64,             // dispute_deadline
+    pub(crate) Option<Address>, // attester
+    pub(crate) u64,             // disputed_at
 );
 
 impl StoredVoucherV2 {
