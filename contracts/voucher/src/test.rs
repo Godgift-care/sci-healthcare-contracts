@@ -4646,6 +4646,134 @@ fn dispute_window_bounds_changed_event_snapshot() {
     assert_eq!(field_u64(&e, "max"), 86_400);
 }
 
+// ----- protocol fee bounds -----
+
+#[test]
+fn fee_bounds_default_to_the_full_protocol_ceiling() {
+    let f = setup();
+    assert_eq!(f.voucher.get_fee_bounds(), (0, crate::MAX_FEE_BPS));
+}
+
+#[test]
+fn fee_bounds_are_admin_only_and_must_be_ordered_within_the_ceiling() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+
+    assert_eq!(
+        f.voucher.try_set_fee_bounds(&stranger, &0, &500),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bounds(&f.admin, &500, &100),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+    assert_eq!(
+        f.voucher
+            .try_set_fee_bounds(&f.admin, &0, &(crate::MAX_FEE_BPS + 1)),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+    assert_eq!(f.voucher.get_fee_bounds(), (50, 500));
+}
+
+#[test]
+fn fee_bounds_changed_event_snapshot() {
+    let f = setup();
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "fee_bounds_changed",
+        &[ScVal::from(&f.admin)],
+        &["min_fee_bps", "max_fee_bps"],
+    );
+    assert_eq!(field_u32(&e, "min_fee_bps"), 50);
+    assert_eq!(field_u32(&e, "max_fee_bps"), 500);
+}
+
+#[test]
+fn set_fee_bps_is_rejected_outside_the_configured_band() {
+    let f = setup();
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&stranger, &100),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&f.admin, &49),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&f.admin, &501),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+
+    f.voucher.set_fee_bps(&f.admin, &200);
+    assert_eq!(f.voucher.get_config().fee_bps, 200);
+}
+
+#[test]
+fn set_fee_bps_is_rejected_below_the_attester_share() {
+    let f = setup_with(FEE_BPS, ATTESTER_SHARE_BPS);
+    assert_eq!(
+        f.voucher
+            .try_set_fee_bps(&f.admin, &(ATTESTER_SHARE_BPS - 1)),
+        Err(Ok(VoucherError::InvalidAttesterShare))
+    );
+    f.voucher.set_fee_bps(&f.admin, &ATTESTER_SHARE_BPS);
+    assert_eq!(f.voucher.get_config().fee_bps, ATTESTER_SHARE_BPS);
+}
+
+#[test]
+fn fee_bps_changed_event_snapshot() {
+    let f = setup();
+    f.voucher.set_fee_bps(&f.admin, &75);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "fee_bps_changed",
+        &[ScVal::from(&f.admin)],
+        &["fee_bps"],
+    );
+    assert_eq!(field_u32(&e, "fee_bps"), 75);
+}
+
+// ----- upgrade and storage migration -----
+
+#[test]
+fn upgrade_is_admin_only() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let new_wasm_hash = BytesN::from_array(&f.env, &[0x11u8; 32]);
+    assert_eq!(
+        f.voucher.try_upgrade(&stranger, &new_wasm_hash),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+}
+
+#[test]
+fn migrate_advances_the_storage_version_and_is_admin_only() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(f.voucher.get_storage_version(), 0);
+
+    assert_eq!(
+        f.voucher.try_migrate(&stranger),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 2);
+}
+
 // ----- storage footprint -----
 
 /// The voucher entry is stored positionally (an XDR vec) without its id

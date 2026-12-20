@@ -4,7 +4,7 @@ use std::string::ToString;
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
-    Address, BytesN, Env, String, Vec,
+    token, Address, BytesN, Env, String, Vec,
 };
 
 use crate::{
@@ -2387,4 +2387,224 @@ fn non_admin_cannot_manage_categories() {
     let label = String::from_str(&f.env, "Consultation");
     assert!(f.client.try_add_category(&stranger, &1u32, &label).is_err());
     assert!(f.client.try_set_category_gate(&stranger, &true).is_err());
+}
+
+// ----- update_provider -----
+
+#[test]
+fn update_provider_rejects_invalid_fields() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    activate(&f, &owner);
+
+    assert_eq!(
+        f.client
+            .try_update_provider(
+                &owner,
+                &String::from_str(&f.env, ""),
+                &String::from_str(&f.env, "NG"),
+            )
+            .err()
+            .unwrap()
+            .unwrap(),
+        RegistryError::EmptyName
+    );
+    assert_eq!(
+        f.client
+            .try_update_provider(
+                &owner,
+                &String::from_str(&f.env, "Clinic"),
+                &String::from_str(&f.env, "ng"),
+            )
+            .err()
+            .unwrap()
+            .unwrap(),
+        RegistryError::InvalidCountry
+    );
+}
+
+#[test]
+fn update_provider_changes_name_and_country() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    activate(&f, &owner);
+
+    f.client.update_provider(
+        &owner,
+        &String::from_str(&f.env, "New Name Clinic"),
+        &String::from_str(&f.env, "KE"),
+    );
+
+    let p = f.client.get_provider(&owner);
+    assert_eq!(p.name, String::from_str(&f.env, "New Name Clinic"));
+    assert_eq!(p.country, String::from_str(&f.env, "KE"));
+}
+
+/// An active provider's country change moves it between the country
+/// indexes `providers_in` reads, including the swap-and-pop that removes it
+/// from the middle of the old country's list.
+#[test]
+fn update_provider_moves_an_active_clinic_between_country_indexes() {
+    let f = setup();
+    let a = Address::generate(&f.env);
+    let b = Address::generate(&f.env);
+    let c = Address::generate(&f.env);
+    activate(&f, &a);
+    activate(&f, &b);
+    activate(&f, &c);
+    // a, b, c are all active in NG, in that order.
+
+    f.client.update_provider(
+        &b,
+        &String::from_str(&f.env, "Ikeja General Clinic"),
+        &String::from_str(&f.env, "KE"),
+    );
+
+    let ng = f
+        .client
+        .providers_in(&String::from_str(&f.env, "NG"), &0u32, &10u32);
+    assert_eq!(ng.len(), 2);
+    assert!(ng.iter().all(|p| p.owner != b));
+
+    let ke = f
+        .client
+        .providers_in(&String::from_str(&f.env, "KE"), &0u32, &10u32);
+    assert_eq!(ke.len(), 1);
+    assert_eq!(ke.get_unchecked(0).owner, b);
+}
+
+// ----- registration deposit -----
+
+fn deposit_token(f: &Fixture) -> (token::Client<'static>, Address) {
+    let issuer = Address::generate(&f.env);
+    let token_addr = f.env.register_stellar_asset_contract_v2(issuer).address();
+    (token::Client::new(&f.env, &token_addr), token_addr)
+}
+
+fn mint(env: &Env, token_addr: &Address, to: &Address, amount: i128) {
+    token::StellarAssetClient::new(env, token_addr).mint(to, &amount);
+}
+
+#[test]
+fn set_registration_deposit_is_admin_only_and_not_negative() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let (_, token_addr) = deposit_token(&f);
+    assert_eq!(
+        f.client
+            .try_set_registration_deposit(&stranger, &token_addr, &100, &f.admin),
+        Err(Ok(RegistryError::NotAuthorized))
+    );
+    assert_eq!(
+        f.client
+            .try_set_registration_deposit(&f.admin, &token_addr, &-1, &f.admin),
+        Err(Ok(RegistryError::InvalidDepositAmount))
+    );
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &100, &f.admin);
+    assert_eq!(
+        f.client.registration_deposit(),
+        Some(crate::types::RegistrationDepositConfig {
+            token: token_addr,
+            amount: 100,
+            fee_account: f.admin.clone(),
+        })
+    );
+}
+
+#[test]
+fn register_provider_escrows_the_configured_deposit() {
+    let f = setup();
+    let (token, token_addr) = deposit_token(&f);
+    let fee_account = Address::generate(&f.env);
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &500, &fee_account);
+
+    let owner = Address::generate(&f.env);
+    mint(&f.env, &token_addr, &owner, 1_000);
+
+    f.client.register_provider(
+        &owner,
+        &String::from_str(&f.env, "Deposit Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+
+    assert_eq!(token.balance(&owner), 500);
+}
+
+#[test]
+fn register_provider_without_enough_balance_fails_and_escrows_nothing() {
+    let f = setup();
+    let (token, token_addr) = deposit_token(&f);
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &500, &f.admin);
+
+    let owner = Address::generate(&f.env);
+    mint(&f.env, &token_addr, &owner, 100);
+
+    let err = f
+        .client
+        .try_register_provider(
+            &owner,
+            &String::from_str(&f.env, "Underfunded Clinic"),
+            &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::TokenTransferFailed);
+    assert_eq!(token.balance(&owner), 100);
+}
+
+#[test]
+fn reinstating_a_pending_provider_returns_the_deposit() {
+    let f = setup();
+    let (token, token_addr) = deposit_token(&f);
+    let fee_account = Address::generate(&f.env);
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &500, &fee_account);
+
+    let owner = Address::generate(&f.env);
+    mint(&f.env, &token_addr, &owner, 1_000);
+    f.client.register_provider(
+        &owner,
+        &String::from_str(&f.env, "Deposit Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    assert_eq!(token.balance(&owner), 500);
+
+    f.client
+        .set_provider_status(&f.admin, &owner, &ProviderStatus::Active, &1u32);
+    assert_eq!(
+        token.balance(&owner),
+        1_000,
+        "activating from Pending returns the deposit in full"
+    );
+    assert_eq!(f.client.registration_deposit().unwrap().amount, 500);
+}
+
+#[test]
+fn rejecting_a_pending_provider_for_cause_sends_the_deposit_to_the_fee_account() {
+    let f = setup();
+    let (token, token_addr) = deposit_token(&f);
+    let fee_account = Address::generate(&f.env);
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &500, &fee_account);
+
+    let owner = Address::generate(&f.env);
+    mint(&f.env, &token_addr, &owner, 1_000);
+    f.client.register_provider(
+        &owner,
+        &String::from_str(&f.env, "Deposit Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+
+    f.client
+        .set_provider_status(&f.admin, &owner, &ProviderStatus::Suspended, &4u32);
+    assert_eq!(token.balance(&owner), 500, "the owner does not get it back");
+    assert_eq!(token.balance(&fee_account), 500);
 }
