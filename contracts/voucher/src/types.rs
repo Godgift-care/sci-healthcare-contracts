@@ -146,6 +146,9 @@ pub enum DataKey {
     /// Value above which a voucher must carry a presence commitment. Unset
     /// or 0 means no protocol-level requirement.
     PresenceThreshold,
+    /// `(min_fee_bps, max_fee_bps)` the protocol fee must lie in. Unset
+    /// means `(0, MAX_FEE_BPS)`: no band tighter than the protocol ceiling.
+    FeeBounds,
     /// Contract code / schema version for migrations.
     StorageVersion,
 }
@@ -184,6 +187,35 @@ pub enum VoucherError {
     InvalidFee = 15,
     MathOverflow = 16,
     NoPendingAdmin = 17,
+    /// `max_amount` was not positive, at `initialize` or `schedule_max_amount`.
+    InvalidMaxAmount = 37,
+    /// The funder funded a voucher naming itself as the provider.
+    SelfFunded = 38,
+    /// The clinic's response to a dispute was not a valid response code.
+    InvalidResponseCode = 39,
+    /// The clinic already responded to this dispute; a dispute gets one
+    /// response.
+    DisputeAlreadyResponded = 40,
+    /// `schedule_max_amount` was given an `effective_at` sooner than
+    /// `MAX_AMOUNT_CHANGE_DELAY_SECS` away.
+    MaxAmountNoticeTooShort = 41,
+    /// `activate_max_amount` was called with nothing scheduled.
+    NoPendingMaxAmount = 42,
+    /// `activate_max_amount` was called before the scheduled change's
+    /// notice period elapsed.
+    MaxAmountChangeNotReady = 43,
+    /// A voucher funded above `get_presence_threshold()` without a presence
+    /// commitment.
+    PresenceCommitmentRequired = 44,
+    /// The amount would exceed the current maximum voucher amount.
+    AmountExceedsMax = 45,
+    /// `create_voucher_at_price` was called with an `expected_price` that no
+    /// longer matches the registry's listed price.
+    PriceChanged = 46,
+    /// The token moved a different amount than the call expected.
+    TokenAmountMismatch = 47,
+    /// `set_presence_threshold` was given a negative threshold.
+    InvalidPresenceThreshold = 48,
     /// The clinic has paused this service; it cannot be funded until it
     /// is made available again.
     ServiceUnavailable = 18,
@@ -225,6 +257,11 @@ pub enum VoucherError {
     InvalidDisputeWindow = 31,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
+    /// A fee or fee-bound value fell outside the allowed band: either
+    /// `set_fee_bps` was given a value outside the current
+    /// `(min_fee_bps, max_fee_bps)`, or `set_fee_bounds` was given a band
+    /// that is not `min <= max <= MAX_FEE_BPS`.
+    FeeOutOfBounds = 36,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

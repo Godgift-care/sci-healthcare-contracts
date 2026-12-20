@@ -10,7 +10,7 @@ use soroban_sdk::{
 use crate::{
     Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
     DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    MAX_AMOUNT_CHANGE_DELAY_SECS,
+    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -420,9 +420,10 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         .unwrap();
     assert_eq!(err, VoucherError::PriceChanged);
 
-    // The old entry point is unchanged: it funds at the current price.
-    let id = fund(&f);
-    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
+    // The old entry point is unchanged: it funds at the current (now
+    // halved) price.
+    let id = fund_overpaid(&f, CONSULT_PRICE / 2);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE / 2);
     assert!(f.token.balance(&f.funder) > 0);
 }
 
@@ -856,6 +857,15 @@ fn overpayment_limit_rejects_overflowing_price_math() {
         &String::from_str(&f.env, "Outpatient consult"),
         &i128::MAX,
     );
+    // Raise the maximum voucher amount out of the way, so the overflowing
+    // overpayment math is what this amount actually hits.
+    f.voucher.schedule_max_amount(
+        &f.admin,
+        &i128::MAX,
+        &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS),
+    );
+    advance(&f.env, MAX_AMOUNT_CHANGE_DELAY_SECS);
+    f.voucher.activate_max_amount();
 
     let err = f
         .voucher
@@ -865,7 +875,7 @@ fn overpayment_limit_rejects_overflowing_price_math() {
             &f.provider,
             &CONSULT,
             &i128::MAX,
-            &(START_TIME + 1000),
+            &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS + 1000),
         )
         .err()
         .unwrap()
@@ -4381,6 +4391,17 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
     let f = setup();
     assert_eq!(f.voucher.get_presence_threshold(), 0);
 
+    // Price the service at the amount tested, so this is not also blocked
+    // by the unrelated overpayment cap. `upsert_service` cannot raise a
+    // listed price directly, so re-list it.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &(CONSULT_PRICE * 10),
+    );
+
     // With no threshold configured, an expensive voucher needs no proof.
     let id = fund_overpaid(&f, CONSULT_PRICE * 10);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
@@ -4390,6 +4411,16 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
 fn presence_threshold_requires_a_commitment_above_it() {
     let f = setup();
     let threshold = 2 * CONSULT_PRICE;
+    // Price the service close to the threshold, so amounts near it are not
+    // also blocked by the unrelated overpayment cap. `upsert_service` cannot
+    // raise a listed price directly, so re-list it.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &(threshold - threshold / 20),
+    );
     f.voucher.set_presence_threshold(&f.admin, &threshold);
     assert_eq!(f.voucher.get_presence_threshold(), threshold);
 
@@ -4615,6 +4646,134 @@ fn dispute_window_bounds_changed_event_snapshot() {
     assert_eq!(field_u64(&e, "max"), 86_400);
 }
 
+// ----- protocol fee bounds -----
+
+#[test]
+fn fee_bounds_default_to_the_full_protocol_ceiling() {
+    let f = setup();
+    assert_eq!(f.voucher.get_fee_bounds(), (0, crate::MAX_FEE_BPS));
+}
+
+#[test]
+fn fee_bounds_are_admin_only_and_must_be_ordered_within_the_ceiling() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+
+    assert_eq!(
+        f.voucher.try_set_fee_bounds(&stranger, &0, &500),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bounds(&f.admin, &500, &100),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+    assert_eq!(
+        f.voucher
+            .try_set_fee_bounds(&f.admin, &0, &(crate::MAX_FEE_BPS + 1)),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+    assert_eq!(f.voucher.get_fee_bounds(), (50, 500));
+}
+
+#[test]
+fn fee_bounds_changed_event_snapshot() {
+    let f = setup();
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "fee_bounds_changed",
+        &[ScVal::from(&f.admin)],
+        &["min_fee_bps", "max_fee_bps"],
+    );
+    assert_eq!(field_u32(&e, "min_fee_bps"), 50);
+    assert_eq!(field_u32(&e, "max_fee_bps"), 500);
+}
+
+#[test]
+fn set_fee_bps_is_rejected_outside_the_configured_band() {
+    let f = setup();
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&stranger, &100),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&f.admin, &49),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&f.admin, &501),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+
+    f.voucher.set_fee_bps(&f.admin, &200);
+    assert_eq!(f.voucher.get_config().fee_bps, 200);
+}
+
+#[test]
+fn set_fee_bps_is_rejected_below_the_attester_share() {
+    let f = setup_with(FEE_BPS, ATTESTER_SHARE_BPS);
+    assert_eq!(
+        f.voucher
+            .try_set_fee_bps(&f.admin, &(ATTESTER_SHARE_BPS - 1)),
+        Err(Ok(VoucherError::InvalidAttesterShare))
+    );
+    f.voucher.set_fee_bps(&f.admin, &ATTESTER_SHARE_BPS);
+    assert_eq!(f.voucher.get_config().fee_bps, ATTESTER_SHARE_BPS);
+}
+
+#[test]
+fn fee_bps_changed_event_snapshot() {
+    let f = setup();
+    f.voucher.set_fee_bps(&f.admin, &75);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "fee_bps_changed",
+        &[ScVal::from(&f.admin)],
+        &["fee_bps"],
+    );
+    assert_eq!(field_u32(&e, "fee_bps"), 75);
+}
+
+// ----- upgrade and storage migration -----
+
+#[test]
+fn upgrade_is_admin_only() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let new_wasm_hash = BytesN::from_array(&f.env, &[0x11u8; 32]);
+    assert_eq!(
+        f.voucher.try_upgrade(&stranger, &new_wasm_hash),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+}
+
+#[test]
+fn migrate_advances_the_storage_version_and_is_admin_only() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(f.voucher.get_storage_version(), 0);
+
+    assert_eq!(
+        f.voucher.try_migrate(&stranger),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 2);
+}
+
 // ----- storage footprint -----
 
 /// The voucher entry is stored positionally (an XDR vec) without its id
@@ -4698,7 +4857,24 @@ fn updated_ledger_is_stamped_by_every_transition() {
     let mut sequence = f.env.ledger().sequence();
 
     set_ledger(&f.env, sequence);
+    // Price the service at the amount funded, so it is not also blocked by
+    // the unrelated overpayment cap; put the price back before reducing.
+    // `upsert_service` cannot raise a listed price directly, so re-list it.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &(2 * CONSULT_PRICE),
+    );
     let id = fund_overpaid(&f, 2 * CONSULT_PRICE);
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
+    );
     assert_updated(&f, id, sequence);
 
     sequence += 1;
@@ -4830,6 +5006,43 @@ fn old_voucher_layout_still_decodes() {
     assert_eq!(v.amount, CONSULT_PRICE);
     assert_eq!(v.attester, Some(f.attester.clone()));
     assert_eq!(v.updated_ledger, 0, "an old voucher has no recorded ledger");
+}
+
+#[test]
+fn pre_updated_ledger_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 78u64;
+    let old = crate::storage::StoredVoucherV2(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Disputed,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        START_TIME + 25,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.id, id);
+    assert_eq!(v.status, VoucherStatus::Disputed);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.updated_ledger, 0, "the pre-ledger-stamp layout has none");
+    assert_eq!(
+        v.response_code, 0,
+        "no response code existed in this layout"
+    );
 }
 
 #[test]
@@ -5450,6 +5663,16 @@ fn reducing_a_voucher_lowers_the_clinics_exposure() {
 #[test]
 fn maximum_voucher_amount_is_inclusive() {
     let f = setup();
+    // Price the service at the maximum itself, so funding it at the maximum
+    // is not also blocked by the unrelated overpayment cap. `upsert_service`
+    // cannot raise a listed price directly, so re-list it.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &DEFAULT_MAX_VOUCHER_AMOUNT,
+    );
     let id = fund_overpaid(&f, DEFAULT_MAX_VOUCHER_AMOUNT);
     assert_eq!(
         f.voucher.get_voucher(&id).amount,
@@ -5525,6 +5748,16 @@ fn max_amount_change_obeys_its_notice_period() {
     assert_eq!(f.voucher.get_config().max_amount, new_max);
     assert_eq!(f.voucher.get_pending_max_amount(), None);
 
+    // Price the service at the new maximum, so funding it there is not also
+    // blocked by the unrelated overpayment cap. `upsert_service` cannot
+    // raise a listed price directly, so re-list it.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &new_max,
+    );
     let id = fund_overpaid(&f, new_max);
     assert_eq!(f.voucher.get_voucher(&id).amount, new_max);
     let err = f

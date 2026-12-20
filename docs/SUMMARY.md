@@ -9,6 +9,7 @@
 * [Economics](protocol/economics.md)
 * [Storage and rent costs](protocol/costs.md)
 * [Trust model](protocol/trust.md)
+* [Economic threat model](protocol/economic-threats.md)
 * [Privacy](protocol/privacy.md)
 
 ## Architecture decisions

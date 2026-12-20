@@ -71,6 +71,22 @@ pub enum CommonError {
     NoPendingAdmin,
 }
 
+/// Clamps a `(start, limit)` page request against `total` items and a
+/// protocol-wide page cap, returning the `[start, end)` range to read.
+///
+/// `limit` is capped at `max_page` so one call cannot force unbounded ledger
+/// work; `None` means `start` is at or past `total`, so the page is empty.
+/// Shared by every contract that pages a persistent index, so the clamping
+/// rule — and its cap — is identical everywhere it is used.
+pub fn page_bounds(start: u32, limit: u32, total: u32, max_page: u32) -> Option<(u32, u32)> {
+    if start >= total || limit == 0 {
+        return None;
+    }
+    let page = limit.min(max_page);
+    let end = start.saturating_add(page).min(total);
+    Some((start, end))
+}
+
 /// Pushes the contract instance (config, admin, counters) back out to 30 days.
 pub fn extend_instance(env: &Env) {
     env.storage()

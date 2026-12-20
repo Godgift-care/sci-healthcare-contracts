@@ -1,0 +1,54 @@
+name: Benchmark
+
+# Tracks host-function cost over time for the voucher contract's hot paths
+# (fund, claim, attest, settle; see contracts/voucher/benches/hot_paths.rs),
+# so a regression shows up as a trend rather than being discovered the day it
+# becomes a production problem. Runs nightly and can be triggered by hand;
+# it does not run on every push or pull request because criterion needs
+# several seconds of warm-up per benchmark and a noisy shared CI runner is
+# not where its absolute numbers mean anything — the trend across nightly
+# runs on the same runner class is.
+
+on:
+  schedule:
+    # 03:00 UTC, nightly.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: benchmark
+    runs-on: ubuntu-26.04
+    # The gh-pages publish step needs to push the updated benchmark data.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@3cfd829add0beb9cf7406e52147d74ad3db19d01 # 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run benchmarks
+        run: cargo bench -p sci-voucher --bench hot_paths -- --output-format bencher | tee output.txt
+
+      # Stores each run's result under gh-pages and fails the run (rather
+      # than only the next one) if a benchmark got twice as slow, so a
+      # regression is caught the day it lands instead of being buried in a
+      # chart nobody is watching.
+      - name: Store and compare benchmark result
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          tool: 'cargo'
+          output-file-path: output.txt
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: true
+          gh-pages-branch: gh-pages
+          benchmark-data-dir-path: dev/bench/voucher
+          alert-threshold: '200%'
+          comment-on-alert: true
+          fail-on-alert: true

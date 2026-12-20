@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **receipt:** `correct_receipt(admin, voucher_id, new_voucher_id, amount, fee, net, reason)` supersedes a receipt minted in error. Receipts stay immutable: the original is kept and flagged `superseded_by` the new one, which carries the corrected split and a `reason` (`corrects` links back to the original). `totals()` and `provider_stats()` are adjusted by the difference between the original and corrected amounts, so they reflect the corrected figures without double-counting the episode. Closes #400.
+- **voucher:** `set_fee_bounds(admin, min, max)` / `get_fee_bounds()` let the admin narrow the band the protocol fee must lie in, never above the existing `MAX_FEE_BPS` ceiling; `set_fee_bps(admin, fee_bps)` changes the fee and is refused with the new `FeeOutOfBounds` if the value falls outside that band. Closes #399.
+- **docs:** [Economic threat model](docs/protocol/economic-threats.md) maps dust (many tiny vouchers), fee-rounding/fee-griefing and dispute spam to their mitigations — implemented, proposed (#96, #95), or an accepted risk. Closes #408.
+- **voucher:** criterion benchmarks for the hot paths (`fund`, `claim`, `attest`, `settle`) at `contracts/voucher/benches/hot_paths.rs`, run nightly by [`.github/workflows/benchmark.yml`](.github/workflows/benchmark.yml), which publishes a trend against the previous run and fails on a large regression. Closes #395.
 - registry: add admin-managed service category catalogue (`add_category`, `deprecate_category`, `set_category_gate`); `upsert_service` can require an active category for new services behind a gate that is off by default (#31)
 ### Added
 - **voucher:** `reassign(funder, voucher_id, new_ref)` corrects the beneficiary reference on a voucher that is still `Funded`, so a funder who entered the wrong patient reference no longer waits for expiry or cancels and re-funds. Only the funder can call it, and it is refused with `InvalidStatus` once the clinic has claimed the voucher. Provider, amount, expiry and escrow are unchanged. It emits `voucher_reassigned` with the old and new references, both opaque. The indexer must handle the new event. Closes #39.

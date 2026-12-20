@@ -36,6 +36,8 @@ pub(crate) struct StoredVoucher(
     u64,             // dispute_deadline
     Option<Address>, // attester
     u64,             // disputed_at
+    u32,             // updated_ledger
+    u32,             // response_code
 );
 
 impl StoredVoucher {
@@ -54,6 +56,8 @@ impl StoredVoucher {
             v.dispute_deadline,
             v.attester.clone(),
             v.disputed_at,
+            v.updated_ledger,
+            v.response_code,
         )
     }
 
@@ -73,6 +77,97 @@ impl StoredVoucher {
             dispute_deadline: self.10,
             attester: self.11,
             disputed_at: self.12,
+            updated_ledger: self.13,
+            response_code: self.14,
+        }
+    }
+}
+
+/// The layout before `updated_ledger` and `response_code` existed.
+///
+/// Kept only so a voucher written by that release still decodes. New writes
+/// always use `StoredVoucher`; a read falls back to this and reports
+/// `updated_ledger = 0` (unknown) and `response_code = 0` (no response).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredVoucherV2(
+    pub(crate) Address,         // funder
+    pub(crate) BytesN<32>,      // beneficiary_ref
+    pub(crate) Address,         // provider
+    pub(crate) u32,             // service_code
+    pub(crate) i128,            // amount
+    pub(crate) VoucherStatus,   // status
+    pub(crate) u64,             // created_at
+    pub(crate) u64,             // expires_at
+    pub(crate) u64,             // claimed_at
+    pub(crate) u64,             // attested_at
+    pub(crate) u64,             // dispute_deadline
+    pub(crate) Option<Address>, // attester
+    pub(crate) u64,             // disputed_at
+);
+
+impl StoredVoucherV2 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            disputed_at: self.12,
+            updated_ledger: 0,
+            response_code: 0,
+        }
+    }
+}
+
+/// The layout before `disputed_at` existed, on top of `StoredVoucherV2`.
+///
+/// Kept only so a voucher written by that release still decodes.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredVoucherV1(
+    pub(crate) Address,         // funder
+    pub(crate) BytesN<32>,      // beneficiary_ref
+    pub(crate) Address,         // provider
+    pub(crate) u32,             // service_code
+    pub(crate) i128,            // amount
+    pub(crate) VoucherStatus,   // status
+    pub(crate) u64,             // created_at
+    pub(crate) u64,             // expires_at
+    pub(crate) u64,             // claimed_at
+    pub(crate) u64,             // attested_at
+    pub(crate) u64,             // dispute_deadline
+    pub(crate) Option<Address>, // attester
+);
+
+impl StoredVoucherV1 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            disputed_at: 0,
+            updated_ledger: 0,
+            response_code: 0,
         }
     }
 }
@@ -138,7 +233,7 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
     // into a longer tuple traps inside the host rather than returning a
     // conversion error, and vouchers from older deployments must still decode.
     let fields = Vec::<Val>::try_from_val(env, &raw).map_err(|_| VoucherError::VoucherNotFound)?;
-    if fields.len() as usize == 14 {
+    if fields.len() as usize == 15 {
         return StoredVoucher::try_from_val(env, &raw)
             .map(|stored| stored.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound);
@@ -318,6 +413,18 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
     env.storage()
         .instance()
         .set(&DataKey::PresenceThreshold, &threshold);
+}
+
+/// The band `fee_bps` must lie in; `(0, MAX_FEE_BPS)` when never narrowed.
+pub(crate) fn read_fee_bounds(env: &Env) -> (u32, u32) {
+    env.storage()
+        .instance()
+        .get(&DataKey::FeeBounds)
+        .unwrap_or((0, crate::MAX_FEE_BPS))
+}
+
+pub(crate) fn write_fee_bounds(env: &Env, bounds: (u32, u32)) {
+    env.storage().instance().set(&DataKey::FeeBounds, &bounds);
 }
 
 #[cfg(test)]

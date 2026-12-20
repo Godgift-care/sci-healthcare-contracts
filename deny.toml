@@ -31,6 +31,14 @@ ignore = [
     # crate is host-side only: the wasm32v1-none contract artefacts do not run
     # this code, so the side channel is not reachable from a deployed contract.
     { id = "RUSTSEC-2026-0387", reason = "transitive via soroban-env-host -> k256 0.13.4 -> crypto-bigint 0.5.5; host-only, no 0.5.x fix" },
+    # curve25519-dalek 4.1.3 AVX-512 backend scalar-multiplication bug. It
+    # reaches us only through soroban-env-host -> ed25519-dalek -> curve25519-dalek
+    # 4.1.3, used for host-side Ed25519 verification on x86_64 CI/test runners.
+    # The deployed artefact is wasm32v1-none, which has no AVX-512 backend and
+    # never executes this code path, so the bug is not reachable from a
+    # deployed contract. No upgrade is available within the 4.1.x line that
+    # soroban-env-host's ed25519-dalek pin accepts.
+    { id = "RUSTSEC-2026-0620", reason = "transitive via soroban-env-host -> ed25519-dalek -> curve25519-dalek 4.1.3 AVX-512 backend bug; host-only (x86_64 test/CI), unreachable from the wasm32v1-none deployed target" },
 ]
 # Only report crates that are unmaintained when they are workspace members.
 # The transitive graph carries unmaintained helper crates pulled in by the

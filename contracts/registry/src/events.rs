@@ -5,7 +5,6 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN, String};
 
 use crate::types::{ProviderCategory, ProviderStatus};
@@ -142,14 +141,21 @@ pub struct VerifierRemoved {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdminProposed {
+pub struct CategoryAdded {
     #[topic]
-    pub admin: Address,
-    pub pending_admin: Address,
+    pub code: u32,
+    pub label: String,
 }
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdminChanged {
-    pub new_admin: Address,
+pub struct CategoryDeprecated {
+    #[topic]
+    pub code: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CategoryGateChanged {
+    pub enabled: bool,
 }

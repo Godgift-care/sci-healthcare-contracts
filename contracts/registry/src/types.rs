@@ -143,6 +143,37 @@ pub enum DataKey {
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
     Verifier(Address),
+    /// Protocol-wide registration deposit configuration (token, amount, fee
+    /// account). Absent means no deposit is required.
+    RegistrationDepositConfig,
+    /// Deposit held in escrow for a given provider owner, pending release or
+    /// forfeiture.
+    RegistrationDeposit(Address),
+    /// Whether `upsert_service`/`register_provider` enforce a known,
+    /// non-deprecated service category.
+    CategoryGate,
+    /// A registered service category, keyed by its code.
+    Category(u32),
+    /// Count of providers currently in a given lifecycle status.
+    StatusCount(ProviderStatus),
+}
+
+/// Protocol-wide registration deposit configuration.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegistrationDepositConfig {
+    pub token: Address,
+    pub amount: i128,
+    pub fee_account: Address,
+}
+
+/// A registered service category.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Category {
+    pub code: u32,
+    pub label: String,
+    pub deprecated: bool,
 }
 
 #[contracterror]
@@ -168,6 +199,22 @@ pub enum RegistryError {
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
+    /// A string value exceeded the protocol's maximum stored length.
+    ValueTooLong = 93,
+    /// A registration deposit amount did not match the configured amount.
+    InvalidDepositAmount = 94,
+    /// The underlying token transfer for a deposit failed.
+    TokenTransferFailed = 95,
+    /// The token balance moved by an amount other than the one requested.
+    TokenAmountMismatch = 96,
+    /// `set_provider_status` was asked for a transition that isn't allowed.
+    InvalidTransition = 97,
+    /// A price increase larger than the protocol allows without going
+    /// through `schedule_service_price` was attempted immediately.
+    LargePriceJumpNeedsConfirmation = 98,
+    /// `set_provider_status` was called with `reason_code` 0, reserved for
+    /// "no status change yet".
+    MissingReasonCode = 99,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

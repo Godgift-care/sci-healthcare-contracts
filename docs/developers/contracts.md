@@ -204,10 +204,14 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_registration_deposit` | `admin` |
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
+| `update_provider` | `owner` |
+| `update_provider_category` | `provider_addr` |
 | `set_provider_status` | `caller` |
+| `set_verification_evidence` | `admin` |
+| `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
-| `schedule_service_price` | `provider_addr` |
 | `remove_service` | `provider_addr` |
+| `schedule_service_price` | `provider_addr` |
 | `set_service_available` | `provider_addr` |
 | `set_capacity` | `provider_addr` |
 | `add_attester` | `admin` |
@@ -216,13 +220,14 @@ Every public function, with the exact signer it demands — no signature that is
 | `remove_verifier` | `admin` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
+| `providers_in` | none (view) |
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
-| `providers_in` | none (view) |
 | `is_active_provider` | none (view) |
+| `get_provider_country` | none (view) |
 | `get_service` | none (view) |
 | `get_services` | none (view) |
 | `get_service_price` | none (view) |
@@ -233,6 +238,10 @@ Every public function, with the exact signer it demands — no signature that is
 | `get_capacity` | none (view) |
 | `is_verifier` | none (view) |
 | `version` | none (view) |
+| `add_category` | `admin` |
+| `deprecate_category` | `admin` |
+| `set_category_gate` | `admin` |
+| `is_category_active` | none (view) |
 
 A signer is not the same as a role: `admin` must be the stored admin **and** sign, and the two checks are ordered so a wrong `admin` argument fails before any signature is requested.
 
@@ -556,10 +565,15 @@ pub struct Receipt {
     pub fee: i128,
     pub net: i128,
     pub settled_at: u64,
+    pub superseded_by: Option<u64>,
+    pub corrects: Option<u64>,
+    pub correction_reason: Option<String>,
 }
 ```
 
 `amount` is the gross value of the vouchers, `fee` the protocol fee taken from it at settlement and `net` what the clinic received: always `net + fee == amount`. A receipt minted before these two fields existed still decodes, with `fee = 0` and `net = amount` — the gross amount was all that layout recorded.
+
+`superseded_by`, `corrects` and `correction_reason` support `correct_receipt` (below). A receipt minted before corrections existed still decodes, with all three `None`.
 
 ### Functions
 
@@ -569,6 +583,8 @@ pub struct Receipt {
 | `propose_minter` | `admin, new_minter` | `()` | `admin` |
 | `accept_minter` | `new_minter` | `()` | `new_minter` |
 | `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net` | `()` | `minter` |
+| `correct_receipt` | `admin, voucher_id, new_voucher_id, amount, fee, net, reason` | `()` | `admin` |
+| `bump` | `ids` | `()` | none (view-like) |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |
 | `count_for` | `beneficiary_ref` | `u32` | view |
@@ -599,7 +615,9 @@ Receipts are soulbound: there is deliberately no transfer function, so a receipt
 
 **`totals`** returns the protocol-wide `(receipt_count, total_amount)` and is updated atomically by every successful `mint`. Both counters use checked arithmetic and refuse an overflowing mint with `MathOverflow` (#9). On an already-deployed instance, the aggregate starts at zero and counts mints after this change; it does not reconstruct older receipts.
 
-**`bump(ids)`** is permissionless and extends the persistent TTL of existing receipts without changing their fields. Reading each id restores an archived entry before its TTL is extended. It accepts at most `MAX_RECEIPTS_PER_BUMP` (50) ids; larger batches fail with `BatchTooLarge` (#10), and missing ids are ignored. Split larger lists into separate calls.
+**`bump(ids)`** is permissionless and extends the persistent TTL of existing receipts without changing their fields. It accepts at most `MAX_RECEIPTS_PER_BUMP` (50) ids; larger batches fail with `BatchTooLarge` (#13), and missing ids are ignored. Split larger lists into separate calls.
+
+**`correct_receipt(admin, voucher_id, new_voucher_id, amount, fee, net, reason)`** fixes a receipt minted with the wrong numbers. Receipts are immutable once minted, so this does not edit `voucher_id` in place: it mints a new receipt at `new_voucher_id` with the corrected `amount`/`fee`/`net` and the `reason`, and flags the original `superseded_by` the new id. Both receipts stay readable — nothing is deleted — so the audit trail is complete. The correction keeps the original's `beneficiary_ref`, `provider` and `service_code`; only the money and the reason change. `totals()` and `provider_stats(provider)` are adjusted by the difference between the original and corrected amounts, so they reflect the corrected figures without double-counting the episode: the settled-episode counts (`count_for`, the provider count) do not change. Fails with `AlreadyCorrected` (#11) if `voucher_id` was already corrected, `InvalidCorrection` (#12) if `new_voucher_id` repeats the original, or `ReceiptExists` (#5) if `new_voucher_id` already names a receipt.
 
 ### Authorisation matrix
 
@@ -611,6 +629,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `propose_minter` | `admin` |
 | `accept_minter` | `new_minter` |
 | `mint` | `minter` |
+| `correct_receipt` | `admin` |
+| `bump` | none (view) |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `get_pending_admin` | none (view) |
@@ -642,6 +662,9 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 8 | `NoPendingMinter` |
 | 9 | `MathOverflow` |
 | 10 | `AmountSplitMismatch` |
+| 11 | `AlreadyCorrected` |
+| 12 | `InvalidCorrection` |
+| 13 | `BatchTooLarge` |
 
 ### Events
 
@@ -651,6 +674,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `minter_proposed` | `admin` | `pending_minter` |
 | `minter_changed` | — | `minter` |
 | `receipt_minted` | `beneficiary_ref`, `provider` | `voucher_id`, `service_code`, `amount`, `settled_at` |
+| `receipt_corrected` | `voucher_id`, `new_voucher_id` | `admin`, `reason` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 

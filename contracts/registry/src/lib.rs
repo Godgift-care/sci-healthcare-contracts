@@ -25,10 +25,16 @@ mod test;
 use sci_common as common;
 use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
 
+use types::{Category, DataKey, RegistrationDepositConfig};
+
+pub use types::{Provider, ProviderCategory, ProviderStatus, RegistryError, ServiceItem};
+
 pub use events::{
-    AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, Initialized,
-    ProviderRegistered, ProviderStatusChanged, ServiceAvailabilityChanged, ServicePriceScheduled,
-    ServiceRemoved, ServiceUpserted, VerifierAdded, VerifierRemoved,
+    AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, CategoryAdded,
+    CategoryDeprecated, CategoryGateChanged, Initialized, ProviderCategoryChanged,
+    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
+    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, VerificationEvidenceSet, VerifierAdded,
+    VerifierRemoved,
 };
 
 use storage::{
@@ -62,15 +68,6 @@ pub const MAX_PRICE_JUMP: u32 = 5;
 
 #[contract]
 pub struct Registry;
-
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Category {
-    pub code: u32,
-    pub label: String,
-    pub active: bool,
-}
 
 #[contractimpl]
 impl Registry {
@@ -327,6 +324,10 @@ impl Registry {
     ) -> Result<(), RegistryError> {
         Self::require_admin_or_verifier(&env, &caller)?;
 
+        if reason_code == 0 {
+            return Err(RegistryError::MissingReasonCode);
+        }
+
         let mut provider = read_provider(&env, &provider_addr)?;
         if !ProviderStatus::is_transition_allowed(provider.status, status) {
             return Err(RegistryError::InvalidTransition);
@@ -479,26 +480,6 @@ impl Registry {
     /// `PriceIncreaseNeedsNotice`: use `schedule_service_price`, so a funder
     /// never sees one price and finds another minutes later. A price already
     /// scheduled is left in place.
-       fn check_category(env: &Env, code: u32) -> Result<(), Error> {
-        let gate: bool = env
-            .storage()
-            .persistent()
-            .get(&DataKey::CategoryGate)
-            .unwrap_or(false);
-        if !gate {
-            return Ok(());
-        }
-        match env
-            .storage()
-            .persistent()
-            .get::<DataKey, Category>(&DataKey::Category(code))
-        {
-            None => Err(Error::UnknownCategory),
-            Some(c) if !c.active => Err(Error::CategoryDeprecated),
-            Some(_) => Ok(()),
-        }
-    }
-   
     pub fn upsert_service(
         env: Env,
         provider_addr: Address,
@@ -537,8 +518,8 @@ impl Registry {
                     ..existing
                 }
             }
-        
-        Err(_) => {
+
+            Err(_) => {
                 Self::check_category(&env, code)?;
                 ServiceItem {
                     code,
@@ -960,23 +941,68 @@ impl Registry {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
     }
 
+    // ----- category management -----
+
+    /// Registers a new service category. Admin only.
+    pub fn add_category(
+        env: Env,
+        admin: Address,
+        code: u32,
+        label: String,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        if storage::read_category(&env, code).is_some() {
+            return Err(RegistryError::CategoryExists);
+        }
+        storage::write_category(
+            &env,
+            code,
+            &Category {
+                code,
+                label: label.clone(),
+                deprecated: false,
+            },
+        );
+        extend_instance(&env);
+        CategoryAdded { code, label }.publish(&env);
+        Ok(())
+    }
+
+    /// Marks a category deprecated. Existing services keep working; new
+    /// services cannot be listed against it while the gate is on. Admin only.
+    pub fn deprecate_category(env: Env, admin: Address, code: u32) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        let mut category =
+            storage::read_category(&env, code).ok_or(RegistryError::UnknownCategory)?;
+        category.deprecated = true;
+        storage::write_category(&env, code, &category);
+        extend_instance(&env);
+        CategoryDeprecated { code }.publish(&env);
+        Ok(())
+    }
+
+    /// Turns category enforcement on or off for new services. Admin only.
+    pub fn set_category_gate(env: Env, admin: Address, enabled: bool) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        storage::write_category_gate(&env, enabled);
+        extend_instance(&env);
+        CategoryGateChanged { enabled }.publish(&env);
+        Ok(())
+    }
+
+    /// Whether `code` is a known, non-deprecated category.
+    pub fn is_category_active(env: Env, code: u32) -> bool {
+        matches!(storage::read_category(&env, code), Some(c) if !c.deprecated)
+    }
+
     // ----- internal -----
-        fn check_category(env: &Env, code: u32) -> Result<(), RegistryError> {
-        let gate: bool = env
-            .storage()
-            .instance()
-            .get(&CategoryKey::Gate)
-            .unwrap_or(false);
-        if !gate {
+    fn check_category(env: &Env, code: u32) -> Result<(), RegistryError> {
+        if !storage::read_category_gate(env) {
             return Ok(());
         }
-        match env
-            .storage()
-            .instance()
-            .get::<CategoryKey, Category>(&CategoryKey::Item(code))
-        {
+        match storage::read_category(env, code) {
             None => Err(RegistryError::UnknownCategory),
-            Some(c) if !c.active => Err(RegistryError::CategoryDeprecated),
+            Some(c) if c.deprecated => Err(RegistryError::CategoryDeprecated),
             Some(_) => Ok(()),
         }
     }

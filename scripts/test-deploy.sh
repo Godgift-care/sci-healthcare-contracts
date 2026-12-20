@@ -38,10 +38,22 @@ EOF
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) usage; exit 0 ;;
-    -*) printf 'error: unknown option %s\n' "$1" >&2; exit 2 ;;
-    *) printf 'error: unexpected argument %s\n' "$1" >&2; exit 2 ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -*)
+    printf 'error: unknown option %s\n' "$1" >&2
+    exit 2
+    ;;
+  *)
+    printf 'error: unexpected argument %s\n' "$1" >&2
+    exit 2
+    ;;
   esac
+  # Every branch above exits, so this never runs with today's single flag;
+  # kept so a future non-exiting option doesn't skip advancing $@.
+  # shellcheck disable=SC2317
   shift
 done
 

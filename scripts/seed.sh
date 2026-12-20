@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# $N is meant to word-split into its two "--network $NETWORK" arguments
+# wherever it is used below.
+# shellcheck disable=SC2086
 #
 # Seeds a deployed SCI Healthcare instance with a demo provider, service,
 # attester and one full voucher lifecycle. Safe to run against testnet only.
@@ -32,12 +35,20 @@ EOF
 NETWORK=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) usage; exit 0 ;;
-    --network) NETWORK="${2:?--network requires an argument}"; shift ;;
-    -*) die "unknown option: $1" ;;
-    *)
-      if [ -z "$NETWORK" ]; then NETWORK="$1"; else die "unexpected argument: $1"; fi
-      shift; continue ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  --network)
+    NETWORK="${2:?--network requires an argument}"
+    shift
+    ;;
+  -*) die "unknown option: $1" ;;
+  *)
+    if [ -z "$NETWORK" ]; then NETWORK="$1"; else die "unexpected argument: $1"; fi
+    shift
+    continue
+    ;;
   esac
   shift
 done
@@ -50,9 +61,14 @@ ATTESTER_ID="${ATTESTER_ID:-sci-attester}"
 FUNDER_ID="${FUNDER_ID:-sci-funder}"
 
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
-[ -f "$ENV_FILE" ] || { echo "No deployment found at $ENV_FILE. Run deploy.sh first."; exit 1; }
-# shellcheck disable=SC1090
-set -a; source "$ENV_FILE"; set +a
+[ -f "$ENV_FILE" ] || {
+  echo "No deployment found at $ENV_FILE. Run deploy.sh first."
+  exit 1
+}
+set -a
+# shellcheck source=/dev/null
+source "$ENV_FILE"
+set +a
 
 N="--network $NETWORK"
 ADMIN_ADDR="$(stellar keys address "$ADMIN")"
@@ -112,13 +128,14 @@ stellar contract invoke --id "$REGISTRY_CONTRACT_ID" --source-account "$ADMIN" $
 for entry in "1:Consultation" "2:Laboratory" "3:Imaging" "4:Medication" "5:Procedure" "6:Dental" "7:Vision"; do
   code="${entry%%:*}"
   label="${entry#*:}"
-  stellar contract invoke <FLAGS> -- add_category --admin <ADMIN> --code "$code" --label "$label"
+  stellar contract invoke --id "$REGISTRY_CONTRACT_ID" --source-account "$ADMIN" $N \
+    -- add_category --admin "$ADMIN_ADDR" --code "$code" --label "$label" 2>&1 | quiet
 done
 
 # BytesN is passed as raw hex, not JSON. This stands in for the HMAC the
 # client computes; no patient identifier ever reaches the chain.
 BREF="$(printf 'patient-demo-001' | sha256sum | cut -d' ' -f1)"
-EXPIRY=$(( $(date +%s) + 30*24*60*60 ))
+EXPIRY=$(($(date +%s) + 30 * 24 * 60 * 60))
 
 say "Funding a voucher (3.00 USDC outpatient consult)"
 stellar contract invoke --id "$VOUCHER_CONTRACT_ID" --source-account "$FUNDER_ID" $N \

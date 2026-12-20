@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
+use soroban_sdk::{contracttype, Address, BytesN, Env, String, TryFromVal, Val, Vec};
 
 use crate::{DataKey, Receipt, ReceiptError};
 
@@ -16,14 +16,36 @@ use crate::{DataKey, Receipt, ReceiptError};
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredReceipt(
-    u64,        // voucher_id
-    BytesN<32>, // beneficiary_ref
-    Address,    // provider
-    u32,        // service_code
-    i128,       // amount
-    i128,       // fee
-    i128,       // net
-    u64,        // settled_at
+    u64,            // voucher_id
+    BytesN<32>,     // beneficiary_ref
+    Address,        // provider
+    u32,            // service_code
+    i128,           // amount
+    i128,           // fee
+    i128,           // net
+    u64,            // settled_at
+    Option<u64>,    // superseded_by
+    Option<u64>,    // corrects
+    Option<String>, // correction_reason
+);
+
+/// The layout every receipt was written with before corrections existed.
+///
+/// Kept only so a receipt minted before `correct_receipt` existed still
+/// decodes. New writes always use `StoredReceipt`; a read falls back to this
+/// and reports `superseded_by = None`, `corrects = None`,
+/// `correction_reason = None`, meaning the receipt has never been corrected.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredReceiptV2(
+    pub(crate) u64,        // voucher_id
+    pub(crate) BytesN<32>, // beneficiary_ref
+    pub(crate) Address,    // provider
+    pub(crate) u32,        // service_code
+    pub(crate) i128,       // amount
+    pub(crate) i128,       // fee
+    pub(crate) i128,       // net
+    pub(crate) u64,        // settled_at
 );
 
 /// The named layout every receipt minted before `fee` and `net` were recorded
@@ -55,6 +77,9 @@ impl StoredReceipt {
             r.fee,
             r.net,
             r.settled_at,
+            r.superseded_by,
+            r.corrects,
+            r.correction_reason.clone(),
         )
     }
 
@@ -68,6 +93,27 @@ impl StoredReceipt {
             fee: self.5,
             net: self.6,
             settled_at: self.7,
+            superseded_by: self.8,
+            corrects: self.9,
+            correction_reason: self.10,
+        }
+    }
+}
+
+impl StoredReceiptV2 {
+    pub(crate) fn into_receipt(self) -> Receipt {
+        Receipt {
+            voucher_id: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            fee: self.5,
+            net: self.6,
+            settled_at: self.7,
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         }
     }
 }
@@ -85,6 +131,9 @@ impl StoredReceiptV1 {
             fee: 0,
             net: self.amount,
             settled_at: self.settled_at,
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         }
     }
 }
@@ -103,12 +152,15 @@ pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, Receip
         .ok_or(ReceiptError::ReceiptNotFound)?;
 
     if let Ok(fields) = Vec::<Val>::try_from_val(env, &raw) {
-        if fields.len() as usize != 8 {
-            return Err(ReceiptError::ReceiptNotFound);
-        }
-        return StoredReceipt::try_from_val(env, &raw)
-            .map(|stored| stored.into_receipt())
-            .map_err(|_| ReceiptError::ReceiptNotFound);
+        return match fields.len() as usize {
+            11 => StoredReceipt::try_from_val(env, &raw)
+                .map(|stored| stored.into_receipt())
+                .map_err(|_| ReceiptError::ReceiptNotFound),
+            8 => StoredReceiptV2::try_from_val(env, &raw)
+                .map(|stored| stored.into_receipt())
+                .map_err(|_| ReceiptError::ReceiptNotFound),
+            _ => Err(ReceiptError::ReceiptNotFound),
+        };
     }
 
     StoredReceiptV1::try_from_val(env, &raw)

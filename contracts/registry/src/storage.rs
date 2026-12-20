@@ -1,7 +1,7 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
+use crate::types::{Category, DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
 
 /// Most providers one `list_providers` call may return.
 ///
@@ -283,4 +283,123 @@ pub(crate) fn list_providers_by_country(
         }
     }
     out
+}
+
+/// Total number of active attesters in the index.
+pub(crate) fn read_attester_count(env: &Env) -> u32 {
+    match env
+        .storage()
+        .persistent()
+        .get::<_, u32>(&DataKey::AttesterCount)
+    {
+        Some(count) => {
+            common::extend_persistent(env, &DataKey::AttesterCount);
+            count
+        }
+        None => 0,
+    }
+}
+
+/// Writes the total number of active attesters, extending its TTL.
+pub(crate) fn write_attester_count(env: &Env, count: &u32) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::AttesterCount, count);
+    common::extend_persistent(env, &DataKey::AttesterCount);
+}
+
+/// Reads the attester address at `index`, if any.
+pub(crate) fn read_attester_at(env: &Env, index: u32) -> Option<Address> {
+    let key = DataKey::AttesterAt(index);
+    match env.storage().persistent().get::<_, Address>(&key) {
+        Some(addr) => {
+            common::extend_persistent(env, &key);
+            Some(addr)
+        }
+        None => None,
+    }
+}
+
+/// Writes the attester address at `index`, extending its TTL.
+pub(crate) fn write_attester_at(env: &Env, index: u32, addr: &Address) {
+    let key = DataKey::AttesterAt(index);
+    env.storage().persistent().set(&key, addr);
+    common::extend_persistent(env, &key);
+}
+
+/// Removes the attester index entry at `index`.
+pub(crate) fn remove_attester_at(env: &Env, index: u32) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::AttesterAt(index));
+}
+
+/// Attesters in addition order, paged by `start` and `limit`.
+pub(crate) fn list_attesters(env: &Env, start: u32, limit: u32) -> Vec<Address> {
+    let mut out = Vec::new(env);
+    let total = read_attester_count(env);
+    let Some((start, end)) = common::page_bounds(start, limit, total, MAX_PROVIDERS_PAGE) else {
+        return out;
+    };
+
+    for index in start..end {
+        if let Some(addr) = read_attester_at(env, index) {
+            out.push_back(addr);
+        }
+    }
+    out
+}
+
+/// Count of providers currently in a given lifecycle status.
+pub(crate) fn read_status_count(env: &Env, status: ProviderStatus) -> u32 {
+    let key = DataKey::StatusCount(status);
+    match env.storage().persistent().get::<_, u32>(&key) {
+        Some(count) => {
+            common::extend_persistent(env, &key);
+            count
+        }
+        None => 0,
+    }
+}
+
+fn write_status_count(env: &Env, status: ProviderStatus, count: u32) {
+    let key = DataKey::StatusCount(status);
+    env.storage().persistent().set(&key, &count);
+    common::extend_persistent(env, &key);
+}
+
+/// Increments the counter for `status` by one.
+pub(crate) fn increment_status_count(env: &Env, status: ProviderStatus) {
+    let count = read_status_count(env, status).saturating_add(1);
+    write_status_count(env, status, count);
+}
+
+/// Decrements the counter for `status` by one, floored at zero.
+pub(crate) fn decrement_status_count(env: &Env, status: ProviderStatus) {
+    let count = read_status_count(env, status).saturating_sub(1);
+    write_status_count(env, status, count);
+}
+
+/// Whether category enforcement is currently active.
+pub(crate) fn read_category_gate(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::CategoryGate)
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_category_gate(env: &Env, enabled: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::CategoryGate, &enabled);
+}
+
+pub(crate) fn read_category(env: &Env, code: u32) -> Option<Category> {
+    env.storage().instance().get(&DataKey::Category(code))
+}
+
+pub(crate) fn write_category(env: &Env, code: u32, category: &Category) {
+    env.storage()
+        .instance()
+        .set(&DataKey::Category(code), category);
 }
