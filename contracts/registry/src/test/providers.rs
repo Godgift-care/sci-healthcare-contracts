@@ -75,6 +75,39 @@ fn empty_name_rejected() {
 }
 
 #[test]
+fn name_above_the_maximum_length_rejected() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let too_long = "A".repeat((crate::MAX_NAME_LEN + 1) as usize);
+    let err = f
+        .client
+        .try_register_provider(
+            &provider,
+            &String::from_str(&f.env, &too_long),
+            &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ValueTooLong);
+}
+
+#[test]
+fn set_registration_deposit_rejects_a_negative_amount() {
+    let f = setup();
+    let token = Address::generate(&f.env);
+    let fee_account = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_set_registration_deposit(&f.admin, &token, &-1i128, &fee_account)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidDepositAmount);
+}
+
+#[test]
 fn register_with_each_category() {
     let f = setup();
     for (category, name) in [

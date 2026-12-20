@@ -2207,6 +2207,18 @@ fn existing_service_unaffected_after_deprecation() {
 }
 
 #[test]
+fn empty_category_label_rejected() {
+    let f = setup();
+    let err = f
+        .client
+        .try_add_category(&f.admin, &1u32, &String::from_str(&f.env, ""))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::EmptyName);
+}
+
+#[test]
 fn duplicate_category_rejected() {
     let f = setup();
     f.client
