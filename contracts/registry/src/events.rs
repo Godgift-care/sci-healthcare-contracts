@@ -138,4 +138,3 @@ pub struct VerifierRemoved {
     #[topic]
     pub verifier: Address,
 }
-

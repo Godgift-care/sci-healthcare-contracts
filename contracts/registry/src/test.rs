@@ -410,8 +410,12 @@ fn providers_in_pages() {
             &String::from_str(&f.env, "NG"),
             &ProviderCategory::Clinic,
         );
-        f.client
-            .set_provider_status(&f.admin, &provider, &ProviderStatus::Active, &REASON_VERIFIED);
+        f.client.set_provider_status(
+            &f.admin,
+            &provider,
+            &ProviderStatus::Active,
+            &REASON_VERIFIED,
+        );
         providers.push_back(provider);
     }
 
@@ -636,7 +640,12 @@ fn verifier_can_change_provider_status_and_role_boundaries() {
     f.client.remove_verifier(&f.admin, &verifier);
     let err = f
         .client
-        .try_set_provider_status(&verifier, &provider, &ProviderStatus::Active, &REASON_VERIFIED)
+        .try_set_provider_status(
+            &verifier,
+            &provider,
+            &ProviderStatus::Active,
+            &REASON_VERIFIED,
+        )
         .err()
         .unwrap()
         .unwrap();
@@ -1893,7 +1902,6 @@ fn capacity_changed_event_snapshot() {
     assert_eq!(field_u32(&e, "max_outstanding"), 12);
 }
 
-
 // ----- service categories -----
 
 #[test]
@@ -2017,9 +2025,6 @@ fn non_admin_cannot_manage_categories() {
     let f = setup();
     let stranger = Address::generate(&f.env);
     let label = String::from_str(&f.env, "Consultation");
-    assert!(f
-        .client
-        .try_add_category(&stranger, &1u32, &label)
-        .is_err());
+    assert!(f.client.try_add_category(&stranger, &1u32, &label).is_err());
     assert!(f.client.try_set_category_gate(&stranger, &true).is_err());
 }

@@ -518,8 +518,8 @@ impl Registry {
                     ..existing
                 }
             }
-        
-        Err(_) => {
+
+            Err(_) => {
                 Self::check_category(&env, code)?;
                 ServiceItem {
                     code,
@@ -953,11 +953,7 @@ impl Registry {
     ) -> Result<(), RegistryError> {
         Self::require_admin(&env, &admin)?;
 
-        if env
-            .storage()
-            .instance()
-            .has(&CategoryKey::Item(code))
-        {
+        if env.storage().instance().has(&CategoryKey::Item(code)) {
             return Err(RegistryError::CategoryExists);
         }
         env.storage().instance().set(

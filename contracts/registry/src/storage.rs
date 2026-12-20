@@ -333,7 +333,9 @@ pub(crate) fn write_attester_at(env: &Env, index: u32, addr: &Address) {
 /// Removes the attester index entry at `index`, after `remove_attester` has
 /// swapped the last entry into its place.
 pub(crate) fn remove_attester_at(env: &Env, index: u32) {
-    env.storage().persistent().remove(&DataKey::AttesterAt(index));
+    env.storage()
+        .persistent()
+        .remove(&DataKey::AttesterAt(index));
 }
 
 /// Attesters in addition order, paged by `start` and `limit`.
