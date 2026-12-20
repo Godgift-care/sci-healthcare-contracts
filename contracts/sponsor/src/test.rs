@@ -224,7 +224,7 @@ fn rules_are_stored_and_read_back() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
-        eligible_providers: Vec::new(env),
+        eligible_providers: Vec::new(&f.env),
     };
     f.desk.set_rules(&f.sponsor, &rules);
 
