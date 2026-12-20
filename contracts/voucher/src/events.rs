@@ -45,6 +45,16 @@ pub struct VoucherClaimed {
     pub amount: i128,
 }
 
+/// A clinic gave back a claim without the patient attending, returning the
+/// voucher to `Funded` so it can be claimed again or refunded at expiry.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherDeclined {

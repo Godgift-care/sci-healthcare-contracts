@@ -225,6 +225,38 @@ pub enum VoucherError {
     InvalidDisputeWindow = 31,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
+    /// A funder cannot fund its own voucher: it would be able to claim and
+    /// settle care it never gave.
+    SelfFunded = 36,
+    /// The maximum voucher amount set at initialization, or scheduled with
+    /// `schedule_max_amount`, must be positive.
+    InvalidMaxAmount = 37,
+    /// The amount is above the protocol's maximum voucher amount.
+    AmountExceedsMax = 38,
+    /// The registry's price for this service no longer matches the price the
+    /// funder signed with `create_voucher_at_price`.
+    PriceChanged = 39,
+    /// A token transfer moved a different amount than expected.
+    TokenAmountMismatch = 40,
+    /// `respond_to_dispute` was already called once for this dispute.
+    DisputeAlreadyResponded = 41,
+    /// `respond_to_dispute` was called with a response code of 0, which is
+    /// reserved for "no response yet".
+    InvalidResponseCode = 42,
+    /// `activate_max_amount` was called with no change scheduled.
+    NoPendingMaxAmount = 43,
+    /// `schedule_max_amount` was asked to take effect sooner than
+    /// `MAX_AMOUNT_CHANGE_DELAY_SECS` away.
+    MaxAmountNoticeTooShort = 44,
+    /// `activate_max_amount` was called before its scheduled time.
+    MaxAmountChangeNotReady = 45,
+    /// This voucher's amount is above `get_presence_threshold()`, so a
+    /// presence commitment is required.
+    PresenceCommitmentRequired = 46,
+    /// `set_presence_threshold` must not be negative.
+    InvalidPresenceThreshold = 47,
+    /// The receipt book refused to mint a care receipt for this settlement.
+    ReceiptMintFailed = 48,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

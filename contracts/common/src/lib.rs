@@ -142,6 +142,21 @@ where
     Ok(pending)
 }
 
+/// Clamps `limit` to `max_page` and turns `start`/`total` into the half-open
+/// range `[start, end)` a page should read, or `None` when there is nothing
+/// to return: `start` at or past `total`, or `limit` of zero.
+pub fn page_bounds(start: u32, limit: u32, total: u32, max_page: u32) -> Option<(u32, u32)> {
+    if start >= total {
+        return None;
+    }
+    let limit = limit.min(max_page);
+    if limit == 0 {
+        return None;
+    }
+    let end = start.saturating_add(limit).min(total);
+    Some((start, end))
+}
+
 /// Checks `admin` against the stored address, then demands its signature.
 ///
 /// The order matters: a wrong `admin` argument fails before any signature is

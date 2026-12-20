@@ -274,9 +274,6 @@ impl SponsorDesk {
                 return Err(SponsorError::CountryNotEligible);
             }
         }
-        if !rules.eligible_providers.is_empty() && !rules.eligible_providers.contains(&provider) {
-            return Err(SponsorError::ProviderNotEligible);
-        }
         if !rules.eligible_service_codes.is_empty()
             && !rules.eligible_service_codes.contains(service_code)
         {

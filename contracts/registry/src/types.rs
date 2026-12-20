@@ -143,6 +143,47 @@ pub enum DataKey {
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
     Verifier(Address),
+    /// Number of providers currently in a given lifecycle status.
+    StatusCount(ProviderStatus),
+    /// The token, amount and rejection destination applied to registrations
+    /// made from now on. Absent means no deposit is required.
+    RegistrationDepositConfig,
+    /// The deposit terms a pending provider paid under, held until its
+    /// status leaves `Pending`.
+    RegistrationDeposit(Address),
+}
+
+/// The terms a registration deposit was collected under: what token, how
+/// much, and where a rejected deposit is forwarded.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegistrationDepositConfig {
+    pub token: Address,
+    pub amount: i128,
+    pub fee_account: Address,
+}
+
+/// A coarse service category a provider's catalogue may be gated against.
+///
+/// Gating is off until `CategoryKey::Gate` is set, so a registry that never
+/// turns it on behaves exactly as if categories did not exist.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Category {
+    pub code: u32,
+    pub label: String,
+    pub active: bool,
+}
+
+/// Storage keys for the category catalogue, kept separate from `DataKey` so
+/// the gate and the catalogue entries cannot collide with any other key.
+#[contracttype]
+#[derive(Clone)]
+pub enum CategoryKey {
+    /// Whether `upsert_service` checks a new service's code against the
+    /// catalogue. Absent or `false` means the catalogue is not enforced.
+    Gate,
+    Item(u32),
 }
 
 #[contracterror]
@@ -165,6 +206,24 @@ pub enum RegistryError {
     /// `upsert_service` may lower a listed price at once, but a rise has to
     /// go through `schedule_service_price`.
     PriceIncreaseNeedsNotice = 13,
+    /// A registration deposit amount must not be negative.
+    InvalidDepositAmount = 14,
+    /// A name or label is longer than the protocol allows.
+    ValueTooLong = 15,
+    /// `set_provider_status` or `retire` was asked for a status change the
+    /// lifecycle does not allow.
+    InvalidTransition = 16,
+    /// A scheduled price is `MAX_PRICE_JUMP` times the current one or more
+    /// and `confirm_large_change` was not set.
+    LargePriceJumpNeedsConfirmation = 17,
+    /// A registration deposit transfer was refused by the token.
+    TokenTransferFailed = 18,
+    /// A registration deposit transfer moved a different amount than
+    /// expected.
+    TokenAmountMismatch = 19,
+    /// `set_provider_status` was called with a reason code of `0`: every
+    /// admin status change must record why.
+    MissingReasonCode = 20,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
