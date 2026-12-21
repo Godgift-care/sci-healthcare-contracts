@@ -347,6 +347,12 @@ pub struct Exposure {            // a clinic's open vouchers
 | `set_attestation_cap` | `admin, cap: u32` | `()` | `admin` |
 | `set_dispute_window_bounds` | `admin, min: u64, max: u64` | `()` | `admin` |
 | `set_max_escrow_per_provider` | `admin, max: i128` | `()` | `admin` |
+| `set_claim_grace_period` | `admin, period: u64` | `()` | `admin` |
+| `set_address_screening` | `admin, enabled: bool` | `()` | `admin` |
+| `set_sanctioned_address` | `admin, address, sanctioned: bool` | `()` | `admin` |
+| `create_recurring_voucher` | `funder, beneficiary_ref, provider, service_code, amount, interval_secs, first_at, count` | `u64` | `funder` |
+| `materialize_recurring_voucher` | `template_id` | `u64` | none |
+| `cancel_recurring_voucher` | `funder, template_id` | `()` | `funder` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -368,6 +374,8 @@ pub struct Exposure {            // a clinic's open vouchers
 | `quote` | `amount` | `(i128, i128)` | view |
 | `escrow_summary` | — | `(i128, i128)` | view |
 | `version` | — | `String` | view |
+
+`set_claim_grace_period` bounds the claimed-but-unattested grace window from one hour to thirty days; it defaults to seven days and affects the refund deadline for later calls. `set_address_screening` is off by default. When enabled, `set_sanctioned_address` rejects funding and payouts involving blocked addresses with `AddressSanctioned` and never changes an already escrowed voucher when the flag is only set after funding. `create_recurring_voucher` creates a template that materialises due instalments as ordinary vouchers; `cancel_recurring_voucher` stops future instalments while completed vouchers keep their normal lifecycle.
 
 `max_amount` is the positive maximum amount for one voucher in the settlement token's smallest unit. The deployment default is 1,000,000,000 stroops (100 USDC at seven decimals). `create_voucher` accepts the cap itself and rejects larger amounts (`AmountExceedsMax`, #37). To change it, an admin calls `schedule_max_amount` with an `effective_at` at least 24 hours in the future; scheduling another value replaces the pending change and restarts the notice period. `activate_max_amount` is permissionless but succeeds only at or after that time. Until activation, the existing cap remains active. `get_pending_max_amount` returns the scheduled `(amount, effective_at)`, or `None`.
 

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+### Added
+- **voucher:** configurable bounded claimed-voucher grace periods, an optional admin-managed sanctioned-address hook for funding and payouts, and recurring voucher templates that materialize ordinary vouchers and can be cancelled by the funder.
+- **ci:** a `wasm no_std panic=abort` job that verifies every contract crate has `#![no_std]` and builds with `panic=abort` for `wasm32v1-none`.
 - registry: add admin-managed service category catalogue (`add_category`, `deprecate_category`, `set_category_gate`); `upsert_service` can require an active category for new services behind a gate that is off by default (#31)
 ### Added
 - **voucher:** `reassign(funder, voucher_id, new_ref)` corrects the beneficiary reference on a voucher that is still `Funded`, so a funder who entered the wrong patient reference no longer waits for expiry or cancels and re-funds. Only the funder can call it, and it is refused with `InvalidStatus` once the clinic has claimed the voucher. Provider, amount, expiry and escrow are unchanged. It emits `voucher_reassigned` with the old and new references, both opaque. The indexer must handle the new event. Closes #39.

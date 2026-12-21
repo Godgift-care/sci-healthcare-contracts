@@ -5631,3 +5631,84 @@ fn invalid_or_missing_max_amount_changes_are_rejected() {
     let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
     assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
 }
+
+#[test]
+fn configurable_claim_grace_has_bounds_and_changes_refund_deadline() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    let err = f
+        .voucher
+        .try_set_claim_grace_period(&f.admin, &0u64)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidClaimGracePeriod);
+
+    let grace = 2 * 24 * 60 * 60;
+    f.voucher.set_claim_grace_period(&f.admin, &grace);
+    assert_eq!(f.voucher.get_claim_grace_period(), grace);
+    assert_eq!(
+        f.voucher.refundable_at(&id),
+        START_TIME + 30 * 24 * 60 * 60 + grace
+    );
+}
+
+#[test]
+fn sanctioned_address_hook_is_off_by_default_and_blocks_funding() {
+    let f = setup();
+    assert!(!f.voucher.is_address_screening_enabled());
+
+    f.voucher.set_address_screening(&f.admin, &true);
+    f.voucher
+        .set_sanctioned_address(&f.admin, &f.provider, &true);
+    assert!(f.voucher.is_address_sanctioned(&f.provider));
+
+    let err = f
+        .voucher
+        .try_create_voucher(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 30 * 24 * 60 * 60),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::AddressSanctioned);
+}
+
+#[test]
+fn recurring_template_materializes_and_cancels_future_instalments() {
+    let f = setup();
+    let first_at = START_TIME + 60;
+    let interval = 24 * 60 * 60;
+    let template_id = f.voucher.create_recurring_template(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &interval,
+        &first_at,
+        &3u32,
+    );
+    let template = f.voucher.get_recurring_voucher(&template_id);
+    assert_eq!(template.remaining, 3);
+
+    advance(&f.env, 60);
+    let voucher_id = f.voucher.materialize_recurring_voucher(&template_id);
+    assert_eq!(
+        f.voucher.get_voucher(&voucher_id).status,
+        VoucherStatus::Funded
+    );
+    assert_eq!(f.voucher.get_recurring_voucher(&template_id).remaining, 2);
+
+    f.voucher.cancel_recurring_template(&f.funder, &template_id);
+    let cancelled = f.voucher.get_recurring_voucher(&template_id);
+    assert!(cancelled.cancelled);
+    assert_eq!(cancelled.remaining, 0);
+}

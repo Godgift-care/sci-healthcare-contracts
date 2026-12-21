@@ -101,6 +101,10 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 45 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
 | 46 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 47 | `InvalidPresenceThreshold` | The presence threshold is negative. | Pass zero or a positive threshold. |
+| 48 | `AddressSanctioned` | An address is blocked while the optional screening hook is enabled. | Remove the address from the denylist or disable screening. |
+| 49 | `InvalidClaimGracePeriod` | The claimed-voucher grace period is outside the bounded range. | Choose a period from one hour through thirty days. |
+| 50 | `InvalidRecurringVoucher` | A recurring template has invalid count, interval, start time, or amount. | Provide positive count and interval and a future start time. |
+| 51 | `RecurringVoucherCancelled` | The recurring template is cancelled or has no remaining instalments. | Create a new template. |
 
 ## receipt
 

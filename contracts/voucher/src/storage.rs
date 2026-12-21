@@ -4,7 +4,8 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
 
 use crate::types::{
-    Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+    Config, DataKey, Exposure, RecurringVoucher, Voucher, VoucherError, VoucherOptions,
+    VoucherStatus,
 };
 
 /// How a voucher is laid out in storage.
@@ -461,6 +462,73 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
     env.storage()
         .instance()
         .set(&DataKey::PresenceThreshold, &threshold);
+}
+
+pub(crate) fn read_claim_grace_period(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ClaimGracePeriod)
+        .unwrap_or(crate::DEFAULT_CLAIM_GRACE_SECS)
+}
+
+pub(crate) fn write_claim_grace_period(env: &Env, period: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ClaimGracePeriod, &period);
+}
+
+pub(crate) fn read_address_screening_enabled(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::AddressScreeningEnabled)
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_address_screening_enabled(env: &Env, enabled: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::AddressScreeningEnabled, &enabled);
+}
+
+pub(crate) fn read_sanctioned_address(env: &Env, address: &Address) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::SanctionedAddress(address.clone()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_sanctioned_address(env: &Env, address: &Address, sanctioned: bool) {
+    let key = DataKey::SanctionedAddress(address.clone());
+    if sanctioned {
+        env.storage().instance().set(&key, &true);
+    } else {
+        env.storage().instance().remove(&key);
+    }
+}
+
+pub(crate) fn read_recurring_voucher(env: &Env, id: u64) -> Result<RecurringVoucher, VoucherError> {
+    env.storage()
+        .instance()
+        .get(&DataKey::RecurringVoucher(id))
+        .ok_or(VoucherError::InvalidRecurringVoucher)
+}
+
+pub(crate) fn write_recurring_voucher(env: &Env, template: &RecurringVoucher) {
+    env.storage()
+        .instance()
+        .set(&DataKey::RecurringVoucher(template.id), template);
+}
+
+pub(crate) fn bump_next_recurring_id(env: &Env) -> u64 {
+    let id = env
+        .storage()
+        .instance()
+        .get(&DataKey::NextRecurringId)
+        .unwrap_or(1u64);
+    env.storage()
+        .instance()
+        .set(&DataKey::NextRecurringId, &(id + 1));
+    id
 }
 
 #[cfg(test)]

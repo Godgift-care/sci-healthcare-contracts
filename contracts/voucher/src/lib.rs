@@ -52,23 +52,27 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
+    AddressSanctionChanged, AddressScreeningChanged, AdminChanged, AdminProposed,
+    AttestationCapChanged, ClaimGracePeriodChanged, ClaimReleased, DisputeResolved,
     DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
-    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
-    VoucherRefunded, VoucherSettled,
+    PresenceThresholdChanged, RecurringVoucherCancelled, RecurringVoucherCreated,
+    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCreated, VoucherDeclined,
+    VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
+pub use types::RecurringVoucher;
 pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
 
 use storage::{
-    bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
-    peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_window_bounds,
+    bump_next_id, bump_next_recurring_id, decrease_open_escrow, extend_instance, has_config,
+    increase_open_escrow, peek_next_id, read_address_screening_enabled, read_attestation_cap,
+    read_attestations, read_claim_grace_period, read_config, read_dispute_window_bounds,
     read_escrow_cap, read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_presence_threshold, read_voucher, read_voucher_without_extend, write_attestation_cap,
-    write_attestations, write_config, write_dispute_window_bounds, write_escrow_cap,
-    write_exposure, write_options, write_pending_max_amount, write_presence_threshold,
-    write_voucher,
+    read_presence_threshold, read_recurring_voucher, read_sanctioned_address, read_voucher,
+    read_voucher_without_extend, write_address_screening_enabled, write_attestation_cap,
+    write_attestations, write_claim_grace_period, write_config, write_dispute_window_bounds,
+    write_escrow_cap, write_exposure, write_options, write_pending_max_amount,
+    write_presence_threshold, write_recurring_voucher, write_sanctioned_address, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -84,6 +88,10 @@ pub const MAX_OVERPAY_BPS: u32 = 2_000;
 /// the funder noticed and disputed. The grace period gives an attester
 /// that is merely slow time to confirm care that happened near expiry.
 pub const CLAIM_GRACE_SECS: u64 = 7 * 24 * 60 * 60;
+/// Default and bounds for the admin-configurable claim grace period.
+pub const DEFAULT_CLAIM_GRACE_SECS: u64 = CLAIM_GRACE_SECS;
+pub const MIN_CLAIM_GRACE_SECS: u64 = 60 * 60;
+pub const MAX_CLAIM_GRACE_SECS: u64 = 30 * 24 * 60 * 60;
 /// How long an admin has to resolve a dispute before anyone may refund it
 /// to the funder. Thirty days.
 pub const DISPUTE_RESOLUTION_SECS: u64 = 30 * 24 * 60 * 60;
@@ -565,6 +573,251 @@ impl VoucherEscrow {
         extend_instance(&env);
         PresenceThresholdChanged { admin, threshold }.publish(&env);
         Ok(())
+    }
+
+    /// Sets the grace period for a claimed voucher after its expiry.
+    /// The period is bounded and takes effect for later refund calculations.
+    pub fn set_claim_grace_period(
+        env: Env,
+        admin: Address,
+        period: u64,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if !(MIN_CLAIM_GRACE_SECS..=MAX_CLAIM_GRACE_SECS).contains(&period) {
+            return Err(VoucherError::InvalidClaimGracePeriod);
+        }
+        write_claim_grace_period(&env, period);
+        extend_instance(&env);
+        ClaimGracePeriodChanged { admin, period }.publish(&env);
+        Ok(())
+    }
+
+    pub fn set_claim_grace(env: Env, admin: Address, period: u64) -> Result<(), VoucherError> {
+        Self::set_claim_grace_period(env, admin, period)
+    }
+
+    pub fn get_claim_grace_period(env: Env) -> u64 {
+        read_claim_grace_period(&env)
+    }
+
+    pub fn get_claim_grace(env: Env) -> u64 {
+        Self::get_claim_grace_period(env)
+    }
+
+    /// Enables or disables the optional address screening hook. Off by default.
+    pub fn set_address_screening(
+        env: Env,
+        admin: Address,
+        enabled: bool,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        write_address_screening_enabled(&env, enabled);
+        extend_instance(&env);
+        AddressScreeningChanged { admin, enabled }.publish(&env);
+        Ok(())
+    }
+
+    /// Adds or removes an address from the admin-managed denylist.
+    pub fn set_sanctioned_address(
+        env: Env,
+        admin: Address,
+        address: Address,
+        sanctioned: bool,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        write_sanctioned_address(&env, &address, sanctioned);
+        extend_instance(&env);
+        AddressSanctionChanged {
+            admin,
+            address,
+            sanctioned,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn is_address_sanctioned(env: Env, address: Address) -> bool {
+        read_address_screening_enabled(&env) && read_sanctioned_address(&env, &address)
+    }
+
+    pub fn is_address_screening_enabled(env: Env) -> bool {
+        read_address_screening_enabled(&env)
+    }
+
+    pub fn set_sanctioned(
+        env: Env,
+        admin: Address,
+        address: Address,
+        sanctioned: bool,
+    ) -> Result<(), VoucherError> {
+        Self::set_sanctioned_address(env, admin, address, sanctioned)
+    }
+
+    pub fn set_address_denylist(
+        env: Env,
+        admin: Address,
+        address: Address,
+        blocked: bool,
+    ) -> Result<(), VoucherError> {
+        Self::set_sanctioned_address(env, admin, address, blocked)
+    }
+
+    /// Creates a recurring voucher template. The funder sets the total number
+    /// and interval; each due instalment is created as an ordinary voucher.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_recurring_voucher(
+        env: Env,
+        funder: Address,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        interval_secs: u64,
+        first_at: u64,
+        count: u32,
+    ) -> Result<u64, VoucherError> {
+        funder.require_auth();
+        if count == 0 || interval_secs == 0 || first_at <= env.ledger().timestamp() {
+            return Err(VoucherError::InvalidRecurringVoucher);
+        }
+        if amount <= 0 {
+            return Err(VoucherError::InvalidAmount);
+        }
+        let config = read_config(&env)?;
+        let registry = RegistryClient::new(&env, &config.registry);
+        if !registry.is_active_provider(&provider) {
+            return Err(VoucherError::ProviderNotActive);
+        }
+        if read_address_screening_enabled(&env)
+            && (read_sanctioned_address(&env, &funder) || read_sanctioned_address(&env, &provider))
+        {
+            return Err(VoucherError::AddressSanctioned);
+        }
+
+        let id = bump_next_recurring_id(&env);
+        let template = RecurringVoucher {
+            id,
+            funder,
+            beneficiary_ref,
+            provider,
+            service_code,
+            amount,
+            interval_secs,
+            next_at: first_at,
+            remaining: count,
+            cancelled: false,
+        };
+        write_recurring_voucher(&env, &template);
+        RecurringVoucherCreated {
+            funder: template.funder.clone(),
+            template_id: id,
+            provider: template.provider.clone(),
+            service_code,
+            amount,
+        }
+        .publish(&env);
+        Ok(id)
+    }
+
+    /// Cancels all future instalments. The funder alone can cancel.
+    pub fn cancel_recurring_voucher(
+        env: Env,
+        funder: Address,
+        template_id: u64,
+    ) -> Result<(), VoucherError> {
+        funder.require_auth();
+        let mut template = read_recurring_voucher(&env, template_id)?;
+        if template.funder != funder {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if template.cancelled || template.remaining == 0 {
+            return Err(VoucherError::RecurringVoucherCancelled);
+        }
+        template.cancelled = true;
+        template.remaining = 0;
+        write_recurring_voucher(&env, &template);
+        RecurringVoucherCancelled {
+            funder,
+            template_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Materialises the next due recurring instalment as an ordinary voucher.
+    pub fn materialize_recurring_voucher(env: Env, template_id: u64) -> Result<u64, VoucherError> {
+        let mut template = read_recurring_voucher(&env, template_id)?;
+        if template.cancelled || template.remaining == 0 {
+            return Err(VoucherError::RecurringVoucherCancelled);
+        }
+        let now = env.ledger().timestamp();
+        if now < template.next_at {
+            return Err(VoucherError::NotYetExpired);
+        }
+        let voucher_id = Self::fund(
+            &env,
+            template.funder.clone(),
+            template.beneficiary_ref.clone(),
+            template.provider.clone(),
+            template.service_code,
+            template.amount,
+            template
+                .next_at
+                .checked_add(template.interval_secs)
+                .ok_or(VoucherError::MathOverflow)?,
+            VoucherOptions::default(),
+            None,
+        )?;
+        template.remaining -= 1;
+        template.next_at = template
+            .next_at
+            .checked_add(template.interval_secs)
+            .ok_or(VoucherError::MathOverflow)?;
+        write_recurring_voucher(&env, &template);
+        Ok(voucher_id)
+    }
+
+    pub fn get_recurring_voucher(
+        env: Env,
+        template_id: u64,
+    ) -> Result<RecurringVoucher, VoucherError> {
+        read_recurring_voucher(&env, template_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_recurring_template(
+        env: Env,
+        funder: Address,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        interval_secs: u64,
+        first_at: u64,
+        count: u32,
+    ) -> Result<u64, VoucherError> {
+        Self::create_recurring_voucher(
+            env,
+            funder,
+            beneficiary_ref,
+            provider,
+            service_code,
+            amount,
+            interval_secs,
+            first_at,
+            count,
+        )
+    }
+
+    pub fn cancel_recurring_template(
+        env: Env,
+        funder: Address,
+        template_id: u64,
+    ) -> Result<(), VoucherError> {
+        Self::cancel_recurring_voucher(env, funder, template_id)
     }
 
     /// Attests that the service was delivered, opening the dispute window.
@@ -1191,6 +1444,12 @@ impl VoucherEscrow {
     ) -> Result<u64, VoucherError> {
         funder.require_auth();
 
+        if read_address_screening_enabled(env)
+            && (read_sanctioned_address(env, &funder) || read_sanctioned_address(env, &provider))
+        {
+            return Err(VoucherError::AddressSanctioned);
+        }
+
         // A clinic funding its own voucher could claim and settle care it
         // never gave.
         if funder == provider {
@@ -1418,7 +1677,7 @@ impl VoucherEscrow {
             }
             VoucherStatus::Claimed => voucher
                 .expires_at
-                .checked_add(CLAIM_GRACE_SECS)
+                .checked_add(read_claim_grace_period(env))
                 .ok_or(VoucherError::MathOverflow),
             VoucherStatus::Disputed => voucher
                 .disputed_at
@@ -1562,6 +1821,12 @@ impl VoucherEscrow {
     /// A voucher attested before attesters were stored has no attester to pay,
     /// so the whole fee goes to the fee account, as it did before.
     fn pay_out(env: &Env, config: &Config, voucher: &mut Voucher) -> Result<(), VoucherError> {
+        if read_address_screening_enabled(env)
+            && (read_sanctioned_address(env, &voucher.provider)
+                || read_sanctioned_address(env, &voucher.funder))
+        {
+            return Err(VoucherError::AddressSanctioned);
+        }
         let fee = Self::fee_for(voucher.amount, config.fee_bps)?;
         let net = voucher.amount - fee;
         let attester_share = match &voucher.attester {
@@ -1617,6 +1882,12 @@ impl VoucherEscrow {
         fee: i128,
         to_funder: i128,
     ) -> Result<(), VoucherError> {
+        if read_address_screening_enabled(env)
+            && (read_sanctioned_address(env, &voucher.provider)
+                || read_sanctioned_address(env, &voucher.funder))
+        {
+            return Err(VoucherError::AddressSanctioned);
+        }
         let net = to_provider - fee;
         let token_client = token::Client::new(env, &config.token);
 
@@ -1652,6 +1923,9 @@ impl VoucherEscrow {
     /// Returns the full escrowed amount to the funder. No fee is taken on
     /// care that never happened.
     fn pay_back(env: &Env, config: &Config, voucher: &mut Voucher) -> Result<(), VoucherError> {
+        if read_address_screening_enabled(env) && read_sanctioned_address(env, &voucher.funder) {
+            return Err(VoucherError::AddressSanctioned);
+        }
         let token_client = token::Client::new(env, &config.token);
         voucher.status = VoucherStatus::Refunded;
         write_voucher(env, voucher);

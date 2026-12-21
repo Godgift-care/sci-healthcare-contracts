@@ -146,8 +146,33 @@ pub enum DataKey {
     /// Value above which a voucher must carry a presence commitment. Unset
     /// or 0 means no protocol-level requirement.
     PresenceThreshold,
+    /// Configurable grace period after expiry for a claimed, unattested voucher.
+    ClaimGracePeriod,
+    /// Optional address screening hook. Instance storage: enabled is boolean.
+    AddressScreeningEnabled,
+    /// Addresses blocked by the optional screening hook.
+    SanctionedAddress(Address),
+    /// A recurring voucher template.
+    RecurringVoucher(u64),
+    /// Next recurring template id.
+    NextRecurringId,
     /// Contract code / schema version for migrations.
     StorageVersion,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecurringVoucher {
+    pub id: u64,
+    pub funder: Address,
+    pub beneficiary_ref: BytesN<32>,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    pub interval_secs: u64,
+    pub next_at: u64,
+    pub remaining: u32,
+    pub cancelled: bool,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -249,6 +274,14 @@ pub enum VoucherError {
     TokenAmountMismatch = 46,
     /// A configured presence-commitment threshold was negative.
     InvalidPresenceThreshold = 47,
+    /// The address is blocked by the optional sanctioned-address hook.
+    AddressSanctioned = 48,
+    /// The configured claim grace period is outside the allowed bounds.
+    InvalidClaimGracePeriod = 49,
+    /// The recurring template or its remaining instalments are invalid.
+    InvalidRecurringVoucher = 50,
+    /// The recurring template is cancelled or no longer has instalments.
+    RecurringVoucherCancelled = 51,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
