@@ -56,6 +56,16 @@ pub struct VoucherDeclined {
     pub amount: i128,
 }
 
+/// A provider gave up a claim on a voucher whose patient never attended,
+/// returning it to `Funded` so it can be reclaimed or refunded.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherAttested {
@@ -216,4 +226,48 @@ pub struct PresenceThresholdChanged {
     #[topic]
     pub admin: Address,
     pub threshold: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimGracePeriodChanged {
+    #[topic]
+    pub admin: Address,
+    pub period: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AddressScreeningChanged {
+    #[topic]
+    pub admin: Address,
+    pub enabled: bool,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AddressSanctionChanged {
+    #[topic]
+    pub admin: Address,
+    pub address: Address,
+    pub sanctioned: bool,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringVoucherCreated {
+    #[topic]
+    pub funder: Address,
+    pub template_id: u64,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringVoucherCancelled {
+    #[topic]
+    pub funder: Address,
+    pub template_id: u64,
 }
