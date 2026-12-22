@@ -27,30 +27,57 @@ impl VoucherContract {
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Token, &token);
-        env.storage().instance().set(&DataKey::NextVoucherId, &1u64);
-        env.storage().instance().set(&DataKey::VoucherBounds, &(min_amount, max_amount));
+        env.storage()
+            .instance()
+            .set(&DataKey::NextVoucherId, &1u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::VoucherBounds, &(min_amount, max_amount));
 
         env.events().publish(
-            (events::Initialized { admin: admin.clone() },),
+            (events::Initialized {
+                admin: admin.clone(),
+            },),
             events::Initialized { admin },
         );
-        Ok(()) }
+        Ok(())
+    }
 
-    pub fn set_voucher_bounds(env: Env, admin: Address, min_amount: i128, max_amount: i128) -> Result<(), u32> {
+    pub fn set_voucher_bounds(
+        env: Env,
+        admin: Address,
+        min_amount: i128,
+        max_amount: i128,
+    ) -> Result<(), u32> {
         admin.require_auth();
-        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin).ok_or(101)?;
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(101)?;
         if admin != stored_admin {
             return Err(102);
         }
         if min_amount < 0 || (max_amount > 0 && min_amount > max_amount) {
             return Err(103);
         }
-        env.storage().instance().set(&DataKey::VoucherBounds, &(min_amount, max_amount));
+        env.storage()
+            .instance()
+            .set(&DataKey::VoucherBounds, &(min_amount, max_amount));
         env.events().publish(
-            (events::VoucherBoundsChanged { admin: admin.clone(), min_amount, max_amount },),
-            events::VoucherBoundsChanged { admin, min_amount, max_amount },
+            (events::VoucherBoundsChanged {
+                admin: admin.clone(),
+                min_amount,
+                max_amount,
+            },),
+            events::VoucherBoundsChanged {
+                admin,
+                min_amount,
+                max_amount,
+            },
         );
-        Ok(()) }
+        Ok(())
+    }
 
     pub fn get_voucher_bounds(env: Env) -> (i128, i128) {
         env.storage()
@@ -61,34 +88,65 @@ impl VoucherContract {
 
     pub fn pause_voucher(env: Env, admin: Address, voucher_id: u64) -> Result<(), u32> {
         admin.require_auth();
-        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin).ok_or(101)?;
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(101)?;
         if admin != stored_admin {
             return Err(102);
         }
-        let _voucher: Voucher = env.storage().persistent().get(&DataKey::Voucher(voucher_id)).ok_or(104)?;
-        env.storage().persistent().set(&DataKey::VoucherPaused(voucher_id), &true);
+        let _voucher: Voucher = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Voucher(voucher_id))
+            .ok_or(104)?;
+        env.storage()
+            .persistent()
+            .set(&DataKey::VoucherPaused(voucher_id), &true);
         env.events().publish(
-            (events::VoucherPaused { admin: admin.clone(), voucher_id },),
+            (events::VoucherPaused {
+                admin: admin.clone(),
+                voucher_id,
+            },),
             events::VoucherPaused { admin, voucher_id },
         );
-        Ok(()}
+        Ok(())
+    }
 
     pub fn unpause_voucher(env: Env, admin: Address, voucher_id: u64) -> Result<(), u32> {
         admin.require_auth();
-        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin).ok_or(101)?;
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(101)?;
         if admin != stored_admin {
             return Err(102);
         }
-        let _voucher: Voucher = env.storage().persistent().get(&DataKey::Voucher(voucher_id)).ok_or(104)?;
-        env.storage().persistent().set(&DataKey::VoucherPaused(voucher_id), &false);
+        let _voucher: Voucher = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Voucher(voucher_id))
+            .ok_or(104)?;
+        env.storage()
+            .persistent()
+            .set(&DataKey::VoucherPaused(voucher_id), &false);
         env.events().publish(
-            (events::VoucherUnpaused { admin: admin.clone(), voucher_id },),
+            (events::VoucherUnpaused {
+                admin: admin.clone(),
+                voucher_id,
+            },),
             events::VoucherUnpaused { admin, voucher_id },
         );
-        Ok(()}
+        Ok(())
+    }
 
     pub fn is_voucher_paused(env: Env, voucher_id: u64) -> bool {
-        env.storage().persistent().get(&DataKey::VoucherPaused(voucher_id)).unwrap_or(false)
+        env.storage()
+            .persistent()
+            .get(&DataKey::VoucherPaused(voucher_id))
+            .unwrap_or(false)
     }
 
     pub fn create_voucher(
@@ -113,8 +171,14 @@ impl VoucherContract {
             return Err(105);
         }
 
-        let voucher_id: u64 = env.storage().instance().get(&DataKey::NextVoucherId).unwrap_or(1);
-        env.storage().instance().set(&DataKey::NextVoucherId, &(voucher_id + 1));
+        let voucher_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextVoucherId)
+            .unwrap_or(1);
+        env.storage()
+            .instance()
+            .set(&DataKey::NextVoucherId, &(voucher_id + 1));
 
         let created_at = env.ledger().timestamp();
 
@@ -134,7 +198,9 @@ impl VoucherContract {
             programme_tag: programme_tag.clone(),
         };
 
-        env.storage().persistent().set(&DataKey::Voucher(voucher_id), &voucher);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Voucher(voucher_id), &voucher);
 
         env.events().publish(
             (
