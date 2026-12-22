@@ -1,5 +1,5 @@
 use super::*;
-use soroban_sdk::{testutils::Ledger, Address, Bytes, Env};
+use soroban_sdk::{testutils::Ledger, Address, Bytes, BytesN, Env};
 
 #[test]
 fn test_voucher_bounds_and_pause() {
