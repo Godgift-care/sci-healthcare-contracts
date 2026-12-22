@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **test:** TTL and archival-restore coverage for every persistent and instance entry across faucet, receipt, registry, sponsor and voucher: entries are advanced past their TTL, asserted archived (temporary entries deleted), then restored through the ordinary read/write path with values intact and TTL extended; access after archival without a restore fails cleanly with typed errors/defaults. Receipt also gains the documented `bump` entry point and `TotalCount`/`TotalAmount` keys its `mint`/`totals` already referenced. Closes #390.
 - registry: add admin-managed service category catalogue (`add_category`, `deprecate_category`, `set_category_gate`); `upsert_service` can require an active category for new services behind a gate that is off by default (#31)
 ### Added
 - **voucher:** `reassign(funder, voucher_id, new_ref)` corrects the beneficiary reference on a voucher that is still `Funded`, so a funder who entered the wrong patient reference no longer waits for expiry or cancels and re-funds. Only the funder can call it, and it is refused with `InvalidStatus` once the clinic has claimed the voucher. Provider, amount, expiry and escrow are unchanged. It emits `voucher_reassigned` with the old and new references, both opaque. The indexer must handle the new event. Closes #39.

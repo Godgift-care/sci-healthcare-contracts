@@ -140,6 +140,10 @@ pub enum DataKey {
     ProviderTotal(Address),
     /// Contract storage layout version for upgrades.
     StorageVersion,
+    /// Protocol-wide settled receipt count, read by `totals`.
+    TotalCount,
+    /// Protocol-wide settled receipt amount, read by `totals`.
+    TotalAmount,
 }
 
 #[contracterror]
@@ -161,6 +165,8 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
+    /// A `bump` call named more than `MAX_RECEIPTS_PER_BUMP` ids.
+    BatchTooLarge = 11,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -421,6 +427,24 @@ impl ReceiptBook {
         receipts
     }
 
+    /// Extends the persistent TTL of existing receipts without changing
+    /// them. Permissionless: anyone may keep a receipt live, and reading
+    /// each id first is what restores an archived entry before its TTL is
+    /// extended. Missing ids are ignored; more than
+    /// `MAX_RECEIPTS_PER_BUMP` ids are refused so one call cannot do
+    /// unbounded ledger work.
+    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for voucher_id in ids.iter() {
+            if storage::read_receipt(&env, voucher_id).is_ok() {
+                common::extend_persistent(&env, &DataKey::Receipt(voucher_id));
+            }
+        }
+        Ok(())
+    }
+
     /// How many settled care episodes this beneficiary reference has.
     ///
     /// Extends the counter's TTL like every other persistent read: a patient
@@ -508,7 +532,7 @@ impl ReceiptBook {
         };
         common::extend_persistent(&env, &count_key);
 
-        let Some((start, end)) = common::page_bounds(start, limit, total, MAX_RECEIPTS_PAGE) else {
+        let Some((start, end)) = page_bounds(start, limit, total, MAX_RECEIPTS_PAGE) else {
             return out;
         };
         for index in start..end {
@@ -613,6 +637,21 @@ impl ReceiptBook {
         common::require_admin(&stored, admin)?;
         Ok(())
     }
+}
+
+/// The `(start, end)` index range one page covers, or `None` when the page
+/// is empty: a zero limit, or a start at or past the last entry. `limit`
+/// is capped at `max_page` so one read cannot exceed host limits.
+///
+/// Local stand-in for the shared helper the call site was written against:
+/// `sci_common` does not export `page_bounds` at this base, so the receipt
+/// book carries the three lines itself rather than not compiling.
+fn page_bounds(start: u32, limit: u32, total: u32, max_page: u32) -> Option<(u32, u32)> {
+    if limit == 0 || start >= total {
+        return None;
+    }
+    let end = start.saturating_add(limit.min(max_page)).min(total);
+    Some((start, end))
 }
 
 #[cfg(test)]
