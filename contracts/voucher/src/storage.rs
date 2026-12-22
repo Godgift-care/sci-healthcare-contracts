@@ -23,19 +23,21 @@ use crate::types::{
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucher(
-    Address,         // funder
-    BytesN<32>,      // beneficiary_ref
-    Address,         // provider
-    u32,             // service_code
-    i128,            // amount
-    VoucherStatus,   // status
-    u64,             // created_at
-    u64,             // expires_at
-    u64,             // claimed_at
-    u64,             // attested_at
-    u64,             // dispute_deadline
-    Option<Address>, // attester
-    u64,             // disputed_at
+    Address,                  // funder
+    BytesN<32>,               // beneficiary_ref
+    Address,                  // provider
+    u32,                      // service_code
+    i128,                     // amount
+    VoucherStatus,            // status
+    u64,                      // created_at
+    u64,                      // expires_at
+    u64,                      // claimed_at
+    u64,                      // attested_at
+    u64,                      // dispute_deadline
+    Option<Address>,          // attester
+    u64,                      // disputed_at
+    u32,                      // response_code
+    u32,                      // updated_ledger
 );
 
 impl StoredVoucher {
@@ -54,6 +56,8 @@ impl StoredVoucher {
             v.dispute_deadline,
             v.attester.clone(),
             v.disputed_at,
+            v.response_code,
+            v.updated_ledger,
         )
     }
 
@@ -73,6 +77,8 @@ impl StoredVoucher {
             dispute_deadline: self.10,
             attester: self.11,
             disputed_at: self.12,
+            response_code: self.13,
+            updated_ledger: self.14,
         }
     }
 }
@@ -138,19 +144,9 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
     // into a longer tuple traps inside the host rather than returning a
     // conversion error, and vouchers from older deployments must still decode.
     let fields = Vec::<Val>::try_from_val(env, &raw).map_err(|_| VoucherError::VoucherNotFound)?;
-    if fields.len() as usize == 14 {
+    if fields.len() as usize >= 14 {
         return StoredVoucher::try_from_val(env, &raw)
             .map(|stored| stored.into_voucher(id))
-            .map_err(|_| VoucherError::VoucherNotFound);
-    }
-    if fields.len() as usize == 13 {
-        return StoredVoucherV2::try_from_val(env, &raw)
-            .map(|old| old.into_voucher(id))
-            .map_err(|_| VoucherError::VoucherNotFound);
-    }
-    if fields.len() as usize == 12 {
-        return StoredVoucherV1::try_from_val(env, &raw)
-            .map(|old| old.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound);
     }
     Err(VoucherError::VoucherNotFound)

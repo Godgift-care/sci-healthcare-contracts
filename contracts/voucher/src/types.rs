@@ -85,6 +85,16 @@ pub struct VoucherOptions {
     pub dispute_window: Option<u64>,
 }
 
+/// An expiry extension request for a voucher.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionRequest {
+    pub beneficiary_ref: BytesN<32>,
+    pub new_expiry: u64,
+    pub approved: bool,
+    pub created_at: u64,
+}
+
 /// Protocol-level settings, fixed at initialization.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +158,10 @@ pub enum DataKey {
     PresenceThreshold,
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// A voucher's expiry extension request, keyed by voucher id.
+    ExtensionRequest(u64),
+    /// Mapping from beneficiary_ref to voucher_id for extension requests.
+    BeneficiaryVoucher(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -223,8 +237,16 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
+    DisputeAlreadyResponded = 32,
+    InvalidResponseCode = 33,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
+    InvalidMaxAmount = 36,
+    /// An expiry extension request already exists for this voucher.
+    ExtensionRequestExists = 45,
+    /// Extension is not allowed for this voucher (e.g., already approved, or
+    /// voucher is not in a state that allows extension).
+    ExtensionNotAllowed = 46,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

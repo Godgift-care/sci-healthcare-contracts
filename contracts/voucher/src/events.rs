@@ -217,3 +217,22 @@ pub struct PresenceThresholdChanged {
     pub admin: Address,
     pub threshold: i128,
 }
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExtensionRequested {
+    #[topic]
+    pub voucher_id: u64,
+    pub beneficiary_ref: BytesN<32>,
+    pub new_expiry: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExtensionApproved {
+    #[topic]
+    pub voucher_id: u64,
+    pub beneficiary_ref: BytesN<32>,
+    pub new_expiry: u64,
+    pub approved: bool,
+}
