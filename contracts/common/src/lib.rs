@@ -15,7 +15,7 @@
 //! contract documents is archived early, and a handover that skips the
 //! acceptance step strands a role on an address nobody controls.
 
-use soroban_sdk::{contractevent, Address, BytesN, Env, IntoVal, Val};
+use soroban_sdk::{contractevent, Address, BytesN, Env, IntoVal, String, Val};
 
 // ----- shared events -----
 
@@ -152,6 +152,23 @@ pub fn require_admin(stored: &Address, admin: &Address) -> Result<(), CommonErro
     }
     admin.require_auth();
     Ok(())
+}
+
+// ----- governance scaffolding -----
+
+/// A lightweight on-chain governance proposal.
+///
+/// Token-weighted voting on parameter changes (fee rates, caps) before they
+/// take effect. The proposal carries the proposed value and the votes cast;
+/// execution applies it once quorum and a majority are reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GovernanceProposal {
+    pub id: u64,
+    pub proposer: Address,
+    pub description: String,
+    pub votes_for: i128,
+    pub votes_against: i128,
+    pub executed: bool,
 }
 
 #[cfg(test)]

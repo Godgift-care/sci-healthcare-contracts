@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
+use soroban_sdk::{contracttype, Address, BytesN, Env, String, TryFromVal, Val, Vec};
 
 use crate::{DataKey, Receipt, ReceiptError};
 
@@ -16,6 +16,21 @@ use crate::{DataKey, Receipt, ReceiptError};
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredReceipt(
+    u64,              // voucher_id
+    BytesN<32>,       // beneficiary_ref
+    Address,          // provider
+    u32,              // service_code
+    i128,             // amount
+    i128,             // fee
+    i128,             // net
+    Option<String>,   // external_ref
+    u64,              // settled_at
+);
+
+/// The layout written before `external_ref` was added.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredReceiptV2(
     u64,        // voucher_id
     BytesN<32>, // beneficiary_ref
     Address,    // provider
@@ -54,6 +69,7 @@ impl StoredReceipt {
             r.amount,
             r.fee,
             r.net,
+            r.external_ref.clone(),
             r.settled_at,
         )
     }
@@ -67,6 +83,23 @@ impl StoredReceipt {
             amount: self.4,
             fee: self.5,
             net: self.6,
+            external_ref: self.7,
+            settled_at: self.8,
+        }
+    }
+}
+
+impl StoredReceiptV2 {
+    pub(crate) fn into_receipt(self) -> Receipt {
+        Receipt {
+            voucher_id: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            fee: self.5,
+            net: self.6,
+            external_ref: None,
             settled_at: self.7,
         }
     }
@@ -103,12 +136,17 @@ pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, Receip
         .ok_or(ReceiptError::ReceiptNotFound)?;
 
     if let Ok(fields) = Vec::<Val>::try_from_val(env, &raw) {
-        if fields.len() as usize != 8 {
-            return Err(ReceiptError::ReceiptNotFound);
+        if fields.len() as usize == 9 {
+            return StoredReceipt::try_from_val(env, &raw)
+                .map(|stored| stored.into_receipt())
+                .map_err(|_| ReceiptError::ReceiptNotFound);
         }
-        return StoredReceipt::try_from_val(env, &raw)
-            .map(|stored| stored.into_receipt())
-            .map_err(|_| ReceiptError::ReceiptNotFound);
+        if fields.len() as usize == 8 {
+            return StoredReceiptV2::try_from_val(env, &raw)
+                .map(|stored| stored.into_receipt())
+                .map_err(|_| ReceiptError::ReceiptNotFound);
+        }
+        return Err(ReceiptError::ReceiptNotFound);
     }
 
     StoredReceiptV1::try_from_val(env, &raw)

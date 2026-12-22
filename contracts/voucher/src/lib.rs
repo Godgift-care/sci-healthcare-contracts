@@ -1586,4 +1586,27 @@ impl VoucherEscrow {
         .publish(env);
         Ok(())
     }
+
+    fn mint_receipt(
+        env: &Env,
+        config: &Config,
+        voucher: &Voucher,
+        amount: i128,
+    ) -> Result<(), VoucherError> {
+        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let net = amount - fee;
+        let receipt_client = ReceiptClient::new(env, &config.receipt_book);
+        receipt_client.mint(
+            &env.current_contract_address(),
+            &voucher.id,
+            &voucher.beneficiary_ref,
+            &voucher.provider,
+            &voucher.service_code,
+            &amount,
+            &fee,
+            &net,
+            &None,
+        );
+        Ok(())
+    }
 }

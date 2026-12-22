@@ -115,6 +115,12 @@ pub struct Receipt {
     /// event. On a receipt minted before the fee was recorded it is `amount`,
     /// the only amount that receipt knows. Always `net + fee == amount`.
     pub net: i128,
+    /// Optional reference to an off-chain electronic health record identifier.
+    ///
+    /// Carries no patient health information: it is an opaque pointer supplied
+    /// by the funder so a receipt can be linked to an external record. `None`
+    /// when no external reference was supplied at funding time.
+    pub external_ref: Option<String>,
     pub settled_at: u64,
 }
 
@@ -252,6 +258,7 @@ impl ReceiptBook {
         amount: i128,
         fee: i128,
         net: i128,
+        external_ref: Option<String>,
     ) -> Result<(), ReceiptError> {
         let stored: Address = env
             .storage()
@@ -301,6 +308,7 @@ impl ReceiptBook {
             amount,
             fee,
             net,
+            external_ref: external_ref.clone(),
             settled_at,
         };
         storage::write_receipt(&env, &receipt);
