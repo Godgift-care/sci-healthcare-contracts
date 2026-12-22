@@ -218,11 +218,13 @@ pub enum VoucherError {
     PresenceProofRequired = 28,
     /// The secret does not hash to the voucher's presence commitment.
     InvalidPresenceProof = 29,
+    /// The presence threshold cannot be negative.
+    InvalidPresenceThreshold = 30,
     /// `claim_with_proof` on a voucher funded without a presence commitment.
-    NoPresenceCommitment = 30,
+    NoPresenceCommitment = 31,
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
-    InvalidDisputeWindow = 31,
+    InvalidDisputeWindow = 32,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
 }

@@ -217,3 +217,13 @@ pub struct PresenceThresholdChanged {
     pub admin: Address,
     pub threshold: i128,
 }
+
+/// The admin changed the maximum voucher amount at least 24 hours in advance.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MaxAmountChanged {
+    #[topic]
+    pub admin: Address,
+    pub previous_max_amount: i128,
+    pub new_max_amount: i128,
+}
