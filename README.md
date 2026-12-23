@@ -216,6 +216,7 @@ stellar keys generate --network testnet --fund sci-issuer
 | `cargo llvm-cov` | contract lines the tests never reach |
 | `cargo deny check` | dependencies with a known advisory or an incompatible licence |
 | `./scripts/build-wasm.sh` | a contract that no longer compiles to wasm |
+| `./scripts/check-wasm-size.sh` | a contract over the Soroban size limit or more than 5% larger than on main |
 | `./scripts/test-deploy.sh` | deploy-script overwrite, `--force` and `--dry-run` regressions |
 | [`changelog.yml`](.github/workflows/changelog.yml) | a pull request that changes `contracts/` without a `CHANGELOG.md` entry (maintainers can waive it with the `skip-changelog` label) |
 | [`docs-site.yml`](.github/workflows/docs-site.yml) | a docs change that breaks the site build; on `main` and on release tags it publishes the versioned docs |

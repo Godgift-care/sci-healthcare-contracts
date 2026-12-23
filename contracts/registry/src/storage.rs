@@ -128,6 +128,24 @@ pub(crate) fn write_capacity(env: &Env, addr: &Address, capacity: u32) {
     common::extend_persistent(env, &key);
 }
 
+/// A clinic's declared capacity for one service; 0 (unlimited) when never set.
+pub(crate) fn read_service_capacity(env: &Env, addr: &Address, code: u32) -> u32 {
+    let key = DataKey::ServiceCapacity(addr.clone(), code);
+    match env.storage().persistent().get(&key) {
+        Some(capacity) => {
+            common::extend_persistent(env, &key);
+            capacity
+        }
+        None => 0,
+    }
+}
+
+pub(crate) fn write_service_capacity(env: &Env, addr: &Address, code: u32, capacity: u32) {
+    let key = DataKey::ServiceCapacity(addr.clone(), code);
+    env.storage().persistent().set(&key, &capacity);
+    common::extend_persistent(env, &key);
+}
+
 pub(crate) fn write_attester(env: &Env, addr: &Address, enabled: bool) {
     let key = DataKey::Attester(addr.clone());
     env.storage().persistent().set(&key, &enabled);

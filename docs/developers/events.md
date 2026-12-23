@@ -137,6 +137,7 @@ admin or provider calls.
 | `service_removed` | `provider: Address` | `code: u32` | `remove_service` |
 | `service_price_scheduled` | `provider: Address`, `code: u32` | `price: i128`, `effective_at: u64` | `schedule_service_price` |
 | `service_availability_changed` | `provider: Address`, `code: u32` | `available: bool` | `set_service_available` |
+| `service_capacity_changed` | `provider: Address`, `code: u32` | `max_active: u32` | `set_service_capacity` |
 | `attester_added` | `attester: Address` | — (empty map) | `add_attester` |
 | `attester_removed` | `attester: Address` | — (empty map) | `remove_attester` |
 | `voucher_contract_set` | `admin: Address` | `voucher: Address` | `set_voucher_contract` |

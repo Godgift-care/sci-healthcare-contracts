@@ -298,6 +298,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`provider_addr`", provider_addr),
     },
     AuthCase {
+        function: "set_service_capacity",
+        auth: signer("`provider_addr`", provider_addr),
+    },
+    AuthCase {
         function: "add_attester",
         auth: signer("`admin`", admin_addr),
     },
@@ -371,6 +375,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_capacity",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_service_capacity",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -628,8 +636,16 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             activate(&f.f, &f.provider);
             client.set_capacity(&f.provider, &5);
         }
+        "set_service_capacity" => {
+            activate(&f.f, &f.provider);
+            upsert();
+            client.set_service_capacity(&f.provider, &CONSULT, &5);
+        }
         "get_capacity" => {
             client.get_capacity(&f.provider);
+        }
+        "get_service_capacity" => {
+            client.get_service_capacity(&f.provider, &CONSULT);
         }
         "add_attester" => {
             client.add_attester(&f.f.admin, &f.new_provider);
@@ -1333,6 +1349,23 @@ fn capacity_changed_event_snapshot() {
         &["max_outstanding"],
     );
     assert_eq!(field_u32(&e, "max_outstanding"), 12);
+}
+
+#[test]
+fn service_capacity_changed_event_snapshot() {
+    let f = setup();
+    let provider = priced_service(&f);
+
+    f.client.set_service_capacity(&provider, &CONSULT, &4);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "service_capacity_changed",
+        &[ScVal::from(&provider), ScVal::U32(CONSULT)],
+        &["max_active"],
+    );
+    assert_eq!(field_u32(&e, "max_active"), 4);
 }
 
 // ----- country codes -----

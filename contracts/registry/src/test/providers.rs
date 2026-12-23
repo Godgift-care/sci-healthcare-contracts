@@ -621,6 +621,48 @@ fn capacity_needs_a_registered_provider() {
 }
 
 #[test]
+fn service_capacity_defaults_to_unlimited() {
+    let f = setup();
+    let provider = priced_service(&f);
+    assert_eq!(f.client.get_service_capacity(&provider, &CONSULT), 0);
+    assert_eq!(
+        f.client
+            .get_service_capacity(&Address::generate(&f.env), &CONSULT),
+        0
+    );
+}
+
+#[test]
+fn provider_sets_and_clears_service_capacity() {
+    let f = setup();
+    let provider = priced_service(&f);
+
+    f.client.set_service_capacity(&provider, &CONSULT, &3);
+    assert_eq!(f.client.get_service_capacity(&provider, &CONSULT), 3);
+    // A different service has its own independent limit.
+    assert_eq!(f.client.get_service_capacity(&provider, &999), 0);
+
+    f.client.set_service_capacity(&provider, &CONSULT, &0);
+    assert_eq!(f.client.get_service_capacity(&provider, &CONSULT), 0);
+}
+
+#[test]
+fn service_capacity_needs_provider_and_service() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.client.try_set_service_capacity(&stranger, &CONSULT, &3),
+        Err(Ok(RegistryError::ProviderNotFound))
+    );
+
+    let provider = register_active_provider(&f);
+    assert_eq!(
+        f.client.try_set_service_capacity(&provider, &CONSULT, &3),
+        Err(Ok(RegistryError::ServiceNotFound))
+    );
+}
+
+#[test]
 fn country_codes_need_two_uppercase_ascii_letters() {
     let f = setup();
     let name = String::from_str(&f.env, "Clinic");

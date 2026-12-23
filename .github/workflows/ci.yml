@@ -161,6 +161,9 @@ jobs:
   build-wasm:
     name: build-wasm
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@3cfd829add0beb9cf7406e52147d74ad3db19d01 # 1.96.0
@@ -175,6 +178,30 @@ jobs:
             | tar xz
           echo "$PWD/binaryen-version_133/bin" >> "$GITHUB_PATH"
       - run: ./scripts/build-wasm.sh dist
+      - name: Check contract sizes against the Soroban limit and main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Compare against the latest successful main build. A PR from a fork
+          # still sees main's sizes; when no artifact is available yet the
+          # script still enforces the deployment limit.
+          rm -rf baseline-dist /tmp/wasm-size-baseline.txt
+          if run_id="$(gh run list --workflow=ci.yml --branch=main --status=success --limit=1 --json databaseId --jq '.[0].databaseId')" \
+            && [ -n "$run_id" ] \
+            && gh run download "$run_id" --name contracts-wasm --dir baseline-dist; then
+            for wasm in baseline-dist/*.wasm; do
+              [ -f "$wasm" ] || continue
+              printf '%s %s\n' "$(basename "$wasm")" "$(wc -c <"$wasm" | tr -d ' ')" \
+                >>/tmp/wasm-size-baseline.txt
+            done
+          fi
+          if [ -s /tmp/wasm-size-baseline.txt ]; then
+            ./scripts/check-wasm-size.sh dist /tmp/wasm-size-baseline.txt
+          else
+            echo "No main build artifact found; checking the deployment limit only."
+            ./scripts/check-wasm-size.sh dist
+          fi
       - name: Report contract sizes
         run: |
           ls -lh dist

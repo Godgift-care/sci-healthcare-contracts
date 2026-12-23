@@ -109,6 +109,7 @@ pub struct ServiceItem {
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_service_available` | `provider_addr, code, available: bool` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_capacity` | `provider_addr, max_outstanding: u32` | `()` | `provider_addr` | `ProviderNotFound` |
+| `set_service_capacity` | `provider_addr, code: u32, max_active: u32` | `()` | `provider_addr` | `ProviderNotFound`, `ServiceNotFound` |
 | `add_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `remove_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `add_verifier` | `admin, verifier` | `()` | `admin` | `NotAuthorized` |
@@ -134,6 +135,7 @@ pub struct ServiceItem {
 | `attester_stats` | `attester` | `AttesterStats` | view | — |
 | `get_voucher_contract` | — | `Option<Address>` | view | — |
 | `get_capacity` | `provider_addr` | `u32` | view | — |
+| `get_service_capacity` | `provider_addr, code` | `u32` | view | — |
 | `is_verifier` | `addr` | `bool` | view | — |
 | `get_admin` | — | `Address` | view | `NotInitialized` |
 | `version` | — | `String` | view | — |
@@ -195,6 +197,8 @@ Price changes are scheduled, not sprung. `schedule_service_price(provider_addr, 
 
 A clinic declares how many vouchers it can serve at once with `set_capacity(provider_addr, max_outstanding)`; `0` — the default — means unlimited. `voucher` counts each clinic's outstanding vouchers (funded, claimed, attested or disputed) and refuses a new one at capacity with `ProviderAtCapacity`; the count drops when a voucher settles or refunds. Lowering the capacity never affects vouchers already funded. The change emits `capacity_changed` (topic `provider`; data `max_outstanding`).
 
+A clinic can also limit one service at a time with `set_service_capacity(provider_addr, code, max_active)`; `0` — the default — means unlimited. `voucher` checks this limit when the voucher is **claimed**, not when it is funded, and refuses with `ServiceAtCapacity` once the clinic has `max_active` claimed, attested or disputed vouchers for that service. A slot frees when one of those vouchers settles, refunds, or is released with `release_claim`. The change emits `service_capacity_changed` (topics `provider`, `code`; data `max_active`); `get_service_capacity(provider_addr, code)` reads it.
+
 Every contract — registry, voucher, receipt and faucet — has a `version()` view returning the crate version it was built from (`CARGO_PKG_VERSION`, the workspace version, currently `0.2.0`). Use it to tell which build a deployment runs before relying on a newer function.
 
 ### Status lifecycle
@@ -234,6 +238,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `schedule_service_price` | `provider_addr` |
 | `set_service_available` | `provider_addr` |
 | `set_capacity` | `provider_addr` |
+| `set_service_capacity` | `provider_addr` |
 | `add_attester` | `admin` |
 | `remove_attester` | `admin` |
 | `propose_admin` | `admin` |
@@ -253,6 +258,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `is_attester` | none (view) |
 | `list_attesters` | none (view) |
 | `get_capacity` | none (view) |
+| `get_service_capacity` | none (view) |
 | `add_category` | `admin` |
 | `deprecate_category` | `admin` |
 | `set_category_gate` | `admin` |
@@ -319,6 +325,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `service_availability_changed` | `provider`, `code` | `available` |
 | `attester_added` | `attester` | — |
 | `capacity_changed` | `provider` | `max_outstanding` |
+| `service_capacity_changed` | `provider`, `code` | `max_active` |
 | `attester_removed` | `attester` | — |
 | `voucher_contract_set` | `admin` | `voucher` |
 | `attestation_recorded` | `attester` | `voucher_id`, `attestations` |
@@ -521,7 +528,7 @@ rejects the voucher's own provider even if it holds that role.
 
 **`create_voucher_with_options`** — everything `create_voucher` checks, plus: a `dispute_window`, when set, lies within `get_dispute_window_bounds()` (`InvalidDisputeWindow`). A voucher whose amount is above the presence threshold must set `presence_commitment` (`PresenceCommitmentRequired`). With both options unset and the threshold at 0 it is exactly `create_voucher`.
 
-**`claim`** — caller is the named provider; provider is still `Active` in the registry; status is `Funded`; not expired; the voucher has no presence commitment (`PresenceProofRequired`).
+**`claim`** — caller is the named provider; provider is still `Active` in the registry; status is `Funded`; not expired; the voucher has no presence commitment (`PresenceProofRequired`); the clinic has not reached the per-service capacity it declared in the registry (`ServiceAtCapacity`).
 
 **`claim_with_proof`** — the same checks as `claim`, for a voucher funded with a `presence_commitment`: `sha256(secret)` must equal it (`InvalidPresenceProof`), and a voucher without one is `NoPresenceCommitment`. The funder gives the secret to the patient, so a claim shows the clinic had the patient in front of it rather than only saying so. The secret becomes public with the claim; it was only ever good for that voucher.
 

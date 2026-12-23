@@ -139,6 +139,18 @@ pub struct CapacityChanged {
     pub max_outstanding: u32,
 }
 
+/// A clinic declared how many active vouchers it can serve for one service.
+/// `max_active` is 0 for unlimited.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServiceCapacityChanged {
+    #[topic]
+    pub provider: Address,
+    #[topic]
+    pub code: u32,
+    pub max_active: u32,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttesterRemoved {

@@ -144,6 +144,9 @@ pub enum DataKey {
     /// Most vouchers a clinic accepts outstanding at once; absent means
     /// unlimited.
     Capacity(Address),
+    /// Most active vouchers a clinic accepts for one service at once; absent
+    /// means unlimited.
+    ServiceCapacity(Address, u32),
     /// Number of active providers in a country, for pagination.
     CountryCount(String),
     /// Address of the active provider at `index` in a country's list, in

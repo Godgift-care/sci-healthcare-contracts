@@ -108,6 +108,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
+| 54 | `ServiceAtCapacity` | The clinic already has as many active vouchers for this service as its per-service capacity allows. | Wait for one to settle or refund, or ask the clinic to raise the limit. |
 
 ## receipt
 
