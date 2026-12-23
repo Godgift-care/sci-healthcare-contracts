@@ -272,6 +272,10 @@ pub enum VoucherError {
     InvalidCoFunderAmount = 50,
     /// The co-funder is the same address as the funder, or the provider.
     InvalidCoFunder = 51,
+    /// `resolve_stale_disputes` was called with an empty list of ids.
+    EmptyBatch = 52,
+    /// `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`.
+    BatchTooLarge = 53,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

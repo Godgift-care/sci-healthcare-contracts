@@ -106,6 +106,8 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 49 | `CoFunderAlreadySet` | `add_co_funder` was called on a voucher that already has one. | Only one co-funder is supported per voucher. |
 | 50 | `InvalidCoFunderAmount` | A co-funder contribution was zero or negative. | Pass a positive contribution. |
 | 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
+| 52 | `EmptyBatch` | `resolve_stale_disputes` was called with no voucher ids. | Pass at least one id. |
+| 53 | `BatchTooLarge` | `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`. | Split the list into smaller calls. |
 
 ## receipt
 

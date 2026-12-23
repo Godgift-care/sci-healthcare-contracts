@@ -166,16 +166,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "schedule_max_amount",
+              "function_name": "set_max_escrow_per_provider",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "i128": "60000000"
-                },
-                {
-                  "u64": "1700086400"
+                  "i128": "30000000"
                 }
               ]
             }
@@ -929,19 +926,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "PendingMaxAmount"
+                            "symbol": "EscrowCap"
                           }
                         ]
                       },
                       "val": {
-                        "vec": [
-                          {
-                            "i128": "60000000"
-                          },
-                          {
-                            "u64": "1700086400"
-                          }
-                        ]
+                        "i128": "30000000"
                       }
                     }
                   ]
@@ -1200,5 +1190,38 @@
       }
     ]
   },
-  "events": []
+  "events": [
+    {
+      "event": {
+        "ext": "v0",
+        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
+        "type": "contract",
+        "body": {
+          "v0": {
+            "topics": [
+              {
+                "symbol": "escrow_cap_changed"
+              },
+              {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+              }
+            ],
+            "data": {
+              "map": [
+                {
+                  "key": {
+                    "symbol": "max"
+                  },
+                  "val": {
+                    "i128": "30000000"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "failed_call": false
+    }
+  ]
 }

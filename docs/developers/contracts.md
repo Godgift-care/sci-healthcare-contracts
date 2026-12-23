@@ -344,6 +344,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `refund` | `voucher_id` | `()` | **none** |
 | `resolve_dispute` | `admin, voucher_id, refund_funder: bool` | `()` | `admin` |
 | `resolve_split` | `admin, voucher_id, to_provider: i128` | `()` | `admin` |
+| `resolve_stale_disputes` | `admin, voucher_ids: Vec<u64>` | `u32` | `admin` |
 | `set_attestation_cap` | `admin, cap: u32` | `()` | `admin` |
 | `set_dispute_window_bounds` | `admin, min: u64, max: u64` | `()` | `admin` |
 | `set_max_escrow_per_provider` | `admin, max: i128` | `()` | `admin` |
@@ -398,6 +399,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `refund` | none (permissionless) |
 | `resolve_dispute` | `admin` |
 | `resolve_split` | `admin` |
+| `resolve_stale_disputes` | `admin` |
 | `set_attestation_cap` | `admin` |
 | `set_dispute_window_bounds` | `admin` |
 | `set_max_escrow_per_provider` | `admin` |
@@ -474,6 +476,8 @@ rejects the voucher's own provider even if it holds that role.
 
 **`resolve_dispute`** — caller is admin; status is `Disputed`. Routes to funder or provider; no third destination exists.
 
+**`resolve_stale_disputes`** — caller is admin; `voucher_ids` must hold 1 to `MAX_BATCH_RESOLVE` (20) ids (`EmptyBatch` #52, `BatchTooLarge` #53). Every listed voucher must be `Disputed` and at or past `disputed_at + DISPUTE_RESOLUTION_SECS` (30 days), or the whole call reverts (`InvalidStatus`, `NotYetExpired`, `VoucherNotFound`). Each voucher is refunded to the funder under the default rule, emits its own `dispute_resolved` and `voucher_refunded` events, and releases its escrow. Returns how many vouchers were resolved.
+
 **`escrow_summary`** — a read-only solvency check returning `(open_escrow, token_balance)`. `open_escrow` is a running instance-storage total of every funded voucher that has not yet settled or refunded; it is increased by `create_voucher` and decreased by `settle`, `refund` and both outcomes of `resolve_dispute`, and by `reduce_amount` for the part that goes back to the funder. `token_balance` is the contract's real balance of the settlement token. The two are equal when the accounting is correct, so anyone can check the contract without scanning every voucher. No authorisation is required.
 
 ### Errors
@@ -504,6 +508,8 @@ rejects the voucher's own provider even if it holds that role.
 |  |  | 30 | `NoPresenceCommitment` |
 |  |  | 31 | `InvalidDisputeWindow` |
 |  |  | 35 | `AmountAboveMaxPrice` |
+|  |  | 52 | `EmptyBatch` |
+|  |  | 53 | `BatchTooLarge` |
 
 ### Events
 
