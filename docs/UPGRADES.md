@@ -22,6 +22,7 @@ This page is the reference. To carry out an upgrade, follow the [upgrade and mig
 ## 2. Storage Versioning & Post-Upgrade Migration
 
 - **StorageVersion Key**: Each upgradable contract stores its schema version in instance storage under `DataKey::StorageVersion`.
+- **Contract Info Key**: Every contract also stores `ContractInfo { version: u32, features: u64 }` in instance storage under the shared `ContractInfoKey::ContractInfo` key at initialisation. `contract_info()` returns the packed crate version (`major << 16 | minor << 8 | patch`) and a bitfield of enabled features. `migrate` rewrites it for the running build.
 - **Version Tracking**: `get_storage_version(env)` returns the current layout version (`0` if unset / unmigrated).
 - **Migration Hook (`migrate`)**:
   - Callable only by the admin (`admin.require_auth()`).

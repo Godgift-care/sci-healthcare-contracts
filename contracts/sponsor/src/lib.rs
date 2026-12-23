@@ -81,6 +81,15 @@ const VOUCHER_STATUS_FUNDED: u32 = 0;
 const VOUCHER_STATUS_SETTLED: u32 = 3;
 const VOUCHER_STATUS_REFUNDED: u32 = 5;
 
+/// Feature bit: pausing deposits and matches (`set_paused`).
+pub const FEATURE_PAUSE: u64 = 1 << 0;
+/// Feature bit: per-provider sponsorship caps.
+pub const FEATURE_PER_PROVIDER_CAP: u64 = 1 << 1;
+/// Feature bit: reconciling open matches against the voucher contract.
+pub const FEATURE_RECONCILE: u64 = 1 << 2;
+/// Features enabled in this build, stored in instance storage as a bitfield.
+pub const FEATURES: u64 = FEATURE_PAUSE | FEATURE_PER_PROVIDER_CAP | FEATURE_RECONCILE;
+
 #[contract]
 pub struct SponsorDesk;
 
@@ -113,6 +122,7 @@ impl SponsorDesk {
             },
         );
         extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Initialized { admin }.publish(&env);
         Ok(())
     }
@@ -527,6 +537,15 @@ impl SponsorDesk {
     /// comparing wasm hashes.
     pub fn version(env: Env) -> String {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Numeric contract version and the bitfield of enabled features.
+    ///
+    /// Written to instance storage when the desk is initialised. External
+    /// tools and the indexer read it to see which build and optional features
+    /// a deployment runs. No signature is required.
+    pub fn contract_info(env: Env) -> common::ContractInfo {
+        common::read_contract_info(&env, FEATURES)
     }
 
     // ----- internal -----

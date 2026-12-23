@@ -288,3 +288,14 @@ pub struct PresenceThresholdChanged {
     pub admin: Address,
     pub threshold: i128,
 }
+
+/// The admin changed the hold period between attestation and settlement.
+/// `delay` is the number of seconds added after `dispute_deadline` before
+/// `settle` may release funds; 0 means no extra hold.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SettlementDelayChanged {
+    #[topic]
+    pub admin: Address,
+    pub delay: u64,
+}

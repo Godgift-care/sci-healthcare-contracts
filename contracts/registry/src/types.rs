@@ -75,6 +75,19 @@ pub struct Provider {
     pub verification_warned_for: u64,
 }
 
+/// One provider entry in an admin `register_providers_batch` call.
+///
+/// Carries the same fields as `register_provider`, without requiring each
+/// owner's signature: the admin signs the whole batch.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderRegistration {
+    pub owner: Address,
+    pub name: String,
+    pub country: String,
+    pub category: ProviderCategory,
+}
+
 /// Category of a care provider in the registry.
 #[contracttype]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +267,8 @@ pub enum RegistryError {
     CategoryExists = 92,
     /// A verification expiry warning window must be positive.
     InvalidExpiryWarningWindow = 93,
+    /// A provider batch exceeded `MAX_PROVIDERS_PER_BATCH`.
+    BatchTooLarge = 94,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

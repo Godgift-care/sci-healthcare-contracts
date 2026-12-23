@@ -91,6 +91,24 @@ const RECEIPT_SYMBOL: &str = "SCIREC";
 /// carries no patient or beneficiary data.
 const RECEIPT_URI_BASE: &str = "https://receipts.sci.health/v1/receipt/";
 
+/// Feature bit: wallet-facing metadata (`name`, `symbol`, `receipt_uri`).
+pub const FEATURE_WALLET_METADATA: u64 = 1 << 1;
+/// Feature bit: per-provider receipt index and track record.
+pub const FEATURE_PROVIDER_TRACK_RECORD: u64 = 1 << 2;
+/// Feature bit: batch receipt reads (`get_receipts`).
+pub const FEATURE_BATCH_READ: u64 = 1 << 3;
+/// Feature bit: batch TTL bump (`bump`).
+pub const FEATURE_BATCH_BUMP: u64 = 1 << 4;
+/// Feature bit: protocol-wide receipt totals (`totals`).
+pub const FEATURE_PROTOCOL_TOTALS: u64 = 1 << 5;
+/// Features enabled in this build, stored in instance storage as a bitfield.
+pub const FEATURES: u64 = common::FEATURE_UPGRADE
+    | FEATURE_WALLET_METADATA
+    | FEATURE_PROVIDER_TRACK_RECORD
+    | FEATURE_BATCH_READ
+    | FEATURE_BATCH_BUMP
+    | FEATURE_PROTOCOL_TOTALS;
+
 /// A settled care episode.
 ///
 /// `beneficiary_ref` is an opaque 32-byte reference supplied by the client.
@@ -200,6 +218,7 @@ impl ReceiptBook {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Minter, &minter);
         common::extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Initialized { admin }.publish(&env);
         Ok(())
     }
@@ -625,6 +644,7 @@ impl ReceiptBook {
             .instance()
             .set(&DataKey::StorageVersion, &new_version);
         common::extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Ok(())
     }
 
@@ -634,6 +654,16 @@ impl ReceiptBook {
     /// comparing wasm hashes.
     pub fn version(env: Env) -> String {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Numeric contract version and the bitfield of enabled features.
+    ///
+    /// Written to instance storage when the receipt book is initialised and
+    /// refreshed by `migrate`. External tools and the indexer read it to see
+    /// which build and optional features a deployment runs. No signature is
+    /// required.
+    pub fn contract_info(env: Env) -> common::ContractInfo {
+        common::read_contract_info(&env, FEATURES)
     }
 
     fn require_admin(env: &Env, admin: &Address) -> Result<(), ReceiptError> {

@@ -46,11 +46,12 @@ export VOUCHER=$VOUCHER_CONTRACT_ID
 
 ## 1. Decide whether stored data changes
 
-Three version numbers are involved, and they mean different things:
+Four version numbers are involved, and they mean different things:
 
 | Number | Read it with | Changes when |
 | --- | --- | --- |
 | Crate version | `version()` | every release |
+| Contract version and features | `contract_info()` | every release, and when a feature bit is added |
 | Wasm hash | `stellar contract info hash` | any code change |
 | Storage version | `get_storage_version()` | the admin calls `migrate` |
 
@@ -71,9 +72,11 @@ git diff <running-tag> <new-tag> -- contracts/voucher/src/types.rs contracts/vou
 `cargo test --workspace stored_type_fixtures` fails if a stored value from the
 last release no longer decodes. Do not refresh the fixtures to make it pass.
 
-**What `migrate` does today.** It only adds one to the storage version. It does
-not change any other data, and calling it twice adds two. If the table says an
-entry must be rewritten, that code has to be in the release you are installing.
+**What `migrate` does today.** It adds one to the storage version and rewrites
+`contract_info()` with the running build's packed crate version and feature
+bitfield. It does not change any other data, and calling it twice adds two. If
+the table says an entry must be rewritten, that code has to be in the release
+you are installing.
 
 **Check:** you can name every stored type that changed, and point at the code
 that reads its old form.
@@ -150,7 +153,7 @@ Record the values to compare afterwards:
 
 ```bash
 call() { stellar contract invoke --network "$NETWORK" --source-account "$ADMIN" --id "$VOUCHER" -- "$@"; }
-snap() { for f in get_config next_voucher_id escrow_summary get_storage_version version; do echo "$f $(call $f)"; done; }
+snap() { for f in get_config next_voucher_id escrow_summary get_storage_version version contract_info; do echo "$f $(call $f)"; done; }
 snap > before.txt; cat before.txt
 ```
 
@@ -183,7 +186,8 @@ snap > after.txt; diff before.txt after.txt
 **Check:**
 
 - `get_storage_version` is one higher, if you ran `migrate`.
-- `version` is the new release.
+- `version` is the new release, and `contract_info` reports the same packed
+  version and the new feature bitfield.
 - `get_config` and `next_voucher_id` are unchanged. A higher id is fine if
   somebody funded a voucher in between.
 - The first number of `escrow_summary` is not above the second.
