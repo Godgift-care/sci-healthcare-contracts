@@ -70,6 +70,18 @@ pub struct VerificationExpirySet {
     pub expires_at: u64,
 }
 
+/// Fired when an active provider is deactivated (`Suspended` or `Retired`).
+/// Existing vouchers may still be claimed and settled until `grace_until`;
+/// after that the provider is treated as fully inactive.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeactivationGraceStarted {
+    #[topic]
+    pub provider: Address,
+    pub deactivated_at: u64,
+    pub grace_until: u64,
+}
+
 /// Fired by `check_verification_expiry` once per `expires_at` cycle, inside
 /// the configured warning window before a provider's verification lapses.
 #[contractevent]

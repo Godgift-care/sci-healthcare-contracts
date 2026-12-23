@@ -15,7 +15,7 @@
 //! contract documents is archived early, and a handover that skips the
 //! acceptance step strands a role on an address nobody controls.
 
-use soroban_sdk::{contractevent, Address, BytesN, Env, IntoVal, Val};
+use soroban_sdk::{contractevent, Address, BytesN, Env, IntoVal, Symbol, Val};
 
 // ----- shared events -----
 
@@ -69,6 +69,47 @@ pub const ATTESTATIONS_TTL: u32 = 2 * DAY_IN_LEDGERS;
 pub enum CommonError {
     NotAuthorized,
     NoPendingAdmin,
+    /// A state-mutating entry point was entered again before the outer
+    /// invocation finished, typically through a malicious token or contract
+    /// callback. The nested call is refused.
+    Reentrant,
+}
+
+/// Instance-storage key of the re-entrancy lock. Each contract has its own
+/// storage namespace, so one shared key never collides across contracts.
+fn reentrancy_key(env: &Env) -> Symbol {
+    Symbol::new(env, "reentrancy_lock")
+}
+
+/// Holds the per-contract re-entrancy lock for as long as the guard lives.
+///
+/// The lock is set in instance storage on entry and removed on drop, so every
+/// state-mutating entry point of a contract rejects a nested call from a
+/// token or other contract it invokes. On an error the host reverts the whole
+/// invocation, lock included.
+pub struct ReentrancyGuard<'a> {
+    env: &'a Env,
+}
+
+impl Drop for ReentrancyGuard<'_> {
+    fn drop(&mut self) {
+        self.env
+            .storage()
+            .instance()
+            .remove(&reentrancy_key(self.env));
+    }
+}
+
+/// Acquires the contract's re-entrancy lock, or fails with `Reentrant` when
+/// the entry point is already running.
+pub fn enter(env: &Env) -> Result<ReentrancyGuard<'_>, CommonError> {
+    let key = reentrancy_key(env);
+    let held: bool = env.storage().instance().get(&key).unwrap_or(false);
+    if held {
+        return Err(CommonError::Reentrant);
+    }
+    env.storage().instance().set(&key, &true);
+    Ok(ReentrancyGuard { env })
 }
 
 /// Pushes the contract instance (config, admin, counters) back out to 30 days.
@@ -167,6 +208,33 @@ pub fn page_bounds(start: u32, limit: u32, total: u32, max: u32) -> Option<(u32,
     }
     let end = start.saturating_add(clamped).min(total);
     Some((start, end))
+}
+
+#[cfg(test)]
+mod reentrancy_tests {
+    use super::*;
+
+    #[soroban_sdk::contract]
+    pub struct GuardProbe;
+
+    #[soroban_sdk::contractimpl]
+    impl GuardProbe {
+        pub fn probe(env: Env) -> u32 {
+            let guard = enter(&env).expect("first entry acquires the lock");
+            let nested_rejected = matches!(enter(&env), Err(CommonError::Reentrant)) as u32;
+            drop(guard);
+            let released = enter(&env).is_ok() as u32;
+            nested_rejected * 10 + released
+        }
+    }
+
+    #[test]
+    fn enter_rejects_a_nested_entry_and_releases_on_drop() {
+        let env = Env::default();
+        let address = env.register(GuardProbe, ());
+        let result = GuardProbeClient::new(&env, &address).probe();
+        assert_eq!(result, 11, "nested entry rejected, lock released on drop");
+    }
 }
 
 #[cfg(test)]

@@ -56,6 +56,19 @@ pub struct VoucherDeclined {
     pub amount: i128,
 }
 
+/// Fired when a voucher is claimed while its provider is deactivated but
+/// still inside the deactivation grace period. The claim succeeds, and this
+/// warning tells indexers and funders that the provider is not currently
+/// active.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherRedeemedInGrace {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub grace_until: u64,
+}
+
 /// A provider gave up a claim on a voucher whose patient never attended,
 /// returning it to `Funded` so it can be reclaimed or refunded.
 #[contractevent]

@@ -500,23 +500,30 @@ fn cannot_fund_a_retired_clinic() {
 }
 
 #[test]
-fn funded_voucher_of_a_retired_clinic_refunds_immediately() {
-    // The clinic closed after the voucher was funded. Retirement stops new
-    // money in; the money already escrowed goes back to the funder straight
-    // away rather than at expiry.
+fn funded_voucher_of_a_retired_clinic_refunds_after_grace() {
+    // The clinic closed after the voucher was funded. Existing vouchers keep
+    // a grace period in which the clinic can still claim and settle; after
+    // it ends the funder gets the money back without waiting for expiry.
     let f = setup();
     let before = f.token.balance(&f.funder);
     let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
     let expires_at = f.voucher.get_voucher(&id).expires_at;
 
     f.registry.retire(&f.provider, &REASON_CLOSED);
-    assert!(f.env.ledger().timestamp() < expires_at);
-
+    assert!(deactivated_at < expires_at);
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
     assert_eq!(
-        f.voucher.refundable_at(&id),
-        f.env.ledger().timestamp(),
-        "a retired clinic's funder should not wait for expiry"
+        f.registry.deactivation_grace_until(&f.provider),
+        grace_until
     );
+    assert_eq!(f.voucher.refundable_at(&id), grace_until);
+    assert_eq!(
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::NotYetExpired))
+    );
+
+    f.env.ledger().with_mut(|li| li.timestamp = grace_until);
     f.voucher.refund(&id);
 
     assert_eq!(f.token.balance(&f.funder), before);
@@ -1575,15 +1582,19 @@ fn cannot_claim_expired_voucher() {
 }
 
 #[test]
-fn suspended_provider_cannot_claim() {
+fn suspended_provider_cannot_claim_after_grace() {
     let f = setup();
     let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
     f.registry.set_provider_status(
         &f.admin,
         &f.provider,
         &ProviderStatus::Suspended,
         &REASON_VERIFIED,
     );
+    f.env.ledger().with_mut(|li| {
+        li.timestamp = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+    });
 
     let err = f
         .voucher
@@ -1900,12 +1911,14 @@ fn active_clinic_funded_voucher_still_requires_expiry() {
 }
 
 #[test]
-fn funded_voucher_of_suspended_clinic_refunds_immediately() {
-    // A suspended clinic cannot serve a funded voucher, so the funder must
-    // not wait until expiry to get the money back.
+fn funded_voucher_of_suspended_clinic_refunds_after_grace() {
+    // A suspended clinic has a grace period in which existing vouchers can
+    // still be redeemed. After it ends the funder gets the money back
+    // without waiting for expiry.
     let f = setup();
     let before = f.token.balance(&f.funder);
     let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
     let expires_at = f.voucher.get_voucher(&id).expires_at;
 
     f.registry.set_provider_status(
@@ -1914,14 +1927,15 @@ fn funded_voucher_of_suspended_clinic_refunds_immediately() {
         &ProviderStatus::Suspended,
         &REASON_VERIFIED,
     );
-    assert!(f.env.ledger().timestamp() < expires_at);
-
+    assert!(deactivated_at < expires_at);
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+    assert_eq!(f.voucher.refundable_at(&id), grace_until);
     assert_eq!(
-        f.voucher.refundable_at(&id),
-        f.env.ledger().timestamp(),
-        "a suspended clinic's funder should not wait for expiry"
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::NotYetExpired))
     );
 
+    f.env.ledger().with_mut(|li| li.timestamp = grace_until);
     f.voucher.refund(&id);
 
     // Full refund, no fee, and the provider gets nothing.
@@ -1929,6 +1943,50 @@ fn funded_voucher_of_suspended_clinic_refunds_immediately() {
     assert_eq!(f.token.balance(&f.provider), 0);
     assert_eq!(f.token.balance(&f.fee_account), 0);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+}
+
+#[test]
+fn suspended_clinic_can_still_claim_inside_the_grace_period() {
+    let f = setup();
+    let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
+    f.registry.set_provider_status(
+        &f.admin,
+        &f.provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+
+    f.voucher.claim(&f.provider, &id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
+
+    // The same voucher still attests and settles, so care can be paid for.
+    let _ = grace_until;
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+}
+
+#[test]
+fn suspended_clinic_cannot_claim_after_the_grace_period() {
+    let f = setup();
+    let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
+    f.registry.set_provider_status(
+        &f.admin,
+        &f.provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+    f.env.ledger().with_mut(|li| li.timestamp = grace_until);
+
+    assert_eq!(
+        f.voucher.try_claim(&f.provider, &id),
+        Err(Ok(VoucherError::ProviderNotActive))
+    );
 }
 
 #[test]

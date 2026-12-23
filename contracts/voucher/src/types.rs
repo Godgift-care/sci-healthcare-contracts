@@ -272,6 +272,9 @@ pub enum VoucherError {
     InvalidCoFunderAmount = 50,
     /// The co-funder is the same address as the funder, or the provider.
     InvalidCoFunder = 51,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    Reentrant = 52,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
@@ -293,6 +296,7 @@ impl From<sci_common::CommonError> for VoucherError {
         match error {
             sci_common::CommonError::NotAuthorized => VoucherError::NotAuthorized,
             sci_common::CommonError::NoPendingAdmin => VoucherError::NoPendingAdmin,
+            sci_common::CommonError::Reentrant => VoucherError::Reentrant,
         }
     }
 }
@@ -311,5 +315,11 @@ mod error_conversion_tests {
     fn no_pending_admin_maps() {
         let err: VoucherError = sci_common::CommonError::NoPendingAdmin.into();
         assert_eq!(err, VoucherError::NoPendingAdmin);
+    }
+
+    #[test]
+    fn reentrant_maps() {
+        let err: VoucherError = sci_common::CommonError::Reentrant.into();
+        assert_eq!(err, VoucherError::Reentrant);
     }
 }

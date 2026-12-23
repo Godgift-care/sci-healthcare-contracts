@@ -155,6 +155,7 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        cap_per_country: 0,
     }
 }
 
@@ -225,6 +226,7 @@ fn rules_are_stored_and_read_back() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        cap_per_country: 0,
     };
     f.desk.set_rules(&f.sponsor, &rules);
 
@@ -704,6 +706,84 @@ fn too_many_open_matches_are_refused() {
     );
 }
 
+// ----- exposure caps -----
+
+#[test]
+fn the_per_provider_cap_limits_total_matches_to_one_clinic() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.cap_per_provider = CONSULT_PRICE + CONSULT_PRICE / 2;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let first = fund(&f);
+    f.desk.match_voucher(&f.sponsor, &first);
+    assert_eq!(
+        f.desk.get_exposure(&f.sponsor, &f.provider),
+        (CONSULT_PRICE, CONSULT_PRICE)
+    );
+
+    let second = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &second),
+        Err(Ok(SponsorError::CapExceeded))
+    );
+}
+
+#[test]
+fn the_per_country_cap_limits_total_matches_in_one_country() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.cap_per_country = CONSULT_PRICE + CONSULT_PRICE / 2;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let first = fund(&f);
+    f.desk.match_voucher(&f.sponsor, &first);
+
+    // A second clinic in the same country is still under the clinic cap but
+    // takes the country above its cap.
+    let other = Address::generate(&f.env);
+    f.registry.register_provider(
+        &other,
+        &String::from_str(&f.env, "Second Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.registry
+        .set_provider_status(&f.admin, &other, &ProviderStatus::Active, &REASON_VERIFIED);
+    f.registry.upsert_service(
+        &other,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
+    );
+    let second = f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &other,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &(START_TIME + 30 * DAY),
+    );
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &second),
+        Err(Ok(SponsorError::CountryCapExceeded))
+    );
+    assert_eq!(f.desk.get_exposure(&f.sponsor, &other), (0, CONSULT_PRICE));
+}
+
+#[test]
+fn rules_reject_a_negative_country_cap() {
+    let f = setup();
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.cap_per_country = -1;
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+}
+
 // ----- withdrawal -----
 
 #[test]
@@ -771,10 +851,12 @@ fn a_refunded_match_gives_the_budget_back() {
 
     // The books are only up to date once they are reconciled.
     f.desk.reconcile_sponsor(&f.sponsor);
-    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET + CONSULT_PRICE);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET);
     let account = f.desk.get_sponsor(&f.sponsor);
     assert_eq!(account.refunded, CONSULT_PRICE);
+    assert_eq!(account.committed, CONSULT_PRICE);
     assert!(account.open_matches.is_empty());
+    assert_eq!(f.desk.get_exposure(&f.sponsor, &f.provider), (0, 0));
 }
 
 #[test]
@@ -1052,6 +1134,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
+        function: "get_exposure",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "get_match_of",
         auth: Auth::Free("none (view)"),
     },
@@ -1156,6 +1242,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "get_match" => {
             desk.get_match(&1);
+        }
+        "get_exposure" => {
+            desk.get_exposure(&f.f.sponsor, &f.f.provider);
         }
         "get_match_of" => {
             desk.get_match_of(&1);
@@ -1530,6 +1619,8 @@ fn rules_set_event_snapshot() {
             "min_voucher_age_secs",
             "starts_at",
             "ends_at",
+            "cap_per_provider",
+            "cap_per_country",
         ],
     );
     assert_eq!(field_u32(&e, "match_bps"), ONE_FOR_ONE);
@@ -2106,6 +2197,7 @@ fn stored_type_fixtures_decode_against_current_code() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        cap_per_country: 0,
     };
 
     check_stored_type(
@@ -2146,6 +2238,7 @@ fn stored_type_fixtures_decode_against_current_code() {
                 },
             ],
             committed_per_provider: Vec::new(&env),
+            committed_per_country: Vec::new(&env),
         },
     );
     check_stored_type(

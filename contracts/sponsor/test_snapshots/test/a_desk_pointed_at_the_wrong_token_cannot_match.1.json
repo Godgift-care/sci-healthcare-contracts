@@ -314,6 +314,14 @@
                   "map": [
                     {
                       "key": {
+                        "symbol": "cap_per_country"
+                      },
+                      "val": {
+                        "i128": "0"
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "cap_per_provider"
                       },
                       "val": {
@@ -1736,6 +1744,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "committed_per_country"
+                    },
+                    "val": {
+                      "vec": []
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "committed_per_provider"
                     },
                     "val": {
@@ -1772,6 +1788,14 @@
                     },
                     "val": {
                       "map": [
+                        {
+                          "key": {
+                            "symbol": "cap_per_country"
+                          },
+                          "val": {
+                            "i128": "0"
+                          }
+                        },
                         {
                           "key": {
                             "symbol": "cap_per_provider"

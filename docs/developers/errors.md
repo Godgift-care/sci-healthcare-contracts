@@ -51,6 +51,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
 | 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
+| 94 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## voucher
 
@@ -106,6 +107,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 49 | `CoFunderAlreadySet` | `add_co_funder` was called on a voucher that already has one. | Only one co-funder is supported per voucher. |
 | 50 | `InvalidCoFunderAmount` | A co-funder contribution was zero or negative. | Pass a positive contribution. |
 | 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
+| 52 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## receipt
 
@@ -124,6 +126,7 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
 | 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
+| 12 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## faucet (testnet only)
 
@@ -139,6 +142,7 @@ Source: `FaucetError` in `contracts/faucet/src/lib.rs`.
 | 6 | `DailyCapReached` | Today's minting cap across all addresses is used up. | Try again tomorrow (UTC). |
 | 7 | `Paused` | The faucet is paused. | Wait for the admin to unpause it. |
 | 8 | `LifetimeCapReached` | This address has received its lifetime allowance. | Use another testnet account. |
+| 9 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## sponsor
 
@@ -173,3 +177,5 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
 | 26 | `CapExceeded` | The sponsor has exceeded the per-provider cap set in its rules. | Wait for matches to settle, or raise `cap_per_provider`. |
 | 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
+| 28 | `CountryCapExceeded` | The match would exceed the sponsor's per-country cap. | Wait for matches in that country to settle, or raise `cap_per_country`. |
+| 29 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
