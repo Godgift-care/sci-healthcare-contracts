@@ -4,6 +4,7 @@ use std::string::ToString;
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
+    token::{self},
     Address, BytesN, Env, String, Vec,
 };
 
@@ -583,7 +584,7 @@ fn schedule_rejects_bad_input() {
         &f.admin,
         &provider,
         &ProviderStatus::Suspended,
-        &REASON_VERIFIED,
+        &REASON_SUSPENDED_WHILE_TESTING,
     );
     let err = f
         .client
@@ -633,7 +634,7 @@ fn suspended_provider_cannot_reprice() {
         &f.admin,
         &provider,
         &ProviderStatus::Suspended,
-        &REASON_VERIFIED,
+        &REASON_SUSPENDED_WHILE_TESTING,
     );
 
     let err = f
@@ -1258,6 +1259,133 @@ fn non_admin_cannot_add_attester() {
 }
 
 #[test]
+fn verifier_lifecycle() {
+    let f = setup();
+    let verifier = Address::generate(&f.env);
+    assert!(!f.client.is_verifier(&verifier));
+
+    f.client.add_verifier(&f.admin, &verifier);
+    assert!(f.client.is_verifier(&verifier));
+
+    f.client.remove_verifier(&f.admin, &verifier);
+    assert!(!f.client.is_verifier(&verifier));
+}
+
+#[test]
+fn non_admin_cannot_add_or_remove_verifier() {
+    let f = setup();
+    let impostor = Address::generate(&f.env);
+    let verifier = Address::generate(&f.env);
+
+    let err = f
+        .client
+        .try_add_verifier(&impostor, &verifier)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+
+    f.client.add_verifier(&f.admin, &verifier);
+    let err = f
+        .client
+        .try_remove_verifier(&impostor, &verifier)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+}
+
+#[test]
+fn verifier_can_change_provider_status_and_role_boundaries() {
+    let f = setup();
+    let verifier = Address::generate(&f.env);
+    f.client.add_verifier(&f.admin, &verifier);
+
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Verifier Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+
+    // Verifier activates provider
+    f.client.set_provider_status(
+        &verifier,
+        &provider,
+        &ProviderStatus::Active,
+        &REASON_VERIFIED,
+    );
+    assert!(f.client.is_active_provider(&provider));
+
+    // Verifier suspends provider
+    f.client.set_provider_status(
+        &verifier,
+        &provider,
+        &ProviderStatus::Suspended,
+        &REASON_SUSPENDED_WHILE_TESTING,
+    );
+    assert!(!f.client.is_active_provider(&provider));
+
+    // Verifier cannot add or remove attesters
+    let other = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_add_attester(&verifier, &other)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+    let err = f
+        .client
+        .try_remove_attester(&verifier, &other)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+
+    // Verifier cannot add or remove verifiers
+    let err = f
+        .client
+        .try_add_verifier(&verifier, &other)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+    let err = f
+        .client
+        .try_remove_verifier(&verifier, &other)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+
+    // Verifier cannot propose admin
+    let err = f
+        .client
+        .try_propose_admin(&verifier, &other)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+
+    // Removed verifier loses access to change status
+    f.client.remove_verifier(&f.admin, &verifier);
+    let err = f
+        .client
+        .try_set_provider_status(
+            &verifier,
+            &provider,
+            &ProviderStatus::Active,
+            &REASON_VERIFIED,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+}
+
+#[test]
 fn admin_can_be_transferred() {
     let f = setup();
     let new_admin = Address::generate(&f.env);
@@ -1409,6 +1537,19 @@ impl AuthFixture {
             new_admin,
         }
     }
+}
+
+/// Enables registration deposits payable in a freshly minted test asset and
+/// funds `owner` with exactly `amount`, so the deposit-taking path in
+/// `register_provider` can run under test. The admin doubles as the rejection
+/// fee account.
+#[allow(dead_code)]
+fn configure_deposit(f: &Fixture, owner: &Address, amount: i128) {
+    let sac = f.env.register_stellar_asset_contract_v2(f.admin.clone());
+    let token_addr = sac.address();
+    token::StellarAssetClient::new(&f.env, &token_addr).mint(owner, &amount);
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &amount, &f.admin);
 }
 
 /// How the docs name a signer, and where the fixture keeps that address.
@@ -1733,6 +1874,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "list_providers" => {
             client.list_providers(&0u32, &10u32);
         }
+        "list_attesters" => {
+            client.list_attesters(&0u32, &10u32);
+        }
         "provider_counts" => {
             client.provider_counts();
         }
@@ -1762,9 +1906,6 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "is_attester" => {
             client.is_attester(&f.provider);
-        }
-        "list_attesters" => {
-            client.list_attesters(&0u32, &10u32);
         }
         "version" => {
             client.version();
@@ -2592,6 +2733,145 @@ fn country_codes_need_two_uppercase_ascii_letters() {
     }
 }
 
+// ----- service categories -----
+
+#[test]
+fn category_gate_off_allows_any_code() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    f.client.upsert_service(
+        &provider,
+        &999u32,
+        &String::from_str(&f.env, "Any"),
+        &100i128,
+    );
+}
+
+#[test]
+fn category_gate_on_rejects_unknown_category() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    f.client.set_category_gate(&f.admin, &true);
+
+    let err = f
+        .client
+        .try_upsert_service(
+            &provider,
+            &999u32,
+            &String::from_str(&f.env, "Any"),
+            &100i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::UnknownCategory);
+}
+
+#[test]
+fn category_gate_on_accepts_active_category() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    f.client
+        .add_category(&f.admin, &1u32, &String::from_str(&f.env, "Consultation"));
+    f.client.set_category_gate(&f.admin, &true);
+
+    f.client.upsert_service(
+        &provider,
+        &1u32,
+        &String::from_str(&f.env, "GP visit"),
+        &100i128,
+    );
+    assert!(f.client.is_category_active(&1u32));
+}
+
+#[test]
+fn deprecated_category_blocks_new_services() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    f.client
+        .add_category(&f.admin, &1u32, &String::from_str(&f.env, "Consultation"));
+    f.client.deprecate_category(&f.admin, &1u32);
+    f.client.set_category_gate(&f.admin, &true);
+
+    let err = f
+        .client
+        .try_upsert_service(
+            &provider,
+            &1u32,
+            &String::from_str(&f.env, "GP visit"),
+            &100i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::CategoryDeprecated);
+    assert!(!f.client.is_category_active(&1u32));
+}
+
+#[test]
+fn existing_service_unaffected_after_deprecation() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let label = String::from_str(&f.env, "GP visit");
+    f.client
+        .add_category(&f.admin, &1u32, &String::from_str(&f.env, "Consultation"));
+    f.client.set_category_gate(&f.admin, &true);
+    f.client.upsert_service(&provider, &1u32, &label, &100i128);
+
+    f.client.deprecate_category(&f.admin, &1u32);
+
+    // A price cut on the already-listed service still works.
+    f.client.upsert_service(&provider, &1u32, &label, &90i128);
+    assert_eq!(f.client.get_service_price(&provider, &1u32), 90i128);
+}
+
+#[test]
+fn empty_category_label_rejected() {
+    let f = setup();
+    let err = f
+        .client
+        .try_add_category(&f.admin, &1u32, &String::from_str(&f.env, ""))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::EmptyName);
+}
+
+#[test]
+fn duplicate_category_rejected() {
+    let f = setup();
+    f.client
+        .add_category(&f.admin, &1u32, &String::from_str(&f.env, "Consultation"));
+    let err = f
+        .client
+        .try_add_category(&f.admin, &1u32, &String::from_str(&f.env, "Again"))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::CategoryExists);
+}
+
+#[test]
+fn deprecating_unknown_category_fails() {
+    let f = setup();
+    let err = f
+        .client
+        .try_deprecate_category(&f.admin, &7u32)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::UnknownCategory);
+}
+
+#[test]
+fn non_admin_cannot_manage_categories() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let label = String::from_str(&f.env, "Consultation");
+    assert!(f.client.try_add_category(&stranger, &1u32, &label).is_err());
+    assert!(f.client.try_set_category_gate(&stranger, &true).is_err());
+}
+
 // ----- status transitions -----
 //
 // Only four transitions carry real information; every other pair of states
@@ -3168,6 +3448,8 @@ fn stored_type_fixtures_decode_against_current_code() {
             reason_code: REASON_VERIFIED,
             category: ProviderCategory::Clinic,
             verification_evidence: None,
+            verification_expires_at: 0,
+            verification_warned_for: 0,
         },
     );
     check_stored_type(

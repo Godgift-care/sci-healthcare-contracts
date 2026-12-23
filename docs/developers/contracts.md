@@ -232,6 +232,8 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
+| `verification_expiry_set` | `provider` | `expires_at` |
+| `verification_expiring_soon` | `provider` | `expires_at`, `now` |
 | `service_upserted` | `provider`, `code` | `label`, `price` |
 | `service_removed` | `provider` | `code` |
 | `service_price_scheduled` | `provider`, `code` | `price`, `effective_at` |
@@ -239,6 +241,8 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `attester_added` | `attester` | — |
 | `capacity_changed` | `provider` | `max_outstanding` |
 | `attester_removed` | `attester` | — |
+| `verifier_added` | `verifier` | — |
+| `verifier_removed` | `verifier` | — |
 
 `admin_proposed` and `admin_changed` are defined once in `sci-common` and emitted by every contract that uses the two-step admin handover. See the [shared events](#shared-events-sci-common) table below.
 

@@ -45,6 +45,8 @@ mod types;
 #[cfg(test)]
 mod economics_test;
 #[cfg(test)]
+mod invariant_test;
+#[cfg(test)]
 mod test;
 
 use sci_common as common;
@@ -52,16 +54,18 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
-    DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
+    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
+    DisputeResolved, DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
     PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherContributed, VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherMemoSet,
-    VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSeriesCreated,
+    VoucherCoFunded, VoucherContributed, VoucherCreated, VoucherDeclined, VoucherDisputed,
+    VoucherMemoSet, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSeriesCreated,
     VoucherSeriesIssued, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
-    Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherSeries, VoucherStatus,
+    is_valid_outcome_code, Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions,
+    VoucherSeries, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED, OUTCOME_TREATED,
+    OUTCOME_UNSPECIFIED,
 };
 
 use storage::{
@@ -568,6 +572,107 @@ impl VoucherEscrow {
         read_voucher_series(&env, voucher_id)
     }
 
+    /// Lets a second funder top up an unclaimed voucher, recording the
+    /// contribution as a distinct share. Only one co-funder is supported per
+    /// voucher; a second call fails with `CoFunderAlreadySet`.
+    ///
+    /// Raises the voucher's `amount` by `contribution`, subject to the same
+    /// per-voucher ceiling (`AmountAboveMaxPrice`, `AmountExceedsMax`) and
+    /// per-clinic escrow cap (`EscrowCapReached`) a single funder would hit
+    /// funding that much outright, since the clinic is paid the combined
+    /// total at settlement either way.
+    ///
+    /// On refund the co-funder gets `contribution` back and the original
+    /// funder the rest; on settlement the clinic is paid against the full,
+    /// combined amount as always.
+    pub fn add_co_funder(
+        env: Env,
+        co_funder: Address,
+        voucher_id: u64,
+        contribution: i128,
+    ) -> Result<(), VoucherError> {
+        co_funder.require_auth();
+
+        if contribution <= 0 {
+            return Err(VoucherError::InvalidCoFunderAmount);
+        }
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.status != VoucherStatus::Funded {
+            return Err(VoucherError::InvalidStatus);
+        }
+        if voucher.co_funder.is_some() {
+            return Err(VoucherError::CoFunderAlreadySet);
+        }
+        if co_funder == voucher.funder || co_funder == voucher.provider {
+            return Err(VoucherError::InvalidCoFunder);
+        }
+
+        let config = read_config(&env)?;
+        let new_amount = voucher
+            .amount
+            .checked_add(contribution)
+            .ok_or(VoucherError::MathOverflow)?;
+        if new_amount > config.max_amount {
+            return Err(VoucherError::AmountExceedsMax);
+        }
+
+        let registry = RegistryClient::new(&env, &config.registry);
+        let price = registry.get_service_price(&voucher.provider, &voucher.service_code);
+        if price > 0 {
+            let max_amount = price
+                .checked_mul(i128::from(MAX_OVERPAY_BPS))
+                .and_then(|overpayment| price.checked_add(overpayment / BPS_DENOMINATOR))
+                .ok_or(VoucherError::MathOverflow)?;
+            if new_amount > max_amount {
+                return Err(VoucherError::AmountAboveMaxPrice);
+            }
+        }
+
+        let exposure = read_exposure(&env, &voucher.provider);
+        let escrowed = exposure
+            .value
+            .checked_add(contribution)
+            .ok_or(VoucherError::MathOverflow)?;
+        let escrow_cap = read_escrow_cap(&env);
+        if escrow_cap > 0 && escrowed > escrow_cap {
+            return Err(VoucherError::EscrowCapReached);
+        }
+
+        let token_client = token::Client::new(&env, &config.token);
+        Self::receive(&env, &token_client, &co_funder, contribution)?;
+        increase_open_escrow(&env, contribution)?;
+        write_exposure(
+            &env,
+            &voucher.provider,
+            &Exposure {
+                vouchers: exposure.vouchers,
+                value: escrowed,
+            },
+        );
+
+        let mut contributions = read_contributions(&env, voucher_id);
+        if contributions.is_empty() {
+            contributions.push_back((voucher.funder.clone(), voucher.amount));
+        }
+        contributions.push_back((co_funder.clone(), contribution));
+        write_contributions(&env, voucher_id, &contributions);
+
+        voucher.amount = new_amount;
+        voucher.co_funder = Some(co_funder.clone());
+        voucher.co_funder_share = contribution;
+        write_voucher(&env, &mut voucher);
+
+        VoucherCoFunded {
+            co_funder,
+            voucher_id,
+            amount: contribution,
+            total_amount: new_amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Redirects a funded voucher to another active clinic offering the same
     /// service for no more than the escrowed amount.
     pub fn redirect(
@@ -841,6 +946,28 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Sets the value above which a voucher must carry a presence commitment.
+    ///
+    /// `threshold` must not be negative (`InvalidPresenceThreshold`), and `0`
+    /// disables the protocol-level requirement. Vouchers already funded are
+    /// unaffected; the check applies when a voucher is created.
+    pub fn set_presence_threshold(
+        env: Env,
+        admin: Address,
+        threshold: i128,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if threshold < 0 {
+            return Err(VoucherError::InvalidPresenceThreshold);
+        }
+
+        write_presence_threshold(&env, threshold);
+        extend_instance(&env);
+        PresenceThresholdChanged { admin, threshold }.publish(&env);
+        Ok(())
+    }
+
     /// Attests that the service was delivered, opening the dispute window.
     ///
     /// Only a registry attester may call this — deliberately *not* the
@@ -850,6 +977,32 @@ impl VoucherEscrow {
     /// Each attester may attest at most the attestation cap per UTC day
     /// (`AttestationCapReached` beyond it); the counter resets at midnight.
     pub fn attest(env: Env, attester: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        Self::attest_inner(env, attester, voucher_id, types::OUTCOME_UNSPECIFIED)
+    }
+
+    /// Attests like `attest`, additionally recording a bounded clinical
+    /// outcome code (`OUTCOME_TREATED`, `OUTCOME_REFERRED` or
+    /// `OUTCOME_NO_SHOW`) for off-chain reporting. The code is validated
+    /// against that allowed set and carried on both the voucher and the
+    /// `VoucherAttested` event.
+    pub fn attest_with_outcome(
+        env: Env,
+        attester: Address,
+        voucher_id: u64,
+        outcome_code: u32,
+    ) -> Result<(), VoucherError> {
+        if !types::is_valid_outcome_code(outcome_code) {
+            return Err(VoucherError::InvalidOutcomeCode);
+        }
+        Self::attest_inner(env, attester, voucher_id, outcome_code)
+    }
+
+    fn attest_inner(
+        env: Env,
+        attester: Address,
+        voucher_id: u64,
+        outcome_code: u32,
+    ) -> Result<(), VoucherError> {
         attester.require_auth();
 
         let config = read_config(&env)?;
@@ -881,6 +1034,7 @@ impl VoucherEscrow {
         voucher.status = VoucherStatus::Attested;
         voucher.attested_at = now;
         voucher.attester = Some(attester.clone());
+        voucher.outcome_code = outcome_code;
         let window = read_options(&env, voucher_id)
             .dispute_window
             .unwrap_or(config.dispute_window);
@@ -895,6 +1049,7 @@ impl VoucherEscrow {
             service_code: voucher.service_code,
             amount: voucher.amount,
             remaining_today: cap - attested_today,
+            outcome_code,
         }
         .publish(&env);
         Ok(())
@@ -1162,25 +1317,6 @@ impl VoucherEscrow {
         write_attestation_cap(&env, cap);
         extend_instance(&env);
         AttestationCapChanged { admin, cap }.publish(&env);
-        Ok(())
-    }
-
-    /// Sets the value above which a voucher must carry a presence commitment.
-    /// `0` means no protocol-level requirement.
-    pub fn set_presence_threshold(
-        env: Env,
-        admin: Address,
-        threshold: i128,
-    ) -> Result<(), VoucherError> {
-        let config = read_config(&env)?;
-        common::require_admin(&config.admin, &admin)?;
-        if threshold < 0 {
-            return Err(VoucherError::InvalidPresenceThreshold);
-        }
-
-        write_presence_threshold(&env, threshold);
-        extend_instance(&env);
-        PresenceThresholdChanged { admin, threshold }.publish(&env);
         Ok(())
     }
 
@@ -1600,6 +1736,9 @@ impl VoucherEscrow {
             updated_ledger: env.ledger().sequence(),
             response_code: 0,
             memo: options.memo.clone(),
+            outcome_code: types::OUTCOME_UNSPECIFIED,
+            co_funder: None,
+            co_funder_share: 0,
         };
         write_voucher(env, &mut voucher);
         write_options(env, id, &options);
@@ -1993,13 +2132,25 @@ impl VoucherEscrow {
         decrease_open_escrow(env, voucher.amount)?;
         Self::release_exposure(env, voucher);
 
+        let co_funder_share = voucher.co_funder_share;
+        let funder_share = voucher.amount - co_funder_share;
         VoucherRefunded {
             funder: voucher.funder.clone(),
             voucher_id: voucher.id,
-            amount: voucher.amount,
+            amount: funder_share,
             service_code: voucher.service_code,
         }
         .publish(env);
+        if let Some(co_funder) = &voucher.co_funder {
+            if co_funder_share > 0 {
+                CoFunderRefunded {
+                    co_funder: co_funder.clone(),
+                    voucher_id: voucher.id,
+                    amount: co_funder_share,
+                }
+                .publish(env);
+            }
+        }
         Ok(())
     }
 }

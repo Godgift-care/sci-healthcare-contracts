@@ -29,6 +29,19 @@ pub(crate) fn read_pending_admin(env: &Env) -> Option<Address> {
     common::read_pending_admin(env, &DataKey::PendingAdmin)
 }
 
+pub(crate) fn read_expiry_warning_window(env: &Env, default: u64) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ExpiryWarningWindow)
+        .unwrap_or(default)
+}
+
+pub(crate) fn write_expiry_warning_window(env: &Env, window: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ExpiryWarningWindow, &window);
+}
+
 pub(crate) fn read_provider(env: &Env, addr: &Address) -> Result<Provider, RegistryError> {
     let key = DataKey::Provider(addr.clone());
     let provider: Provider = env
@@ -117,6 +130,23 @@ pub(crate) fn write_capacity(env: &Env, addr: &Address, capacity: u32) {
 
 pub(crate) fn write_attester(env: &Env, addr: &Address, enabled: bool) {
     let key = DataKey::Attester(addr.clone());
+    env.storage().persistent().set(&key, &enabled);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn read_verifier(env: &Env, addr: &Address) -> bool {
+    let key = DataKey::Verifier(addr.clone());
+    match env.storage().persistent().get::<_, bool>(&key) {
+        Some(enabled) => {
+            common::extend_persistent(env, &key);
+            enabled
+        }
+        None => false,
+    }
+}
+
+pub(crate) fn write_verifier(env: &Env, addr: &Address, enabled: bool) {
+    let key = DataKey::Verifier(addr.clone());
     env.storage().persistent().set(&key, &enabled);
     common::extend_persistent(env, &key);
 }

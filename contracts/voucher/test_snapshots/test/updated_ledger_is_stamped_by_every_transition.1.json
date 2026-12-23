@@ -1351,6 +1351,22 @@
                       "symbol": "verification_evidence"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_expires_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_warned_for"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }
@@ -1441,6 +1457,22 @@
                       "symbol": "verification_evidence"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_expires_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_warned_for"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }
@@ -1997,15 +2029,22 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
-                    "u64": "1700000000"
+                    "u32": 6
                   },
                   {
-                    "u32": 6
+                    "u64": "1700000000"
                   },
                   {
                     "u32": 0
                   },
-                  "void"
+                  "void",
+                  {
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
+                  }
                 ]
               }
             }
@@ -2069,15 +2108,22 @@
                   },
                   "void",
                   {
-                    "u64": "0"
+                    "u32": 8
                   },
                   {
-                    "u32": 8
+                    "u64": "0"
                   },
                   {
                     "u32": 0
                   },
-                  "void"
+                  "void",
+                  {
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
+                  }
                 ]
               }
             }
@@ -2141,15 +2187,22 @@
                   },
                   "void",
                   {
-                    "u64": "0"
+                    "u32": 10
                   },
                   {
-                    "u32": 10
+                    "u64": "0"
                   },
                   {
                     "u32": 0
                   },
-                  "void"
+                  "void",
+                  {
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
+                  }
                 ]
               }
             }
@@ -2215,15 +2268,22 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
-                    "u64": "0"
+                    "u32": 14
                   },
                   {
-                    "u32": 14
+                    "u64": "0"
                   },
                   {
                     "u32": 0
                   },
-                  "void"
+                  "void",
+                  {
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
+                  }
                 ]
               }
             }

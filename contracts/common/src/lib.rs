@@ -179,7 +179,6 @@ pub fn page_bounds(start: u32, limit: u32, total: u32, max: u32) -> Option<(u32,
 }
 
 // ----- tests -----
-
 #[cfg(test)]
 mod test {
     use soroban_sdk::{

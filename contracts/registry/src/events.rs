@@ -64,6 +64,26 @@ pub struct VerificationEvidenceSet {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerificationExpirySet {
+    #[topic]
+    pub provider: Address,
+    /// Zero means the expiry was cleared.
+    pub expires_at: u64,
+}
+
+/// Fired by `check_verification_expiry` once per `expires_at` cycle, inside
+/// the configured warning window before a provider's verification lapses.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerificationExpiringSoon {
+    #[topic]
+    pub provider: Address,
+    pub expires_at: u64,
+    pub now: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServiceUpserted {
     #[topic]
     pub provider: Address,
@@ -124,4 +144,18 @@ pub struct CapacityChanged {
 pub struct AttesterRemoved {
     #[topic]
     pub attester: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifierAdded {
+    #[topic]
+    pub verifier: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifierRemoved {
+    #[topic]
+    pub verifier: Address,
 }

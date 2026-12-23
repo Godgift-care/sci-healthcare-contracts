@@ -658,6 +658,10 @@ impl SponsorDesk {
         if rules.starts_at > 0 && rules.ends_at > 0 && rules.starts_at > rules.ends_at {
             return Err(SponsorError::InvalidRules);
         }
+        // eligible_providers is bounded; enforce a reasonable cap.
+        if rules.eligible_providers.len() > 20 {
+            return Err(SponsorError::InvalidRules);
+        }
         Ok(())
     }
 

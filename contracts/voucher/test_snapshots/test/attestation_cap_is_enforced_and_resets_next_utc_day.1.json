@@ -1052,6 +1052,22 @@
                       "symbol": "verification_evidence"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_expires_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_warned_for"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }
@@ -1450,15 +1466,22 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
+                    "u32": 0
+                  },
+                  {
                     "u64": "0"
                   },
                   {
                     "u32": 0
                   },
+                  "void",
                   {
                     "u32": 0
                   },
-                  "void"
+                  "void",
+                  {
+                    "i128": "0"
+                  }
                 ]
               }
             }
@@ -1524,15 +1547,22 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
+                    "u32": 0
+                  },
+                  {
                     "u64": "0"
                   },
                   {
                     "u32": 0
                   },
+                  "void",
                   {
                     "u32": 0
                   },
-                  "void"
+                  "void",
+                  {
+                    "i128": "0"
+                  }
                 ]
               }
             }
@@ -1598,15 +1628,22 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
+                    "u32": 0
+                  },
+                  {
                     "u64": "0"
                   },
                   {
                     "u32": 0
                   },
+                  "void",
                   {
                     "u32": 0
                   },
-                  "void"
+                  "void",
+                  {
+                    "i128": "0"
+                  }
                 ]
               }
             }

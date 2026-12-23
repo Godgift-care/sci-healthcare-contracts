@@ -44,6 +44,13 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 15 | `LargePriceJumpNeedsConfirmation` | The scheduled price is `MAX_PRICE_JUMP` times the current one or more. | Fix the typo, or pass `confirm_large_change = true` if it is intended. |
 | 16 | `MissingReasonCode` | `set_provider_status` was called with `reason_code` 0. | Pass a non-zero reason code from the trust model. |
 | 17 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 18 | `InvalidDepositAmount` | The registration deposit is zero or negative. | Pass a positive deposit in the token's smallest unit. |
+| 19 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
+| 20 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
+| 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
+| 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
+| 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
+| 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
 
 ## voucher
 
@@ -89,6 +96,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 36 | `DisputeAlreadyResponded` | The clinic already submitted a response to this dispute. | Read the existing response; submitting another is not allowed. |
 | 37 | `AmountAboveMaxPrice` | The amount is more than 20% above the listed service price. | Fund at most the listed price plus 20%. |
 | 41 | `ReceiptMintFailed` | The receipt book refused the care receipt; the settlement rolled back. | Check the receipt book's minter and retry. |
+| 42 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
 | 43 | `InvalidMaxAmount` | The maximum voucher amount is not positive. | Pass a positive maximum amount. |
 | 44 | `SelfFunded` | A clinic tried to fund a voucher payable to itself. | Use a different funder address. |
 | 45 | `AmountExceedsMax` | The voucher amount is above the configured maximum. | Fund a smaller amount. |
@@ -101,7 +109,10 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 52 | `SeriesInactive` | The series has been stopped. | Reactivate it with `set_series_active`. |
 | 53 | `SeriesNotFound` | No series has that id. | Check the series id. |
 | 54 | `MemoNotAllowed` | `set_memo` was called on a voucher that is not `Funded`. | Set the memo before the clinic claims it. |
-| 42 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
+| 55 | `InvalidOutcomeCode` | `attest_with_outcome` was called with a code outside the allowed set. | Pass `OUTCOME_TREATED`, `OUTCOME_REFERRED` or `OUTCOME_NO_SHOW`. |
+| 56 | `CoFunderAlreadySet` | `add_co_funder` was called on a voucher that already has one. | Only one co-funder is supported per voucher. |
+| 57 | `InvalidCoFunderAmount` | A co-funder contribution was zero or negative. | Pass a positive contribution. |
+| 58 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
 
 ## receipt
 

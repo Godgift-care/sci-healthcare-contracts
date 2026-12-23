@@ -166,6 +166,8 @@ pub enum ReceiptError {
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
     /// A `bump` batch named more ids than `MAX_RECEIPTS_PER_BUMP`.
+    /// One call is capped so it cannot exceed the host's resource limits;
+    /// split the ids and retry.
     BatchTooLarge = 11,
 }
 
@@ -427,6 +429,28 @@ impl ReceiptBook {
         receipts
     }
 
+    /// Extends the storage lifetime of a batch of receipts without touching
+    /// their fields.
+    ///
+    /// Permissionless maintenance: anyone may pay the ledger cost to keep a
+    /// clinic's receipts alive, so a long-lived track record is never archived
+    /// for want of a signer. Unknown ids are skipped, exactly like
+    /// `get_receipts`. A batch larger than `MAX_RECEIPTS_PER_BUMP` is refused
+    /// with `BatchTooLarge` so one call cannot exceed the host's resource
+    /// limits; split the ids and call again.
+    pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for voucher_id in voucher_ids.iter() {
+            let key = DataKey::Receipt(voucher_id);
+            if env.storage().persistent().has(&key) {
+                common::extend_persistent(&env, &key);
+            }
+        }
+        Ok(())
+    }
+
     /// How many settled care episodes this beneficiary reference has.
     ///
     /// Extends the counter's TTL like every other persistent read: a patient
@@ -529,25 +553,6 @@ impl ReceiptBook {
             }
         }
         out
-    }
-
-    /// Extends the TTL of up to `MAX_RECEIPTS_PER_BUMP` receipts.
-    ///
-    /// Unknown ids are skipped. Permissionless: anyone may keep receipts
-    /// alive so they never archive.
-    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
-        if ids.len() > MAX_RECEIPTS_PER_BUMP {
-            return Err(ReceiptError::BatchTooLarge);
-        }
-        for index in 0..ids.len() {
-            let id = ids.get_unchecked(index);
-            let key = DataKey::Receipt(id);
-            if env.storage().persistent().has(&key) {
-                common::extend_persistent(&env, &key);
-            }
-        }
-        common::extend_instance(&env);
-        Ok(())
     }
 
     /// Human-readable name shown by wallets and explorers.
