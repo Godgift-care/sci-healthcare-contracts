@@ -43,10 +43,10 @@ case "$CLINICS$VOUCHERS" in *[!0-9]* | '')
   exit 2
   ;;
 esac
-[ "$CLINICS" -ge 1 ] && [ "$CLINICS" -le 99 ] || {
+if [ "$CLINICS" -lt 1 ] || [ "$CLINICS" -gt 99 ]; then
   printf 'error: clinics must be 1-99\n' >&2
   exit 2
-}
+fi
 [ "$VOUCHERS" -ge 0 ] || {
   printf 'error: vouchers must be 0 or more\n' >&2
   exit 2

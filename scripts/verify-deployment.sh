@@ -109,7 +109,11 @@ check() { # <description> <expected> <actual>
 printf 'Checking the %s deployment against %s\n\n' "$NETWORK" "$ENV_FILE"
 
 config="$(view "$VOUCHER_CONTRACT_ID" get_config)"
-field() { [ -n "$config" ] && printf '%s' "$config" | jq -r ".$1 // empty" 2>/dev/null || true; }
+field() {
+  if [ -n "$config" ]; then
+    printf '%s' "$config" | jq -r ".$1 // empty" 2>/dev/null || true
+  fi
+}
 check "voucher.registry is the registry" "$REGISTRY_CONTRACT_ID" "$(field registry)"
 check "voucher.receipt_book is the receipt book" "$RECEIPT_CONTRACT_ID" "$(field receipt_book)"
 check "voucher.token is USDC" "$USDC_CONTRACT_ID" "$(field token)"
@@ -126,8 +130,11 @@ check "registry admin is ADMIN_ADDRESS" "$ADMIN_ADDRESS" "$(view "$REGISTRY_CONT
 
 if [ -n "${FAUCET_CONTRACT_ID:-}" ]; then
   faucet="$(view "$FAUCET_CONTRACT_ID" get_config)"
-  check "faucet.token is USDC" "$USDC_CONTRACT_ID" \
-    "$([ -n "$faucet" ] && printf '%s' "$faucet" | jq -r '.token // empty' 2>/dev/null || true)"
+  faucet_token=""
+  if [ -n "$faucet" ]; then
+    faucet_token="$(printf '%s' "$faucet" | jq -r '.token // empty' 2>/dev/null || true)"
+  fi
+  check "faucet.token is USDC" "$USDC_CONTRACT_ID" "$faucet_token"
 fi
 
 printf '\n%s passed, %s failed\n' "$passes" "$failures"

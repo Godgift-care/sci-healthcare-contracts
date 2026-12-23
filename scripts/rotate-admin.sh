@@ -60,10 +60,10 @@ for arg in "$@"; do
     ;;
   esac
 done
-[ -n "$NETWORK" ] && [ -n "$NEW_ID" ] || {
+if [ -z "$NETWORK" ] || [ -z "$NEW_ID" ]; then
   printf 'usage: %s <network> <new-admin-identity> [--dry-run]\n' "$0" >&2
   exit 2
-}
+fi
 
 ADMIN="${ADMIN:-sci-admin}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
