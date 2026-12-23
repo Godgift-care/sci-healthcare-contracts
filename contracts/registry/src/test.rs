@@ -1683,6 +1683,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             registered_at: 1_700_000_000,
             reason_code: REASON_VERIFIED,
             category: ProviderCategory::Clinic,
+            verified_until: 0,
             verification_evidence: None,
             verification_expires_at: 0,
             verification_warned_for: 0,

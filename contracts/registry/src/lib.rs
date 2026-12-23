@@ -181,6 +181,7 @@ impl Registry {
             verification_evidence: None,
             verification_expires_at: 0,
             verification_warned_for: 0,
+            verified_until: 0,
         };
         write_provider(&env, &owner, &provider);
         extend_instance(&env);
@@ -457,6 +458,46 @@ impl Registry {
             expires_at,
         }
         .publish(&env);
+        Ok(())
+    }
+
+    /// Sets when a provider's verification expires. Admin or verifier.
+    ///
+    /// Sets `verified_until` to `until`. If `until` is zero, the expiry is
+    /// cleared and the provider stays active indefinitely (subject to
+    /// `is_active_provider` checking `verified_until == 0`).
+    pub fn set_provider_verification_until(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        until: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin_or_verifier(&env, &caller)?;
+
+        let mut provider = read_provider(&env, &provider_addr)?;
+        provider.verified_until = until;
+        write_provider(&env, &provider_addr, &provider);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    /// Extends or sets a provider's verification expiry. Admin or verifier.
+    ///
+    /// Sets `verified_until` to `until`. If `until` is zero, the expiry is
+    /// cleared and the provider stays active indefinitely (subject to
+    /// `is_active_provider` checking `verified_until == 0`).
+    pub fn renew_verification(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        until: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin_or_verifier(&env, &caller)?;
+
+        let mut provider = read_provider(&env, &provider_addr)?;
+        provider.verified_until = until;
+        write_provider(&env, &provider_addr, &provider);
+        extend_instance(&env);
         Ok(())
     }
 
@@ -1032,9 +1073,11 @@ impl Registry {
     }
 
     /// The check `voucher` relies on before escrowing any funds.
+    /// Returns false once the current ledger timestamp is past `verified_until`,
+    /// unless `verified_until` is zero (no expiry tracked, provider stays active).
     pub fn is_active_provider(env: Env, provider_addr: Address) -> bool {
         match read_provider(&env, &provider_addr) {
-            Ok(p) => p.status == ProviderStatus::Active,
+            Ok(p) => p.status == ProviderStatus::Active && (p.verified_until == 0 || env.ledger().timestamp() <= p.verified_until),
             Err(_) => false,
         }
     }
