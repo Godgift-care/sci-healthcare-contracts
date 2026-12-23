@@ -116,6 +116,10 @@ pub const DEFAULT_DISPUTE_WINDOW_BOUNDS: (u64, u64) = (SECONDS_PER_DAY, 30 * SEC
 /// Most voucher ids `statuses` reads in one call. A wallet refreshing a large
 /// list pages through it, so one call cannot scan unbounded storage.
 pub const MAX_STATUSES_PER_CALL: u32 = 50;
+/// Most stale disputes `resolve_stale_disputes` resolves in one call.
+/// Bounds the work and the events of a single transaction, so a keeper
+/// clearing a backlog pages through it instead of hitting the ledger limits.
+pub const MAX_BATCH_RESOLVE: u32 = 20;
 
 #[contract]
 pub struct VoucherEscrow;
@@ -969,6 +973,69 @@ impl VoucherEscrow {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Resolves a batch of stale disputes under the default rule: the whole
+    /// voucher goes back to the funder, as the permissionless `refund` does
+    /// once a dispute has waited `DISPUTE_RESOLUTION_SECS` (30 days).
+    ///
+    /// `voucher_ids` must hold between 1 and `MAX_BATCH_RESOLVE` ids
+    /// (`EmptyBatch`, `BatchTooLarge`), so a keeper clearing a backlog pays
+    /// for a bounded transaction. Every listed voucher must exist, be
+    /// `Disputed`, and be at or past its resolution deadline: `disputed_at +
+    /// DISPUTE_RESOLUTION_SECS` (`VoucherNotFound`, `InvalidStatus`,
+    /// `NotYetExpired`).
+    ///
+    /// All or nothing: if any id fails, the whole call reverts and no voucher
+    /// is resolved. Each resolution emits its own `DisputeResolved` and
+    /// `VoucherRefunded` event, exactly as `resolve_dispute(..., true)` does.
+    /// Returns how many vouchers were resolved.
+    pub fn resolve_stale_disputes(
+        env: Env,
+        admin: Address,
+        voucher_ids: Vec<u64>,
+    ) -> Result<u32, VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if voucher_ids.is_empty() {
+            return Err(VoucherError::EmptyBatch);
+        }
+        if voucher_ids.len() > MAX_BATCH_RESOLVE {
+            return Err(VoucherError::BatchTooLarge);
+        }
+
+        let now = env.ledger().timestamp();
+        let mut resolved: u32 = 0;
+        for index in 0..voucher_ids.len() {
+            let voucher_id = voucher_ids.get_unchecked(index);
+            let mut voucher = read_voucher(&env, voucher_id)?;
+            if voucher.status != VoucherStatus::Disputed {
+                return Err(VoucherError::InvalidStatus);
+            }
+            let deadline = voucher
+                .disputed_at
+                .checked_add(DISPUTE_RESOLUTION_SECS)
+                .ok_or(VoucherError::MathOverflow)?;
+            if now < deadline {
+                return Err(VoucherError::NotYetExpired);
+            }
+
+            Self::pay_back(&env, &config, &mut voucher)?;
+
+            // Published after the refund landed, with the same fields as
+            // `resolve_dispute(admin, voucher_id, true)`.
+            DisputeResolved {
+                admin: admin.clone(),
+                voucher_id,
+                refunded_funder: true,
+                to_provider: 0,
+                fee: 0,
+                to_funder: voucher.amount,
+            }
+            .publish(&env);
+            resolved += 1;
+        }
+        Ok(resolved)
     }
 
     // ----- administration -----

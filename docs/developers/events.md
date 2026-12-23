@@ -162,9 +162,9 @@ Notes:
 | `voucher_attested` | `attester: Address` | `voucher_id: u64`, `attested_at: u64`, `dispute_deadline: u64`, `service_code: u32`, `amount: i128`, `remaining_today: u32` | `attest` |
 | `voucher_disputed` | `funder: Address` | `voucher_id: u64`, `reason_code: u32`, `service_code: u32`, `amount: i128` | `dispute` |
 | `voucher_settled` | `provider: Address` | `voucher_id: u64`, `net: i128`, `fee: i128`, `service_code: u32`, `amount: i128`, `attester_share: i128` | `settle`, `resolve_dispute` (provider wins), `resolve_split` with `to_provider > 0` |
-| `voucher_refunded` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `service_code: u32` | `refund`, `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |
+| `voucher_refunded` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `service_code: u32` | `refund`, `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0`, `resolve_stale_disputes` |
 | `voucher_amount_reduced` | `funder: Address` | `voucher_id: u64`, `service_code: u32`, `previous_amount: i128`, `amount: i128`, `refunded: i128` | `reduce_amount` |
-| `dispute_resolved` | `admin: Address` | `voucher_id: u64`, `refunded_funder: bool`, `to_provider: i128`, `fee: i128`, `to_funder: i128` | `resolve_dispute`, `resolve_split` |
+| `dispute_resolved` | `admin: Address` | `voucher_id: u64`, `refunded_funder: bool`, `to_provider: i128`, `fee: i128`, `to_funder: i128` | `resolve_dispute`, `resolve_split`, `resolve_stale_disputes` |
 | `attestation_cap_changed` | `admin: Address` | `cap: u32` | `set_attestation_cap` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
