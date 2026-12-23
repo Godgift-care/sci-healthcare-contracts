@@ -401,7 +401,7 @@ fn archived_instance_restores_every_key_intact_and_write_bumps_ttl() {
     assert_eq!(config.amount, 5_000_000);
     assert_eq!(config.fee_account, fee_account);
 
-    // The gate came back on, not reset to off: an uncatalogued service code
+    // The gate came back on, not reset to off: an uncataloged service code
     // is still refused, cleanly, while the catalogued one is accepted.
     let err = f
         .client
