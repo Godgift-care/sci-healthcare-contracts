@@ -2178,3 +2178,53 @@ fn upgrade_and_migrate_receipt() {
     f.client.migrate(&f.admin);
     assert_eq!(f.client.get_storage_version(), 1);
 }
+
+#[test]
+fn migrate_then_read_transforms_a_legacy_receipt_in_place() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 42u64;
+    let old = crate::storage::StoredReceiptV1 {
+        voucher_id: id,
+        beneficiary_ref: bref(&f.env, 7),
+        provider: provider.clone(),
+        service_code: 101,
+        amount: 30_000_000,
+        settled_at: 1_700_000_000,
+    };
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    f.client.migrate(&f.admin);
+    assert_eq!(f.client.get_storage_version(), 1);
+
+    // The first read after the migration rewrites the legacy entry in the
+    // current positional layout, defaulting fee and net from the gross amount.
+    let r = f.client.get_receipt(&id);
+    assert_eq!(r.voucher_id, id);
+    assert_eq!(r.provider, provider);
+    assert_eq!(r.service_code, 101);
+    assert_eq!(r.amount, 30_000_000);
+    assert_eq!(r.fee, 0);
+    assert_eq!(r.net, 30_000_000);
+    assert_eq!(r.settled_at, 1_700_000_000);
+
+    f.env.as_contract(&contract, || {
+        let stored: crate::storage::StoredReceipt = f
+            .env
+            .storage()
+            .persistent()
+            .get(&DataKey::Receipt(id))
+            .expect("the legacy entry was rewritten");
+        assert_eq!(stored.into_receipt(), r);
+    });
+
+    // A second read is unchanged and the version does not move on its own.
+    assert_eq!(f.client.get_receipt(&id), r);
+    assert_eq!(f.client.get_storage_version(), 1);
+}

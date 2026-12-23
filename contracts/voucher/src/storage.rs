@@ -615,6 +615,91 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
         .set(&DataKey::PresenceThreshold, &threshold);
 }
 
+/// The intervals before expiry at which `check_voucher_expiry` warns. Absent
+/// means the default seven-day and one-day intervals.
+pub(crate) fn read_expiry_warning_intervals(env: &Env) -> Vec<u64> {
+    match env
+        .storage()
+        .instance()
+        .get(&DataKey::ExpiryWarningIntervals)
+    {
+        Some(intervals) => intervals,
+        None => {
+            let (week, day) = crate::DEFAULT_EXPIRY_WARNING_INTERVALS;
+            Vec::from_array(env, [week, day])
+        }
+    }
+}
+
+pub(crate) fn write_expiry_warning_intervals(env: &Env, intervals: &Vec<u64>) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ExpiryWarningIntervals, intervals);
+}
+
+/// Intervals already warned for a voucher.
+pub(crate) fn read_expiry_warned(env: &Env, id: u64) -> Vec<u64> {
+    let key = DataKey::ExpiryWarned(id);
+    match env.storage().persistent().get(&key) {
+        Some(warned) => {
+            common::extend_persistent(env, &key);
+            warned
+        }
+        None => Vec::new(env),
+    }
+}
+
+pub(crate) fn write_expiry_warned(env: &Env, id: u64, warned: &Vec<u64>) {
+    let key = DataKey::ExpiryWarned(id);
+    env.storage().persistent().set(&key, warned);
+    common::extend_persistent(env, &key);
+}
+
+/// Decodes a legacy positional voucher entry, if it is one, into the current
+/// storage layout.
+fn legacy_voucher(raw: &Val, env: &Env, id: u64) -> Option<StoredVoucher> {
+    let fields = Vec::<Val>::try_from_val(env, raw).ok()?;
+    let voucher = match fields.len() as usize {
+        12 => StoredVoucherV1::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        13 => StoredVoucherV2::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        14 => StoredVoucherV3::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        15 => StoredVoucherV4::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        16 => StoredVoucherV5::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        _ => return None,
+    };
+    Some(StoredVoucher::from_voucher(&voucher))
+}
+
+/// Rewrites every legacy positional voucher entry as the current layout.
+///
+/// Voucher ids are sequential from `1`, so the instance counter bounds the
+/// scan. Current 18-value entries and unexpected layouts are left untouched,
+/// which makes the migration safe to run more than once. `updated_ledger` is
+/// preserved as stored rather than stamped with the migration ledger.
+pub(crate) fn migrate_legacy_vouchers(env: &Env) {
+    let next_id = peek_next_id(env);
+    for id in 1..next_id {
+        let key = DataKey::Voucher(id);
+        let Some(raw) = env.storage().persistent().get::<_, Val>(&key) else {
+            continue;
+        };
+        if let Some(stored) = legacy_voucher(&raw, env, id) {
+            env.storage().persistent().set(&key, &stored);
+            common::extend_persistent(env, &key);
+        }
+    }
+}
+
 #[cfg(test)]
 mod storage_coverage {
     use super::*;

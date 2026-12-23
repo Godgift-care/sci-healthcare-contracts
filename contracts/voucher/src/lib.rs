@@ -47,6 +47,8 @@ mod economics_test;
 #[cfg(test)]
 mod invariant_test;
 #[cfg(test)]
+mod lifecycle_proptest;
+#[cfg(test)]
 mod test;
 
 use sci_common as common;
@@ -58,8 +60,8 @@ pub use events::{
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
     VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded,
-    VoucherSettled,
+    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -69,13 +71,14 @@ pub use types::{
 
 use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
-    peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_bond,
-    read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap, read_exposure,
-    read_open_escrow, read_options, read_pending_max_amount, read_presence_threshold, read_voucher,
+    migrate_legacy_vouchers, peek_next_id, read_attestation_cap, read_attestations, read_config,
+    read_dispute_bond, read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap,
+    read_expiry_warned, read_expiry_warning_intervals, read_exposure, read_open_escrow,
+    read_options, read_pending_max_amount, read_presence_threshold, read_voucher,
     read_voucher_without_extend, remove_dispute_bond, write_attestation_cap, write_attestations,
     write_config, write_dispute_bond, write_dispute_bond_bps, write_dispute_window_bounds,
-    write_escrow_cap, write_exposure, write_options, write_pending_max_amount,
-    write_presence_threshold, write_voucher,
+    write_escrow_cap, write_expiry_warned, write_expiry_warning_intervals, write_exposure,
+    write_options, write_pending_max_amount, write_presence_threshold, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -121,6 +124,9 @@ pub const DEFAULT_DISPUTE_WINDOW_BOUNDS: (u64, u64) = (SECONDS_PER_DAY, 30 * SEC
 /// Most voucher ids `statuses` reads in one call. A wallet refreshing a large
 /// list pages through it, so one call cannot scan unbounded storage.
 pub const MAX_STATUSES_PER_CALL: u32 = 50;
+/// Default intervals before expiry at which `check_voucher_expiry` warns:
+/// seven days and one day.
+pub const DEFAULT_EXPIRY_WARNING_INTERVALS: (u64, u64) = (7 * 24 * 60 * 60, 24 * 60 * 60);
 
 #[contract]
 pub struct VoucherEscrow;
@@ -1081,6 +1087,89 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Sets the intervals before expiry at which `check_voucher_expiry`
+    /// warns, in seconds. Each interval must be positive
+    /// (`InvalidExpiryWarningInterval` otherwise). An empty list disables
+    /// warnings; the default is `DEFAULT_EXPIRY_WARNING_INTERVALS`
+    /// (seven days and one day).
+    pub fn set_expiry_warning_intervals(
+        env: Env,
+        admin: Address,
+        intervals: Vec<u64>,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        for interval in intervals.iter() {
+            if interval == 0 {
+                return Err(VoucherError::InvalidExpiryWarningInterval);
+            }
+        }
+
+        write_expiry_warning_intervals(&env, &intervals);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    /// Intervals before expiry at which `check_voucher_expiry` warns.
+    /// Empty means warnings are disabled.
+    pub fn get_expiry_warning_intervals(env: Env) -> Vec<u64> {
+        read_expiry_warning_intervals(&env)
+    }
+
+    /// Permissionless: fires `VoucherExpiringSoon` for the smallest configured
+    /// interval that is due and has not yet been warned for this voucher.
+    ///
+    /// Returns whether a warning fired on this call. Only a `Funded` or
+    /// `Claimed` voucher that has not yet expired is considered, so a settled,
+    /// refunded, attested or disputed voucher is never warned. Callers can
+    /// poll this like `settle` and `refund`; calling it early, late or again
+    /// after a warning has fired does nothing harmful.
+    pub fn check_voucher_expiry(env: Env, voucher_id: u64) -> Result<bool, VoucherError> {
+        let voucher = read_voucher(&env, voucher_id)?;
+        if !matches!(
+            voucher.status,
+            VoucherStatus::Funded | VoucherStatus::Claimed
+        ) {
+            return Ok(false);
+        }
+        let now = env.ledger().timestamp();
+        if now >= voucher.expires_at {
+            return Ok(false);
+        }
+
+        let remaining = voucher.expires_at - now;
+        let intervals = read_expiry_warning_intervals(&env);
+        let mut chosen: Option<u64> = None;
+        for interval in intervals.iter() {
+            if remaining <= interval && chosen.is_none_or(|current| interval < current) {
+                chosen = Some(interval);
+            }
+        }
+        let Some(interval) = chosen else {
+            return Ok(false);
+        };
+
+        let mut warned = read_expiry_warned(&env, voucher_id);
+        if warned.contains(interval) {
+            return Ok(false);
+        }
+        warned.push_back(interval);
+        write_expiry_warned(&env, voucher_id, &warned);
+
+        VoucherExpiringSoon {
+            funder: voucher.funder,
+            voucher_id,
+            provider: voucher.provider,
+            service_code: voucher.service_code,
+            amount: voucher.amount,
+            expires_at: voucher.expires_at,
+            interval_secs: interval,
+            now,
+        }
+        .publish(&env);
+        Ok(true)
+    }
+
     /// Sets the most value one clinic may hold in escrow at once, across all
     /// its open vouchers. `0` means unlimited, the default.
     ///
@@ -1351,9 +1440,14 @@ impl VoucherEscrow {
     }
 
     /// Migrates the contract storage layout after an upgrade. Admin only.
+    ///
+    /// Rewrites every legacy positional voucher entry as the current layout,
+    /// preserving every field and `updated_ledger`, then bumps the storage
+    /// version. Idempotent: current and unexpected entries are left alone.
     pub fn migrate(env: Env, admin: Address) -> Result<(), VoucherError> {
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
+        migrate_legacy_vouchers(&env);
         let current_version = Self::get_storage_version(env.clone());
         let new_version = current_version.saturating_add(1);
         env.storage()

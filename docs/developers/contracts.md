@@ -416,6 +416,9 @@ pub struct Exposure {            // a clinic's open vouchers
 | `set_dispute_window_bounds` | `admin, min: u64, max: u64` | `()` | `admin` |
 | `set_max_escrow_per_provider` | `admin, max: i128` | `()` | `admin` |
 | `set_dispute_bond_bps` | `admin, bps: u32` | `()` | `admin` |
+| `set_expiry_warning_intervals` | `admin, intervals: Vec<u64>` | `()` | `admin` |
+| `get_expiry_warning_intervals` | — | `Vec<u64>` | view |
+| `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -476,6 +479,9 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_dispute_window_bounds` | `admin` |
 | `set_max_escrow_per_provider` | `admin` |
 | `set_dispute_bond_bps` | `admin` |
+| `set_expiry_warning_intervals` | `admin` |
+| `get_expiry_warning_intervals` | none (view) |
+| `check_voucher_expiry` | none (permissionless) |
 | `set_presence_threshold` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
@@ -611,6 +617,7 @@ rejects the voucher's own provider even if it holds that role.
 | 51 | `InvalidCoFunder` |
 | 52 | `ReceiptMintFailed` |
 | 53 | `InvalidDisputeBond` |
+| 54 | `InvalidExpiryWarningInterval` |
 
 ### Events
 
@@ -637,6 +644,7 @@ rejects the voucher's own provider even if it holds that role.
 | `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |
 | `dispute_bond_released` | `funder`, `provider` | `voucher_id`, `returned`, `forfeited` |
 | `presence_threshold_changed` | `admin` | `threshold` |
+| `voucher_expiring_soon` | `funder` | `voucher_id`, `provider`, `service_code`, `amount`, `expires_at`, `interval_secs`, `now` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 

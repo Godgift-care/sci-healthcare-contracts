@@ -166,6 +166,12 @@ pub enum DataKey {
     DisputeBondBps,
     /// Bond held for a voucher's open dispute. Absent when none was posted.
     DisputeBond(u64),
+    /// Seconds before a voucher expires at which `check_voucher_expiry`
+    /// warns. Absent means the default intervals.
+    ExpiryWarningIntervals,
+    /// Intervals already warned for a voucher. Written only after a warning
+    /// fires, so an un-warned voucher pays for no extra entry.
+    ExpiryWarned(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -282,6 +288,8 @@ pub enum VoucherError {
     ReceiptMintFailed = 52,
     /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
     InvalidDisputeBond = 53,
+    /// An expiry warning interval was zero.
+    InvalidExpiryWarningInterval = 54,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
