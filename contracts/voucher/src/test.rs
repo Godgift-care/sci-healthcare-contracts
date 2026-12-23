@@ -5649,6 +5649,108 @@ fn zero_capacity_is_unlimited() {
 }
 
 #[test]
+fn service_capacity_is_enforced_at_claim_time() {
+    let f = setup();
+    f.registry.set_service_capacity(&f.provider, &CONSULT, &1);
+
+    // Funding is not limited per service; claiming is.
+    let first = fund(&f);
+    let second = fund(&f);
+    f.voucher.claim(&f.provider, &first);
+    assert_eq!(
+        f.voucher
+            .try_claim(&f.provider, &second)
+            .err()
+            .unwrap()
+            .unwrap(),
+        VoucherError::ServiceAtCapacity
+    );
+
+    // Settling the first voucher frees the slot.
+    f.voucher.attest(&f.attester, &first);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&first);
+    f.voucher.claim(&f.provider, &second);
+}
+
+#[test]
+fn service_capacity_is_freed_by_release_claim() {
+    let f = setup();
+    f.registry.set_service_capacity(&f.provider, &CONSULT, &1);
+
+    let first = fund(&f);
+    let second = fund(&f);
+    f.voucher.claim(&f.provider, &first);
+    assert_eq!(
+        f.voucher
+            .try_claim(&f.provider, &second)
+            .err()
+            .unwrap()
+            .unwrap(),
+        VoucherError::ServiceAtCapacity
+    );
+
+    f.voucher.release_claim(&f.provider, &first);
+    f.voucher.claim(&f.provider, &second);
+}
+
+#[test]
+fn service_capacity_is_independent_per_service() {
+    let f = setup();
+    const OTHER: u32 = 202;
+    f.registry.upsert_service(
+        &f.provider,
+        &OTHER,
+        &String::from_str(&f.env, "Maternity"),
+        &CONSULT_PRICE,
+    );
+    f.registry.set_service_capacity(&f.provider, &CONSULT, &1);
+
+    let first = fund(&f);
+    f.voucher.claim(&f.provider, &first);
+
+    let second = f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &OTHER,
+        &CONSULT_PRICE,
+        &(START_TIME + 30 * 24 * 60 * 60),
+    );
+    f.voucher.claim(&f.provider, &second);
+}
+
+#[test]
+fn service_capacity_counts_vouchers_claimed_before_the_limit_was_set() {
+    let f = setup();
+    let first = fund(&f);
+    let second = fund(&f);
+    f.voucher.claim(&f.provider, &first);
+    f.voucher.claim(&f.provider, &second);
+
+    f.registry.set_service_capacity(&f.provider, &CONSULT, &2);
+    let third = fund(&f);
+    assert_eq!(
+        f.voucher
+            .try_claim(&f.provider, &third)
+            .err()
+            .unwrap()
+            .unwrap(),
+        VoucherError::ServiceAtCapacity
+    );
+}
+
+#[test]
+fn service_capacity_zero_is_unlimited() {
+    let f = setup();
+    f.registry.set_service_capacity(&f.provider, &CONSULT, &0);
+    for _ in 0..3 {
+        let id = fund(&f);
+        f.voucher.claim(&f.provider, &id);
+    }
+}
+
+#[test]
 fn escrow_cap_allows_exactly_the_cap() {
     let f = setup();
     f.voucher

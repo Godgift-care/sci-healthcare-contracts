@@ -87,61 +87,6 @@ pub struct VoucherAttested {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherDisputed {
-    #[topic]
-    pub funder: Address,
-    pub voucher_id: u64,
-    pub reason_code: u32,
-    /// Appended, after the original fields; see `VoucherClaimed`.
-    pub service_code: u32,
-    pub amount: i128,
-}
-
-/// The admin changed the bond a funder posts to dispute. `bps` is 0 when
-/// disputing is free.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeBondChanged {
-    #[topic]
-    pub admin: Address,
-    pub bps: u32,
-}
-
-/// A funder posted a bond with their dispute.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeBondPosted {
-    #[topic]
-    pub funder: Address,
-    pub voucher_id: u64,
-    pub amount: i128,
-}
-
-/// A dispute ended and its bond was paid out: `returned` to the funder and
-/// `forfeited` to the clinic. The two sum to the bond posted.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeBondReleased {
-    #[topic]
-    pub funder: Address,
-    #[topic]
-    pub provider: Address,
-    pub voucher_id: u64,
-    pub returned: i128,
-    pub forfeited: i128,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeResponded {
-    #[topic]
-    pub provider: Address,
-    pub voucher_id: u64,
-    pub response_code: u32,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherSettled {
     #[topic]
     pub provider: Address,
@@ -234,39 +179,10 @@ pub struct VoucherReassigned {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeResolved {
-    #[topic]
-    pub admin: Address,
-    pub voucher_id: u64,
-    /// `true` only when the funder received the whole voucher back.
-    pub refunded_funder: bool,
-    /// Appended: the gross amount awarded to the clinic, before the fee.
-    /// Zero on a full refund, the whole voucher on a full payout, and
-    /// anything between for `resolve_split`.
-    pub to_provider: i128,
-    /// Appended: the protocol fee deducted from `to_provider`.
-    pub fee: i128,
-    /// Appended: the remainder returned to the funder.
-    pub to_funder: i128,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttestationCapChanged {
     #[topic]
     pub admin: Address,
     pub cap: u32,
-}
-
-/// The admin changed the range a funder's per-voucher dispute window must
-/// fall in.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DisputeWindowBoundsChanged {
-    #[topic]
-    pub admin: Address,
-    pub min: u64,
-    pub max: u64,
 }
 
 /// The admin changed the most value one clinic may hold in escrow. `max` is

@@ -166,6 +166,9 @@ pub enum DataKey {
     DisputeBondBps,
     /// Bond held for a voucher's open dispute. Absent when none was posted.
     DisputeBond(u64),
+    /// Vouchers the clinic has claimed for one service and not yet settled or
+    /// refunded. Checked against the registry's per-service capacity at claim.
+    ActiveServiceVouchers(Address, u32),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -282,6 +285,9 @@ pub enum VoucherError {
     ReceiptMintFailed = 52,
     /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
     InvalidDisputeBond = 53,
+    /// The clinic already has as many active vouchers for this service as the
+    /// per-service capacity it declared in the registry.
+    ServiceAtCapacity = 54,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

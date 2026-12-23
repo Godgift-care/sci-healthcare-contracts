@@ -29,9 +29,9 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
     ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
-    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
-    VerificationExpiringSoon, VerificationExpirySet, VerifierAdded, VerifierRemoved,
-    VoucherContractSet,
+    ServiceCapacityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
     AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
@@ -41,8 +41,9 @@ pub use types::{
 use storage::{
     extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
     read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
-    read_verifier, remove_service as storage_remove_service, write_admin, write_attester,
-    write_capacity, write_expiry_warning_window, write_provider, write_service, write_verifier,
+    read_service_capacity, read_verifier, remove_service as storage_remove_service, write_admin,
+    write_attester, write_capacity, write_expiry_warning_window, write_provider, write_service,
+    write_service_capacity, write_verifier,
 };
 
 /// Least notice a clinic must give before a scheduled price takes effect.
@@ -781,6 +782,38 @@ impl Registry {
         Ok(())
     }
 
+    /// Declares how many vouchers this clinic can have active for one service
+    /// at once. `0` means unlimited, which is also the default for a service
+    /// that never sets it.
+    ///
+    /// A voucher becomes active when the clinic claims it and stops being
+    /// active when it settles or refunds. `voucher` checks this limit at claim
+    /// time (`ServiceAtCapacity`), so a funder can still fund a voucher while
+    /// the service is busy, but the clinic cannot take on more work than it
+    /// declared it can serve. Lowering the limit below the current count
+    /// affects only new claims; active vouchers settle or refund as normal.
+    pub fn set_service_capacity(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+        max_active: u32,
+    ) -> Result<(), RegistryError> {
+        provider_addr.require_auth();
+
+        read_provider(&env, &provider_addr)?;
+        read_service(&env, &provider_addr, code)?;
+        write_service_capacity(&env, &provider_addr, code, max_active);
+        extend_instance(&env);
+
+        ServiceCapacityChanged {
+            provider: provider_addr,
+            code,
+            max_active,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Grants attester rights. Admin only.
     pub fn add_attester(env: Env, admin: Address, attester: Address) -> Result<(), RegistryError> {
         Self::require_admin(&env, &admin)?;
@@ -1138,6 +1171,12 @@ impl Registry {
     /// unlimited. `voucher` reads this before funding.
     pub fn get_capacity(env: Env, provider_addr: Address) -> u32 {
         read_capacity(&env, &provider_addr)
+    }
+
+    /// Most active vouchers the clinic accepts for one service at once; `0`
+    /// is unlimited. `voucher` reads this before a claim.
+    pub fn get_service_capacity(env: Env, provider_addr: Address, code: u32) -> u32 {
+        read_service_capacity(&env, &provider_addr, code)
     }
 
     /// The subset of providers in a given country, paged by `start` and `limit`.
