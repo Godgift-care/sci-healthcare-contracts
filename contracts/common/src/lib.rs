@@ -11,21 +11,26 @@
 //! own `DataKey`, error type and events; only the storage mechanics are
 //! shared, so the on-chain interface is unchanged by using this crate.
 //!
-//! One module per concern: `admin`, `ttl` and `paging`. The upgrade event is in
-//! its own crate, `sci-common-upgrade`, so contracts without `upgrade` do not
-//! carry it.
+//! One module per concern: `admin`, `contract_info`, `ttl` and `paging`. The
+//! upgrade event is in its own crate, `sci-common-upgrade`, so contracts
+//! without `upgrade` do not carry it.
 //!
 //! What breaks if this is wrong: an entry extended with a shorter TTL than the
 //! contract documents is archived early, and a handover that skips the
 //! acceptance step strands a role on an address nobody controls.
 
 mod admin;
+mod contract_info;
 mod paging;
 mod ttl;
 
 pub use admin::{
     propose_admin, read_admin, read_pending_admin, require_admin, take_pending_admin, write_admin,
     AdminChanged, AdminProposed,
+};
+pub use contract_info::{
+    pack_version, read_contract_info, write_contract_info, ContractInfo, ContractInfoKey,
+    CONTRACT_VERSION, FEATURE_UPGRADE,
 };
 pub use paging::page_bounds;
 pub use ttl::{

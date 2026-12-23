@@ -2465,6 +2465,27 @@ fn version_is_the_crate_version() {
 }
 
 #[test]
+fn contract_info_is_stored_in_instance_storage() {
+    let f = setup();
+    let info = f.voucher.contract_info();
+    assert_eq!(info.version, sci_common::CONTRACT_VERSION);
+    assert_eq!(info.features, crate::FEATURES);
+    assert!(info.has_feature(sci_common::FEATURE_UPGRADE));
+    assert!(info.has_feature(crate::FEATURE_DISPUTE_BOND));
+    assert!(info.has_feature(crate::FEATURE_STATUS_AGGREGATES));
+    let contract = f.voucher.address.clone();
+    f.env.as_contract(&contract, || {
+        let stored: sci_common::ContractInfo = f
+            .env
+            .storage()
+            .instance()
+            .get(&sci_common::ContractInfoKey::ContractInfo)
+            .expect("contract info must be in instance storage");
+        assert_eq!(stored, info);
+    });
+}
+
+#[test]
 fn initialize_is_single_shot() {
     let f = setup();
     let a = Address::generate(&f.env);
@@ -3464,6 +3485,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         function: "version",
         auth: Auth::Free("none (view)"),
     },
+    AuthCase {
+        function: "contract_info",
+        auth: Auth::Free("none (view)"),
+    },
 ];
 
 /// The signers the host recorded for the invocation that just ran.
@@ -3758,6 +3783,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "version" => {
             voucher.version();
+        }
+        "contract_info" => {
+            voucher.contract_info();
         }
         other => {
             panic!("no call is defined for `{other}`, so the matrix test cannot check it")

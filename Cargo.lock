@@ -1317,6 +1317,7 @@ dependencies = [
 name = "sci-faucet"
 version = "0.2.0"
 dependencies = [
+ "sci-common",
  "soroban-sdk",
 ]
 

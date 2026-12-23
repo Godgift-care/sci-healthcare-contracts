@@ -19,6 +19,7 @@
 //! **Never deploy this against a real asset.** Admin rights over a real
 //! token here would let anyone mint it.
 
+use sci_common as common;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env, String,
 };
@@ -37,6 +38,15 @@ const LIFETIME_TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const LIFETIME_TTL_EXTEND: u32 = 90 * DAY_IN_LEDGERS;
 /// Seconds in a UTC day: buckets the shared daily-cap counter.
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+
+/// Feature bit: a shared daily minting cap.
+pub const FEATURE_DAILY_CAP: u64 = 1 << 0;
+/// Feature bit: per-address lifetime caps.
+pub const FEATURE_LIFETIME_CAP: u64 = 1 << 1;
+/// Feature bit: pausing drips (`set_paused`).
+pub const FEATURE_PAUSE: u64 = 1 << 2;
+/// Features enabled in this build, stored in instance storage as a bitfield.
+pub const FEATURES: u64 = FEATURE_DAILY_CAP | FEATURE_LIFETIME_CAP | FEATURE_PAUSE;
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +165,7 @@ impl Faucet {
                 paused: false,
             },
         );
+        common::write_contract_info(&env, FEATURES);
         Ok(())
     }
 
@@ -283,6 +294,15 @@ impl Faucet {
     /// comparing wasm hashes.
     pub fn version(env: Env) -> String {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Numeric contract version and the bitfield of enabled features.
+    ///
+    /// Written to instance storage when the faucet is initialised. External
+    /// tools and the indexer read it to see which build and optional features
+    /// a deployment runs. No signature is required.
+    pub fn contract_info(env: Env) -> common::ContractInfo {
+        common::read_contract_info(&env, FEATURES)
     }
 
     // ----- internal -----

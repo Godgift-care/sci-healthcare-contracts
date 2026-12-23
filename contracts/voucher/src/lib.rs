@@ -57,9 +57,9 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    SettlementDelayChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned,
-    VoucherRedirected, VoucherRefunded, VoucherSettled,
+    SettlementDelayChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded,
+    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -124,6 +124,43 @@ pub const DEFAULT_DISPUTE_WINDOW_BOUNDS: (u64, u64) = (SECONDS_PER_DAY, 30 * SEC
 /// list pages through it, so one call cannot scan unbounded storage.
 pub const MAX_STATUSES_PER_CALL: u32 = 50;
 
+/// Feature bit: dispute bonds (`set_dispute_bond_bps`, `get_dispute_bond`).
+pub const FEATURE_DISPUTE_BOND: u64 = 1 << 1;
+/// Feature bit: settlement hold (`set_settlement_delay`, `get_settlement_delay`).
+pub const FEATURE_SETTLEMENT_DELAY: u64 = 1 << 2;
+/// Feature bit: dispute urgency score (`dispute_priority`).
+pub const FEATURE_DISPUTE_PRIORITY: u64 = 1 << 3;
+/// Feature bit: status aggregates (`status_aggregates`, `clinic_aggregates`).
+pub const FEATURE_STATUS_AGGREGATES: u64 = 1 << 4;
+/// Feature bit: presence commitments (`create_voucher_with_options`,
+/// `claim_with_proof`).
+pub const FEATURE_PRESENCE_COMMITMENT: u64 = 1 << 5;
+/// Feature bit: co-funding (`add_co_funder`).
+pub const FEATURE_CO_FUNDING: u64 = 1 << 6;
+/// Feature bit: clinic dispute responses (`respond_to_dispute`).
+pub const FEATURE_DISPUTE_RESPONSE: u64 = 1 << 7;
+/// Feature bit: attester share of the protocol fee.
+pub const FEATURE_ATTESTER_SHARE: u64 = 1 << 8;
+/// Feature bit: per-clinic escrow cap and exposure views.
+pub const FEATURE_ESCROW_CAP: u64 = 1 << 9;
+/// Feature bit: per-attester daily attestation cap.
+pub const FEATURE_ATTESTATION_CAP: u64 = 1 << 10;
+/// Feature bit: clinic capacity check at funding.
+pub const FEATURE_PROVIDER_CAPACITY: u64 = 1 << 11;
+/// Features enabled in this build, stored in instance storage as a bitfield.
+pub const FEATURES: u64 = common::FEATURE_UPGRADE
+    | FEATURE_DISPUTE_BOND
+    | FEATURE_SETTLEMENT_DELAY
+    | FEATURE_DISPUTE_PRIORITY
+    | FEATURE_STATUS_AGGREGATES
+    | FEATURE_PRESENCE_COMMITMENT
+    | FEATURE_CO_FUNDING
+    | FEATURE_DISPUTE_RESPONSE
+    | FEATURE_ATTESTER_SHARE
+    | FEATURE_ESCROW_CAP
+    | FEATURE_ATTESTATION_CAP
+    | FEATURE_PROVIDER_CAPACITY;
+
 #[contract]
 pub struct VoucherEscrow;
 
@@ -174,6 +211,7 @@ impl VoucherEscrow {
             },
         );
         extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Initialized { admin }.publish(&env);
         Ok(())
     }
@@ -1434,6 +1472,7 @@ impl VoucherEscrow {
             .instance()
             .set(&DataKey::StorageVersion, &new_version);
         extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Ok(())
     }
 
@@ -1443,6 +1482,16 @@ impl VoucherEscrow {
     /// comparing wasm hashes.
     pub fn version(env: Env) -> String {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Numeric contract version and the bitfield of enabled features.
+    ///
+    /// Written to instance storage when the contract is initialised and
+    /// refreshed by `migrate`. External tools and the indexer read it to see
+    /// which build and optional features a deployment runs. No signature is
+    /// required.
+    pub fn contract_info(env: Env) -> common::ContractInfo {
+        common::read_contract_info(&env, FEATURES)
     }
 
     // ----- internal -----

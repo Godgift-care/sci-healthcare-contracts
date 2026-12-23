@@ -11,7 +11,7 @@ Three contracts. `registry` and `receipt` hold no references and deploy first; `
 
 All amounts are `i128` in the token's smallest unit. All timestamps are `u64` seconds since epoch.
 
-`contracts/common` (`sci-common`) is an internal `rlib` shared by the three contracts: the TTL constants, the persistent-entry extension helper and the two-step admin handover (`propose_admin` / `take_pending_admin` / `require_admin`). It defines no contract entry points; each contract keeps its own `DataKey`, errors and events, so the public interface and the numbers callers see are unchanged. Faucet keeps its own shorter drip TTLs.
+`contracts/common` (`sci-common`) is an internal `rlib` shared by all five contracts: the TTL constants, the persistent-entry extension helper, the two-step admin handover (`propose_admin` / `take_pending_admin` / `require_admin`) and the contract version/feature storage (`contract_info`). It defines no contract entry points; each contract keeps its own `DataKey`, errors and events, so the public interface and the numbers callers see are unchanged. Faucet keeps its own shorter drip TTLs.
 
 The decisions that look surprising on a first read — a provider cannot attest its own voucher, `settle` and `refund` take no signature, beneficiary references are HMACs, and there is no general balance — are recorded with their reasoning and rejected alternatives in the [architecture decision records](../adr/README.md).
 
@@ -145,6 +145,7 @@ pub struct ServiceItem {
 | `is_verifier` | `addr` | `bool` | view | — |
 | `get_admin` | — | `Address` | view | `NotInitialized` |
 | `version` | — | `String` | view | — |
+| `contract_info` | — | `ContractInfo` | view | — |
 
 
 ### Attester track record
@@ -203,7 +204,7 @@ Price changes are scheduled, not sprung. `schedule_service_price(provider_addr, 
 
 A clinic declares how many vouchers it can serve at once with `set_capacity(provider_addr, max_outstanding)`; `0` — the default — means unlimited. `voucher` counts each clinic's outstanding vouchers (funded, claimed, attested or disputed) and refuses a new one at capacity with `ProviderAtCapacity`; the count drops when a voucher settles or refunds. Lowering the capacity never affects vouchers already funded. The change emits `capacity_changed` (topic `provider`; data `max_outstanding`).
 
-Every contract — registry, voucher, receipt and faucet — has a `version()` view returning the crate version it was built from (`CARGO_PKG_VERSION`, the workspace version, currently `0.2.0`). Use it to tell which build a deployment runs before relying on a newer function.
+Every contract — registry, voucher, receipt, faucet and sponsor — has a `version()` view returning the crate version it was built from (`CARGO_PKG_VERSION`, the workspace version, currently `0.2.0`) and a `contract_info()` view returning the stored numeric version and feature bitfield. Use them to tell which build a deployment runs, and which optional features it has, before relying on a newer function. See [Contract info](#contract-info-sci-common).
 
 ### Status lifecycle
 
@@ -279,6 +280,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 A signer is not the same as a role: `admin` must be the stored admin **and** sign, and the two checks are ordered so a wrong `admin` argument fails before any signature is requested.
 
@@ -465,6 +467,7 @@ pub struct StatusAggregate {     // one row of status_aggregates / clinic_aggreg
 | `quote` | `amount` | `(i128, i128)` | view |
 | `escrow_summary` | — | `(i128, i128)` | view |
 | `version` | — | `String` | view |
+| `contract_info` | — | `ContractInfo` | view |
 
 `max_amount` is the positive maximum amount for one voucher in the settlement token's smallest unit. The deployment default is 1,000,000,000 stroops (100 USDC at seven decimals). `create_voucher` accepts the cap itself and rejects larger amounts (`AmountExceedsMax`, #37). To change it, an admin calls `schedule_max_amount` with an `effective_at` at least 24 hours in the future; scheduling another value replaces the pending change and restarts the notice period. `activate_max_amount` is permissionless but succeeds only at or after that time. Until activation, the existing cap remains active. `get_pending_max_amount` returns the scheduled `(amount, effective_at)`, or `None`.
 
@@ -534,6 +537,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 `settle` and `refund` are the two permissionless rows, and that is the point:
 anyone may trigger them, so a provider is never dependent on the funder or an
@@ -738,6 +742,7 @@ pub struct Receipt {
 | `get_pending_minter` | — | `Option<Address>` | view |
 | `get_admin` | — | `Address` | view |
 | `version` | — | `String` | view |
+| `contract_info` | — | `ContractInfo` | view |
 
 Only the minter — the voucher contract — may mint. Contract instances are deployed before either is initialised, so the receipt book can name the voucher contract as minter in `initialize`. Changing the minter later is a two-step handover: `propose_minter` then `accept_minter`.
 
@@ -787,6 +792,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 ### Errors
 
@@ -833,6 +839,7 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 | `get_config` | — | `FaucetConfig` | view |
 | `next_drip_at` | `to` | `u64` (0 if allowed now) | view |
 | `version` | — | `String` | view |
+| `contract_info` | — | `ContractInfo` | view |
 
 `drip` requires the recipient's signature, so one wallet cannot drain the faucet into addresses it does not control, and each address may drip once per `cooldown`. A classic account needs a trustline for the token first; the token reports a missing one as its error `#13`.
 
@@ -856,6 +863,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_config` | none (view) |
 | `next_drip_at` | none (view) |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 | # | Error |
 | --- | --- |
@@ -944,6 +952,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `budget_summary` | none (view) |
 | `get_pending_admin` | none (view) |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 ### Errors
 
@@ -983,6 +992,68 @@ The table is checked against the `#[contractevent]` structs in
 `contracts/sponsor/src/events.rs` by `event_table_in_the_docs_matches_the_source`;
 adding, renaming or moving a field fails that test until the table is updated in
 the same change.
+
+---
+
+## Contract info (sci-common)
+
+Every contract stores its version and enabled features in its instance storage
+when it is initialised, under the shared key `ContractInfoKey::ContractInfo`.
+`contract_info()` returns that entry; no signature is required. It works from
+any external tool or the indexer, including one that reads the instance entry
+directly rather than calling the contract.
+
+```rust
+pub struct ContractInfo {
+    pub version: u32,   // major << 16 | minor << 8 | patch
+    pub features: u64,  // bitfield; bit N is set when feature N is enabled
+}
+```
+
+`version` is the crate version packed into one number: for example `0.2.0`
+is `0x000200` (512). It matches the string returned by `version()`.
+`features` has one bit per feature; a bit is set when the build includes that
+feature. `contract_info().has_feature(flag)` tests that every bit in `flag` is
+set. Bits are added, never reassigned, so a tool can cache what a bit meant.
+The view falls back to the running build's compiled-in values when an older
+deployment has nothing stored yet; `migrate` on the upgradable contracts
+rewrites the entry for the running build.
+
+| Contract | Bit | Feature | Flag |
+| --- | --- | --- | --- |
+| registry | 0 | `upgrade` and `migrate` | `FEATURE_UPGRADE` |
+| registry | 1 | Service category catalogue and gate | `FEATURE_SERVICE_CATEGORIES` |
+| registry | 2 | Refundable registration deposits | `FEATURE_REGISTRATION_DEPOSIT` |
+| registry | 3 | `register_providers_batch` | `FEATURE_BATCH_REGISTRATION` |
+| registry | 4 | Attester track record (`attester_stats`) | `FEATURE_ATTESTER_STATS` |
+| registry | 5 | Provider capacity (`set_capacity`, `get_capacity`) | `FEATURE_PROVIDER_CAPACITY` |
+| registry | 6 | Verifier role | `FEATURE_VERIFIER_ROLE` |
+| registry | 7 | Verification expiry and warnings | `FEATURE_VERIFICATION_EXPIRY` |
+| registry | 8 | Paged discovery (`list_providers`, `providers_in`) | `FEATURE_PAGED_DISCOVERY` |
+| voucher | 0 | `upgrade` and `migrate` | `FEATURE_UPGRADE` |
+| voucher | 1 | Dispute bonds | `FEATURE_DISPUTE_BOND` |
+| voucher | 2 | Settlement hold (`set_settlement_delay`) | `FEATURE_SETTLEMENT_DELAY` |
+| voucher | 3 | Dispute urgency score (`dispute_priority`) | `FEATURE_DISPUTE_PRIORITY` |
+| voucher | 4 | Status aggregates (`status_aggregates`, `clinic_aggregates`) | `FEATURE_STATUS_AGGREGATES` |
+| voucher | 5 | Presence commitments | `FEATURE_PRESENCE_COMMITMENT` |
+| voucher | 6 | Co-funding (`add_co_funder`) | `FEATURE_CO_FUNDING` |
+| voucher | 7 | Clinic dispute responses | `FEATURE_DISPUTE_RESPONSE` |
+| voucher | 8 | Attester share of the protocol fee | `FEATURE_ATTESTER_SHARE` |
+| voucher | 9 | Per-clinic escrow cap and exposure views | `FEATURE_ESCROW_CAP` |
+| voucher | 10 | Per-attester daily attestation cap | `FEATURE_ATTESTATION_CAP` |
+| voucher | 11 | Provider capacity check at funding | `FEATURE_PROVIDER_CAPACITY` |
+| receipt | 0 | `upgrade` and `migrate` | `FEATURE_UPGRADE` |
+| receipt | 1 | Wallet metadata (`name`, `symbol`, `receipt_uri`) | `FEATURE_WALLET_METADATA` |
+| receipt | 2 | Provider track record | `FEATURE_PROVIDER_TRACK_RECORD` |
+| receipt | 3 | Batch receipt reads (`get_receipts`) | `FEATURE_BATCH_READ` |
+| receipt | 4 | Batch TTL bump (`bump`) | `FEATURE_BATCH_BUMP` |
+| receipt | 5 | Protocol-wide totals (`totals`) | `FEATURE_PROTOCOL_TOTALS` |
+| faucet | 0 | Shared daily cap | `FEATURE_DAILY_CAP` |
+| faucet | 1 | Per-address lifetime cap | `FEATURE_LIFETIME_CAP` |
+| faucet | 2 | Pausing drips | `FEATURE_PAUSE` |
+| sponsor | 0 | Pausing deposits and matches | `FEATURE_PAUSE` |
+| sponsor | 1 | Per-provider sponsorship caps | `FEATURE_PER_PROVIDER_CAP` |
+| sponsor | 2 | Reconcile open matches | `FEATURE_RECONCILE` |
 
 ---
 
