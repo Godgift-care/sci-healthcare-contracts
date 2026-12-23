@@ -22,6 +22,9 @@ one, the ADR is the argument you have to answer.
 | [0002](0002-settle-and-refund-are-permissionless.md) | `settle` and `refund` need no signature | `voucher::settle`, `voucher::refund` |
 | [0003](0003-beneficiary-references-are-hmacs.md) | Beneficiary references are HMACs, not hashes | `Voucher::beneficiary_ref` |
 | [0004](0004-no-general-balance.md) | The contract holds no general balance | `voucher::fund`, `voucher::escrow_summary` |
+| [0005](0005-multi-contract-split.md) | The protocol is three core contracts, not one | `contracts/registry`, `contracts/voucher`, `contracts/receipt` |
+| [0006](0006-escrow-model.md) | Funds sit in per-voucher escrow until care is delivered | `voucher::create_voucher`, `voucher::pay_out`, `voucher::pay_back` |
+| [0007](0007-dispute-resolution-flow.md) | Disputes are resolved by a narrowly scoped admin | `voucher::dispute`, `voucher::resolve_dispute`, `voucher::resolve_split`, `voucher::refund` |
 
 New ADRs copy [0000-template.md](0000-template.md) and take the next number.
 An ADR is never rewritten to match a later decision: write a new one that

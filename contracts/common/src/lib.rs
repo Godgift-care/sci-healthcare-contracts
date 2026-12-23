@@ -11,7 +11,7 @@
 //! own `DataKey`, error type and events; only the storage mechanics are
 //! shared, so the on-chain interface is unchanged by using this crate.
 //!
-//! One module per concern: `admin`, `ttl` and `paging`. The upgrade event is in
+//! One module per concern: `admin`, `ttl`, `paging` and `retry`. The upgrade event is in
 //! its own crate, `sci-common-upgrade`, so contracts without `upgrade` do not
 //! carry it.
 //!
@@ -21,6 +21,7 @@
 
 mod admin;
 mod paging;
+mod retry;
 mod ttl;
 
 pub use admin::{
@@ -28,6 +29,10 @@ pub use admin::{
     AdminChanged, AdminProposed,
 };
 pub use paging::page_bounds;
+pub use retry::{
+    emit_retry_hint, is_retryable_error, retry_delay_secs, RetryHint, RETRY_BASE_DELAY_SECS,
+    RETRY_MAX_DELAY_SECS,
+};
 pub use ttl::{
     extend_instance, extend_persistent, ATTESTATIONS_TTL, DAY_IN_LEDGERS, INSTANCE_TTL_EXTEND,
     INSTANCE_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND, PERSISTENT_TTL_THRESHOLD,

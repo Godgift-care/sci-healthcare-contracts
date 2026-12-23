@@ -175,6 +175,7 @@ Notes:
 | `attestation_cap_changed` | `admin: Address` | `cap: u32` | `set_attestation_cap` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
+| `retry_hint` | `target: Address`, `function: Symbol` | `attempt: u32`, `delay_secs: u64`, `retry_at: u64` | `attest`, `resolve_dispute`/`resolve_split` when a best-effort registry call aborts (host or resource limit) |
 
 Notes:
 
@@ -199,6 +200,12 @@ Notes:
 - `voucher_amount_reduced` is emitted when a funder takes back an overpayment
   before the clinic claims the voucher. `refunded` is
   `previous_amount - amount`, and the voucher keeps the lower `amount`.
+- `retry_hint` is emitted only when a best-effort cross-contract call aborts
+  for a host or resource reason, and the outer call still succeeds. `attempt`
+  is 1-based, `delay_secs` doubles from 5 seconds and caps at 300, and
+  `retry_at` is the ledger timestamp at which a retry should be scheduled.
+  A contract error (such as the registry refusing an unauthorised caller) is
+  deterministic and does not produce a `retry_hint`.
 
 ## receipt
 
