@@ -288,3 +288,14 @@ pub struct PresenceThresholdChanged {
     pub admin: Address,
     pub threshold: i128,
 }
+
+/// Fired when a funder extends a voucher's expiry.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherExtended {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub old_expires_at: u64,
+    pub new_expires_at: u64,
+}

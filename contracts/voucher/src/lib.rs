@@ -58,8 +58,8 @@ pub use events::{
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
     VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded,
-    VoucherSettled,
+    VoucherDeclined, VoucherDisputed, VoucherExtended, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -910,6 +910,52 @@ impl VoucherEscrow {
         // A dispute nobody resolved in time was not rejected, so a bond, if
         // any, goes back in full.
         Self::release_bond(&env, &config, &voucher, 0)
+    }
+
+    /// Lets a funder extend a voucher's expiry when the voucher is still
+    /// `Funded`. The new expiry must be strictly later than the current one.
+    /// Once the window passes, the voucher behaves as normal (can be claimed,
+    /// attested, settled, or refunded at the new expiry).
+    ///
+    /// Errors:
+    ///
+    /// - `NotAuthorized` — the caller is not the voucher's funder.
+    /// - `InvalidStatus` — the voucher is no longer `Funded`.
+    /// - `InvalidExpiry` — `new_expires_at` is not strictly later than the
+    ///   current `expires_at`.
+    /// - `InvalidStatus` — the voucher is `Claimed` or later (already past
+    ///   the funded stage).
+    pub fn extend_expiry(
+        env: Env,
+        funder: Address,
+        voucher_id: u64,
+        new_expires_at: u64,
+    ) -> Result<(), VoucherError> {
+        funder.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.funder != funder {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Funded {
+            return Err(VoucherError::InvalidStatus);
+        }
+        if new_expires_at <= voucher.expires_at {
+            return Err(VoucherError::InvalidExpiry);
+        }
+
+        let old_expires_at = voucher.expires_at;
+        voucher.expires_at = new_expires_at;
+        write_voucher(&env, &mut voucher);
+
+        VoucherExtended {
+            funder,
+            voucher_id,
+            old_expires_at,
+            new_expires_at,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Admin resolves a dispute. `refund_funder` picks the winner.

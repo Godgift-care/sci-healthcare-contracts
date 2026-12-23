@@ -73,6 +73,11 @@ pub struct Provider {
     /// for, so `check_verification_expiry` warns at most once per cycle.
     /// Zero means no warning has fired for the current expiry.
     pub verification_warned_for: u64,
+    /// Expiry timestamp for provider verification. When `now > verified_until`,
+    /// `is_active_provider` returns false. Zero means no expiry is tracked
+    /// (provider stays active indefinitely). Set when activating a provider
+    /// with a validity duration, or renewed with `renew_verification`.
+    pub verified_until: u64,
 }
 
 /// Category of a care provider in the registry.
