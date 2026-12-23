@@ -314,9 +314,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: crate-ci/typos-action@v1
-        with:
-          config: .typos.toml
+      - name: Install typos
+        run: |
+          curl -sSfL https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz | tar xz
+          sudo mv typos /usr/local/bin/typos
+      - name: Check spelling
+        run: typos --config .typos.toml
 
   bot:
     name: auto-merge bot tests

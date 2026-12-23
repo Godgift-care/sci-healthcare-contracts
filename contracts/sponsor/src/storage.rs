@@ -158,29 +158,23 @@ pub(crate) fn reduce_committed_for_provider(
     provider: &Address,
     amount: i128,
 ) -> Result<(), SponsorError> {
-    let vec = &mut account.committed_per_provider;
     let mut found = false;
-    for _i in (0..vec.len()).rev() {
-        let idx = vec.iter().position(|(p, _)| p == *provider);
-        if idx.is_some() {
-            // Soroban Vec does not support indexing, so we drain and rebuild.
-            let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
-            for entry in vec.iter() {
-                let (p, a) = entry.clone();
-                if p == *provider {
-                    found = true;
-                    let new_a = a.checked_sub(amount).unwrap_or(0);
-                    if new_a > 0 {
-                        remaining.push_back((provider.clone(), new_a));
-                    }
-                    // If new_a == 0, the entry is removed (not re-added)
-                } else {
-                    remaining.push_back(entry);
-                }
+    // Soroban Vec does not support in-place mutation, so rebuild it once.
+    let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
+    for entry in account.committed_per_provider.iter() {
+        let (p, a) = entry.clone();
+        if p == *provider {
+            found = true;
+            let new_a = a.checked_sub(amount).unwrap_or(0);
+            if new_a > 0 {
+                remaining.push_back((p, new_a));
             }
-            *vec = remaining;
+            // If new_a == 0, the entry is removed (not re-added).
+        } else {
+            remaining.push_back(entry);
         }
     }
+    account.committed_per_provider = remaining;
     if found {
         // Also decrease the total committed balance.
         account.committed = account

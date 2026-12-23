@@ -18,7 +18,16 @@ pub(crate) struct StoredReceipt(
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct StoredReceiptV2(u64, BytesN<32>, Address, u32, i128, i128, i128, u64);
+pub(crate) struct StoredReceiptV2(
+    pub u64,
+    pub BytesN<32>,
+    pub Address,
+    pub u32,
+    pub i128,
+    pub i128,
+    pub i128,
+    pub u64,
+);
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]

@@ -48,13 +48,24 @@ EOF
 RPC_URL_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) usage; exit 0 ;;
-    --network) NETWORK="${2:?--network requires an argument}"; shift ;;
-    --rpc-url) RPC_URL_ARG="${2:?--rpc-url requires an argument}"; shift ;;
-    -*) die "unknown option: $1" ;;
-    *)
-      if [ -z "$RPC_URL_ARG" ]; then RPC_URL_ARG="$1"; else die "unexpected argument: $1"; fi
-      shift; continue ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  --network)
+    NETWORK="${2:?--network requires an argument}"
+    shift
+    ;;
+  --rpc-url)
+    RPC_URL_ARG="${2:?--rpc-url requires an argument}"
+    shift
+    ;;
+  -*) die "unknown option: $1" ;;
+  *)
+    if [ -z "$RPC_URL_ARG" ]; then RPC_URL_ARG="$1"; else die "unexpected argument: $1"; fi
+    shift
+    continue
+    ;;
   esac
   shift
 done
@@ -74,6 +85,7 @@ step() {
 
 on_error() {
   printf '\n\033[31mFAILED at: %s\033[0m\n' "$STEP" >&2
+  # shellcheck disable=SC2016
   printf 'Set DEBUG=1 and re-run with `bash -x` for the command that failed.\n' >&2
 }
 
@@ -88,9 +100,9 @@ require() {
 }
 
 rpc_health() {
-  curl -sf -X POST "$RPC_URL" \
+  grep -q '"status":"healthy"' < <(curl -sf -X POST "$RPC_URL" \
     -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null | grep -q '"status":"healthy"'
+    -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null)
 }
 
 require curl
@@ -147,8 +159,8 @@ step "Seeding with scripts/seed.sh"
 "$ROOT/scripts/seed.sh" "$NETWORK"
 
 step "Checking that voucher 1 is Attested on chain"
-# shellcheck disable=SC1090
 set -a
+# shellcheck source=/dev/null
 source "$ENV_FILE"
 set +a
 

@@ -87,20 +87,20 @@ impl StoredVoucher {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucherV3(
-    Address,         // funder
-    BytesN<32>,      // beneficiary_ref
-    Address,         // provider
-    u32,             // service_code
-    i128,            // amount
-    VoucherStatus,   // status
-    u64,             // created_at
-    u64,             // expires_at
-    u64,             // claimed_at
-    u64,             // attested_at
-    u64,             // dispute_deadline
-    Option<Address>, // attester
-    u64,             // disputed_at
-    u32,             // updated_ledger
+    pub Address,         // funder
+    pub BytesN<32>,      // beneficiary_ref
+    pub Address,         // provider
+    pub u32,             // service_code
+    pub i128,            // amount
+    pub VoucherStatus,   // status
+    pub u64,             // created_at
+    pub u64,             // expires_at
+    pub u64,             // claimed_at
+    pub u64,             // attested_at
+    pub u64,             // dispute_deadline
+    pub Option<Address>, // attester
+    pub u64,             // disputed_at
+    pub u32,             // updated_ledger
 );
 
 impl StoredVoucherV3 {
@@ -130,19 +130,19 @@ impl StoredVoucherV3 {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucherV2(
-    Address,         // funder
-    BytesN<32>,      // beneficiary_ref
-    Address,         // provider
-    u32,             // service_code
-    i128,            // amount
-    VoucherStatus,   // status
-    u64,             // created_at
-    u64,             // expires_at
-    u64,             // claimed_at
-    u64,             // attested_at
-    u64,             // dispute_deadline
-    Option<Address>, // attester
-    u64,             // disputed_at
+    pub Address,         // funder
+    pub BytesN<32>,      // beneficiary_ref
+    pub Address,         // provider
+    pub u32,             // service_code
+    pub i128,            // amount
+    pub VoucherStatus,   // status
+    pub u64,             // created_at
+    pub u64,             // expires_at
+    pub u64,             // claimed_at
+    pub u64,             // attested_at
+    pub u64,             // dispute_deadline
+    pub Option<Address>, // attester
+    pub u64,             // disputed_at
 );
 
 impl StoredVoucherV2 {

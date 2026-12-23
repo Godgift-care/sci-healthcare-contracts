@@ -36,14 +36,22 @@ Options:
 EOF
 }
 
-while [ $# -gt 0 ]; do
+if [ $# -gt 0 ]; then
   case "$1" in
-    -h|--help) usage; exit 0 ;;
-    -*) printf 'error: unknown option %s\n' "$1" >&2; exit 2 ;;
-    *) printf 'error: unexpected argument %s\n' "$1" >&2; exit 2 ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -*)
+    printf 'error: unknown option %s\n' "$1" >&2
+    exit 2
+    ;;
+  *)
+    printf 'error: unexpected argument %s\n' "$1" >&2
+    exit 2
+    ;;
   esac
-  shift
-done
+fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -208,7 +216,7 @@ SCRIPTS_WITH_HELP=(
 )
 for script in "${SCRIPTS_WITH_HELP[@]}"; do
   output="$("$ROOT/$script" --help 2>&1)" || fail "$script --help exited non-zero"
-  printf '%s' "$output" | grep -qi 'usage' || fail "$script --help output does not mention Usage"
+  grep -qi 'usage' <<<"$output" || fail "$script --help output does not mention Usage"
   pass "$script --help exits 0"
 done
 

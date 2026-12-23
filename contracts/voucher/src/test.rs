@@ -5574,3 +5574,100 @@ fn invalid_or_missing_max_amount_changes_are_rejected() {
     let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
     assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
 }
+
+#[test]
+fn old_v3_and_v2_voucher_layouts_still_decode() {
+    let f = setup();
+    let expires_at = START_TIME + 30 * 24 * 60 * 60;
+    let deadline = START_TIME + 20 + DISPUTE_WINDOW;
+
+    let v3_id = 78u64;
+    let v3 = crate::storage::StoredVoucherV3(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Disputed,
+        START_TIME,
+        expires_at,
+        START_TIME + 10,
+        START_TIME + 20,
+        deadline,
+        Some(f.attester.clone()),
+        START_TIME + 30,
+        4242u32,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(v3_id), &v3);
+    });
+    let decoded = f.voucher.get_voucher(&v3_id);
+    assert_eq!(decoded.id, v3_id);
+    assert_eq!(decoded.status, VoucherStatus::Disputed);
+    assert_eq!(decoded.updated_ledger, 4242);
+    assert_eq!(
+        decoded.response_code, 0,
+        "the old layout had no response code"
+    );
+    assert_eq!(decoded.attester, Some(f.attester.clone()));
+
+    let v2_id = 79u64;
+    let v2 = crate::storage::StoredVoucherV2(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        expires_at,
+        START_TIME + 10,
+        START_TIME + 20,
+        deadline,
+        Some(f.attester.clone()),
+        START_TIME + 30,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(v2_id), &v2);
+    });
+    let decoded = f.voucher.get_voucher(&v2_id);
+    assert_eq!(decoded.id, v2_id);
+    assert_eq!(decoded.status, VoucherStatus::Attested);
+    assert_eq!(decoded.updated_ledger, 0);
+    assert_eq!(decoded.response_code, 0);
+    assert_eq!(decoded.disputed_at, START_TIME + 30);
+}
+
+#[test]
+fn voucher_storage_version_increments_with_admin_migration() {
+    let f = setup();
+    assert_eq!(f.voucher.get_storage_version(), 0);
+
+    let stranger = Address::generate(&f.env);
+    let err = f.voucher.try_migrate(&stranger).err().unwrap().unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 2);
+}
+
+#[test]
+fn require_moved_rejects_any_wrong_balance_delta() {
+    assert_eq!(crate::VoucherEscrow::require_moved(0, 100, 100), Ok(()));
+    assert_eq!(
+        crate::VoucherEscrow::require_moved(100, 99, 100),
+        Err(VoucherError::TokenAmountMismatch)
+    );
+    assert_eq!(
+        crate::VoucherEscrow::require_moved(0, 50, 100),
+        Err(VoucherError::TokenAmountMismatch)
+    );
+}

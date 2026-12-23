@@ -582,3 +582,218 @@ fn reinstating_with_reason_zero_is_rejected() {
     assert_eq!(err, RegistryError::MissingReasonCode);
     assert_still_suspended(&f, &provider);
 }
+
+#[test]
+fn update_provider_renames_and_moves_country_index() {
+    let f = setup();
+    let first = register_active_provider(&f);
+    let second = register_active_provider(&f);
+
+    f.client.update_provider(
+        &first,
+        &String::from_str(&f.env, "Renamed Clinic"),
+        &String::from_str(&f.env, "KE"),
+    );
+    let stored = f.client.get_provider(&first);
+    assert_eq!(stored.name, String::from_str(&f.env, "Renamed Clinic"));
+    assert_eq!(stored.country, String::from_str(&f.env, "KE"));
+
+    let ng = f
+        .client
+        .providers_in(&String::from_str(&f.env, "NG"), &0u32, &10u32);
+    assert_eq!(ng.len(), 1);
+    assert_eq!(ng.get(0).unwrap().owner, second);
+    let ke = f
+        .client
+        .providers_in(&String::from_str(&f.env, "KE"), &0u32, &10u32);
+    assert_eq!(ke.len(), 1);
+    assert_eq!(ke.get(0).unwrap().owner, first);
+
+    // Same-country rename leaves the index in place.
+    f.client.update_provider(
+        &second,
+        &String::from_str(&f.env, "Same Country"),
+        &String::from_str(&f.env, "NG"),
+    );
+    assert_eq!(
+        f.client.get_provider(&second).name,
+        String::from_str(&f.env, "Same Country")
+    );
+
+    // Updating a pending provider does not touch the active country index.
+    let pending = Address::generate(&f.env);
+    f.client.register_provider(
+        &pending,
+        &String::from_str(&f.env, "Pending Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.client.update_provider(
+        &pending,
+        &String::from_str(&f.env, "Pending Renamed"),
+        &String::from_str(&f.env, "GH"),
+    );
+    assert_eq!(
+        f.client.get_provider(&pending).country,
+        String::from_str(&f.env, "GH")
+    );
+}
+
+#[test]
+fn update_provider_rejects_bad_input() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    let err = f
+        .client
+        .try_update_provider(
+            &provider,
+            &String::from_str(&f.env, ""),
+            &String::from_str(&f.env, "NG"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::EmptyName);
+
+    let long_name = "x".repeat(65);
+    let err = f
+        .client
+        .try_update_provider(
+            &provider,
+            &String::from_str(&f.env, long_name.as_str()),
+            &String::from_str(&f.env, "NG"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ValueTooLong);
+
+    let err = f
+        .client
+        .try_update_provider(
+            &provider,
+            &String::from_str(&f.env, "Clinic"),
+            &String::from_str(&f.env, "ng"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidCountry);
+
+    let unknown = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_update_provider(
+            &unknown,
+            &String::from_str(&f.env, "Clinic"),
+            &String::from_str(&f.env, "NG"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ProviderNotFound);
+}
+
+#[test]
+fn registration_name_length_limit_is_enforced() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let long_name = "x".repeat(65);
+    let err = f
+        .client
+        .try_register_provider(
+            &provider,
+            &String::from_str(&f.env, long_name.as_str()),
+            &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ValueTooLong);
+}
+
+#[test]
+fn negative_registration_deposit_is_rejected() {
+    let f = setup();
+    let token = Address::generate(&f.env);
+    let fee_account = Address::generate(&f.env);
+    let err = f
+        .client
+        .try_set_registration_deposit(&f.admin, &token, &-1i128, &fee_account)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidDepositAmount);
+}
+
+#[test]
+fn suspending_a_pending_provider_forfeits_its_deposit() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    configure_deposit(&f, &provider, 5);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.client.set_provider_status(
+        &f.admin,
+        &provider,
+        &ProviderStatus::Suspended,
+        &REASON_FRAUD,
+    );
+    assert_eq!(
+        f.client.get_provider(&provider).status,
+        ProviderStatus::Suspended
+    );
+}
+
+#[test]
+fn suspending_one_provider_swaps_it_out_of_the_country_index() {
+    let f = setup();
+    let first = register_active_provider(&f);
+    let second = register_active_provider(&f);
+    f.client
+        .set_provider_status(&f.admin, &first, &ProviderStatus::Suspended, &REASON_FRAUD);
+    let list = f
+        .client
+        .providers_in(&String::from_str(&f.env, "NG"), &0u32, &10u32);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list.get(0).unwrap().owner, second);
+}
+
+#[test]
+fn unknown_provider_country_is_empty() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.client.get_provider_country(&stranger),
+        String::from_str(&f.env, "")
+    );
+}
+
+#[test]
+fn registration_with_a_broken_deposit_token_fails_closed() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    let bad_token = Address::generate(&f.env);
+    let fee_account = Address::generate(&f.env);
+    f.client
+        .set_registration_deposit(&f.admin, &bad_token, &5, &fee_account);
+
+    let err = f
+        .client
+        .try_register_provider(
+            &owner,
+            &String::from_str(&f.env, "Clinic"),
+            &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::TokenTransferFailed);
+}

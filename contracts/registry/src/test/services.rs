@@ -554,3 +554,42 @@ fn a_retired_clinic_cannot_manage_its_catalog() {
         .unwrap();
     assert_eq!(err, RegistryError::ProviderNotActive);
 }
+
+#[test]
+fn upsert_service_rejects_empty_and_oversized_labels() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    let err = f
+        .client
+        .try_upsert_service(
+            &provider,
+            &101u32,
+            &String::from_str(&f.env, ""),
+            &30_000_000i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::EmptyName);
+
+    let long_label = "x".repeat(49);
+    let err = f
+        .client
+        .try_upsert_service(
+            &provider,
+            &101u32,
+            &String::from_str(&f.env, long_label.as_str()),
+            &30_000_000i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ValueTooLong);
+}
+
+#[test]
+fn unknown_service_category_is_not_active() {
+    let f = setup();
+    assert!(!f.client.is_category_active(&999u32));
+}

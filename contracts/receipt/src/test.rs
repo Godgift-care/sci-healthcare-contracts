@@ -2163,3 +2163,36 @@ fn upgrade_and_migrate_receipt() {
     f.client.migrate(&f.admin);
     assert_eq!(f.client.get_storage_version(), 1);
 }
+
+#[test]
+fn v2_receipt_without_external_ref_still_decodes() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 43u64;
+    let old = crate::storage::StoredReceiptV2(
+        id,
+        bref(&f.env, 7),
+        provider.clone(),
+        101u32,
+        30_000_000i128,
+        300_000i128,
+        29_700_000i128,
+        1_700_000_000u64,
+    );
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    let r = f.client.get_receipt(&id);
+    assert_eq!(r.voucher_id, id);
+    assert_eq!(r.provider, provider);
+    assert_eq!(r.amount, 30_000_000);
+    assert_eq!(r.fee, 300_000);
+    assert_eq!(r.net, 29_700_000);
+    assert_eq!(r.external_ref, None);
+    assert_eq!(r.settled_at, 1_700_000_000);
+}

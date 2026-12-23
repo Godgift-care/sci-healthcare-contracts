@@ -269,6 +269,51 @@ fn rules_outside_what_the_desk_accepts_are_rejected() {
         f.desk.try_set_rules(&f.sponsor, &bad),
         Err(Ok(SponsorError::InvalidRules))
     );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, 1_000);
+    bad.cap_per_provider = -1;
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, 1_000);
+    bad.starts_at = 200;
+    bad.ends_at = 100;
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+}
+
+#[test]
+fn a_provider_outside_the_sponsors_list_cannot_be_matched() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.eligible_providers = vec![&f.env, Address::generate(&f.env)];
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::ProviderNotEligible))
+    );
+}
+
+#[test]
+fn per_provider_cap_blocks_matches_past_the_cap() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.cap_per_provider = CONSULT_PRICE / 2;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::CapExceeded))
+    );
 }
 
 // ----- matching -----
@@ -2171,4 +2216,73 @@ fn stored_type_fixtures_decode_against_current_code() {
             matched_at: START_TIME,
         },
     );
+}
+
+#[test]
+fn reconcile_keeps_an_open_match_whose_voucher_is_missing() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut account = f.desk.get_sponsor(&f.sponsor);
+    account.open_matches.push_back(crate::OpenMatch {
+        matched_voucher_id: 9_999,
+        amount: 1,
+    });
+    f.env.as_contract(&f.desk_addr, || {
+        crate::storage::write_account(&f.env, &account);
+    });
+
+    f.desk.reconcile_sponsor(&f.sponsor);
+    let after = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(after.open_matches.len(), 1);
+    assert_eq!(after.open_matches.get(0).unwrap().matched_voucher_id, 9_999);
+}
+
+#[test]
+fn committed_per_provider_storage_tracks_adds_and_reductions() {
+    use crate::SponsorAccount;
+
+    let env = Env::default();
+    let sponsor = Address::generate(&env);
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+    let third = Address::generate(&env);
+    let mut account = SponsorAccount {
+        sponsor,
+        deposited: 1_000,
+        committed: 1_000,
+        refunded: 0,
+        withdrawn: 0,
+        rules: rules(&env, ONE_FOR_ONE, CAP),
+        open_matches: Vec::new(&env),
+        committed_per_provider: Vec::new(&env),
+    };
+
+    crate::storage::add_committed_for_provider(&mut account, &env, first.clone(), 500);
+    assert_eq!(
+        crate::storage::committed_for_provider(&account, &first),
+        500
+    );
+    crate::storage::add_committed_for_provider(&mut account, &env, first.clone(), 300);
+    assert_eq!(
+        crate::storage::committed_for_provider(&account, &first),
+        300
+    );
+    crate::storage::add_committed_for_provider(&mut account, &env, second.clone(), 200);
+
+    crate::storage::reduce_committed_for_provider(&mut account, &env, &first, 100).unwrap();
+    assert_eq!(
+        crate::storage::committed_for_provider(&account, &first),
+        200
+    );
+    crate::storage::reduce_committed_for_provider(&mut account, &env, &first, 200).unwrap();
+    assert_eq!(crate::storage::committed_for_provider(&account, &first), 0);
+    assert_eq!(
+        crate::storage::committed_for_provider(&account, &second),
+        200
+    );
+
+    // Reducing a provider that has no entry still decreases the total.
+    let before = account.committed;
+    crate::storage::reduce_committed_for_provider(&mut account, &env, &third, 50).unwrap();
+    assert_eq!(account.committed, before - 50);
 }
