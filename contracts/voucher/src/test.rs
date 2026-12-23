@@ -6158,3 +6158,151 @@ fn memo_is_optional_and_can_be_set_before_claim() {
         Err(Ok(VoucherError::MemoNotAllowed))
     );
 }
+
+// ----- memo, contribution and series error paths -----
+
+#[test]
+fn memo_and_contribution_errors_are_typed() {
+    let f = setup();
+    let id = fund(&f);
+    let stranger = Address::generate(&f.env);
+    let memo = BytesN::from_array(&f.env, &[1u8; 32]);
+
+    assert_eq!(
+        f.voucher.try_set_memo(&stranger, &id, &Some(memo)),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_contribute(&f.provider, &id, &1_000),
+        Err(Ok(VoucherError::SelfFunded))
+    );
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &id, &0),
+        Err(Ok(VoucherError::InvalidContribution))
+    );
+    assert_eq!(
+        f.voucher
+            .try_contribute(&f.funder, &id, &DEFAULT_MAX_VOUCHER_AMOUNT),
+        Err(Ok(VoucherError::AmountExceedsMax))
+    );
+
+    let capped = fund(&f);
+    f.voucher
+        .set_max_escrow_per_provider(&f.admin, &(CONSULT_PRICE + 1));
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &capped, &2),
+        Err(Ok(VoucherError::EscrowCapReached))
+    );
+    f.voucher.set_max_escrow_per_provider(&f.admin, &0);
+
+    let claimed = fund(&f);
+    f.voucher.claim(&f.provider, &claimed);
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &claimed, &1),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+
+    let expired = fund(&f);
+    advance(&f.env, 31 * 24 * 60 * 60);
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &expired, &1),
+        Err(Ok(VoucherError::VoucherExpired))
+    );
+}
+
+#[test]
+fn contributions_merge_and_plain_vouchers_report_the_funder() {
+    let f = setup();
+    let plain = fund(&f);
+    let list = f.voucher.get_contributions(&plain);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list.get(0).unwrap(), (f.funder.clone(), CONSULT_PRICE));
+
+    f.voucher
+        .contribute(&f.funder, &plain, &(CONSULT_PRICE / 2));
+    let list = f.voucher.get_contributions(&plain);
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        list.get(0).unwrap(),
+        (f.funder.clone(), CONSULT_PRICE + CONSULT_PRICE / 2)
+    );
+}
+
+#[test]
+fn series_errors_and_toggling() {
+    let f = setup();
+    let day = 24 * 60 * 60;
+    let original = fund(&f);
+    let stranger = Address::generate(&f.env);
+
+    assert_eq!(
+        f.voucher
+            .try_create_voucher_series(&f.funder, &original, &0),
+        Err(Ok(VoucherError::InvalidSeriesInterval))
+    );
+    assert_eq!(
+        f.voucher
+            .try_create_voucher_series(&stranger, &original, &day),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    let claimed = fund(&f);
+    f.voucher.claim(&f.provider, &claimed);
+    assert_eq!(
+        f.voucher
+            .try_create_voucher_series(&f.funder, &claimed, &day),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+
+    let series_id = f.voucher.create_voucher_series(&f.funder, &original, &day);
+    assert_eq!(
+        f.voucher.try_issue_series_voucher(&stranger, &series_id),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher
+            .try_set_series_active(&stranger, &series_id, &false),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    f.voucher.set_series_active(&f.funder, &series_id, &false);
+    assert!(!f.voucher.get_series(&series_id).active);
+    advance(&f.env, day);
+    assert_eq!(
+        f.voucher.try_issue_series_voucher(&f.funder, &series_id),
+        Err(Ok(VoucherError::SeriesInactive))
+    );
+    f.voucher.set_series_active(&f.funder, &series_id, &true);
+    let next = f.voucher.issue_series_voucher(&f.funder, &series_id);
+    assert_eq!(f.voucher.get_voucher_series_id(&next), Some(series_id));
+
+    // A funding failure inside issue propagates.
+    let series2 = f.voucher.create_voucher_series(&f.funder, &original, &day);
+    advance(&f.env, day);
+    f.registry.set_provider_status(
+        &f.admin,
+        &f.provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+    assert_eq!(
+        f.voucher.try_issue_series_voucher(&f.funder, &series2),
+        Err(Ok(VoucherError::ProviderNotActive))
+    );
+}
+
+#[test]
+fn settlement_fails_when_receipt_mint_fails() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+
+    let stranger = Address::generate(&f.env);
+    f.receipts.propose_minter(&f.admin, &stranger);
+    f.receipts.accept_minter(&stranger);
+
+    assert_eq!(
+        f.voucher.try_settle(&id),
+        Err(Ok(VoucherError::ReceiptMintFailed))
+    );
+}

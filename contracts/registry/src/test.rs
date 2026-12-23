@@ -13,6 +13,9 @@ use crate::{
     ServiceItem, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
 };
 
+mod providers;
+mod services;
+
 /// Reason codes as documented in `docs/protocol/trust.md`: codes are added,
 /// never renumbered. `1` is "verified" — the routine reason an admin
 /// activates a freshly verified clinic.
@@ -3883,4 +3886,29 @@ fn upgrade_and_migrate_registry() {
     assert_eq!(f.client.get_storage_version(), 1);
     f.client.migrate(&f.admin);
     assert_eq!(f.client.get_storage_version(), 2);
+}
+
+// ----- verifier events -----
+
+#[test]
+fn verifier_added_event_snapshot() {
+    let f = setup();
+    let verifier = Address::generate(&f.env);
+
+    f.client.add_verifier(&f.admin, &verifier);
+
+    let e = one_event(&f);
+    assert_layout(&e, "verifier_added", &[ScVal::from(&verifier)], &[]);
+}
+
+#[test]
+fn verifier_removed_event_snapshot() {
+    let f = setup();
+    let verifier = Address::generate(&f.env);
+    f.client.add_verifier(&f.admin, &verifier);
+
+    f.client.remove_verifier(&f.admin, &verifier);
+
+    let e = one_event(&f);
+    assert_layout(&e, "verifier_removed", &[ScVal::from(&verifier)], &[]);
 }

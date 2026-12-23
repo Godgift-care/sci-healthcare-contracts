@@ -2229,3 +2229,75 @@ fn a_match_during_notice_prevents_the_withdrawal() {
         Err(Ok(SponsorError::WithdrawExceedsBudget))
     );
 }
+
+#[test]
+fn extra_rule_and_withdrawal_errors_are_typed() {
+    let f = setup();
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.cap_per_provider = -1;
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.starts_at = 10;
+    bad.ends_at = 5;
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    for _ in 0..21 {
+        bad.eligible_providers.push_back(Address::generate(&f.env));
+    }
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    assert_eq!(
+        f.desk.try_request_withdraw(&f.sponsor, &0),
+        Err(Ok(SponsorError::InvalidAmount))
+    );
+    assert_eq!(
+        f.desk.try_request_withdraw(&f.sponsor, &(BUDGET + 1)),
+        Err(Ok(SponsorError::WithdrawExceedsBudget))
+    );
+
+    assert_eq!(
+        f.desk.try_cancel_withdraw_request(&f.sponsor),
+        Err(Ok(SponsorError::NoWithdrawRequest))
+    );
+    f.desk.request_withdraw(&f.sponsor, &1_000);
+    f.desk.cancel_withdraw_request(&f.sponsor);
+    assert_eq!(f.desk.get_withdraw_request(&f.sponsor), None);
+}
+
+#[test]
+fn provider_and_cap_rules_are_enforced() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let other = Address::generate(&f.env);
+
+    let mut r = rules(&f.env, ONE_FOR_ONE, CAP);
+    r.eligible_providers = vec![&f.env, other];
+    f.desk.set_rules(&f.sponsor, &r);
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::ProviderNotEligible))
+    );
+
+    let mut r = rules(&f.env, ONE_FOR_ONE, CAP);
+    r.cap_per_provider = 1;
+    f.desk.set_rules(&f.sponsor, &r);
+    let original2 = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original2),
+        Err(Ok(SponsorError::CapExceeded))
+    );
+}
