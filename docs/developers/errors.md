@@ -110,6 +110,8 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
+| 56 | `EmptyBatch` | `resolve_stale_disputes` was called with no voucher ids. | Pass at least one id. |
+| 57 | `BatchTooLarge` | `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`. | Split the list into smaller calls. |
 
 ## receipt
 

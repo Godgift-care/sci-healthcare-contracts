@@ -315,6 +315,10 @@ pub enum VoucherError {
     InvalidExpiryWarningInterval = 54,
     /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
     InvalidEscrowCapWarnBps = 55,
+    /// `resolve_stale_disputes` was called with an empty list of ids.
+    EmptyBatch = 56,
+    /// `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`.
+    BatchTooLarge = 57,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

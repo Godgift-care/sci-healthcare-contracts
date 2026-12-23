@@ -1305,7 +1305,7 @@ Union.
 
 ## voucher
 
-58 functions, 1 error enum, 30 events, 22 custom types.
+59 functions, 1 error enum, 30 events, 22 custom types.
 
 ### Functions
 
@@ -1904,6 +1904,31 @@ Union.
 | `admin` | `Address` | — |
 | `voucher_id` | `u64` | — |
 | `to_provider` | `i128` | — |
+
+#### `resolve_stale_disputes`
+
+`resolve_stale_disputes(admin: Address, voucher_ids: Vec<u64>) -> Result<u32, VoucherError>`
+
+> Resolves a batch of stale disputes under the default rule: the whole
+> voucher goes back to the funder, as the permissionless `refund` does
+> once a dispute has waited `DISPUTE_RESOLUTION_SECS` (30 days).
+>
+> `voucher_ids` must hold between 1 and `MAX_BATCH_RESOLVE` ids
+> (`EmptyBatch`, `BatchTooLarge`), so a keeper clearing a backlog pays
+> for a bounded transaction. Every listed voucher must exist, be
+> `Disputed`, and be at or past its resolution deadline: `disputed_at +
+> DISPUTE_RESOLUTION_SECS` (`VoucherNotFound`, `InvalidStatus`,
+> `NotYetExpired`).
+>
+> All or nothing: if any id fails, the whole call reverts and no voucher
+> is resolved. Each resolution emits its own `DisputeResolved` and
+> `VoucherRefunded` event, exactly as `resolve_dispute(..., true)` does.
+> Returns how many vouchers were resolved.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `voucher_ids` | `Vec<u64>` | — |
 
 #### `respond_to_dispute`
 
@@ -2618,6 +2643,8 @@ Topics: `voucher_settled`
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS`. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
+| 56 | `EmptyBatch` | `resolve_stale_disputes` was called with an empty list of ids. |
+| 57 | `BatchTooLarge` | `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`. |
 
 ### Types
 
