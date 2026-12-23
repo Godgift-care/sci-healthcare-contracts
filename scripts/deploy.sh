@@ -34,28 +34,40 @@ usage() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --force) FORCE=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    -*) printf 'error: unknown option %s\n' "$1" >&2; exit 2 ;;
-    *)
-      if [ -z "$NETWORK" ]; then
-        NETWORK="$1"
-      else
-        printf 'error: unexpected argument %s\n' "$1" >&2
-        exit 2
-      fi
-      shift
-      ;;
+  --force)
+    FORCE=1
+    shift
+    ;;
+  --dry-run)
+    DRY_RUN=1
+    shift
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -*)
+    printf 'error: unknown option %s\n' "$1" >&2
+    exit 2
+    ;;
+  *)
+    if [ -z "$NETWORK" ]; then
+      NETWORK="$1"
+    else
+      printf 'error: unexpected argument %s\n' "$1" >&2
+      exit 2
+    fi
+    shift
+    ;;
   esac
 done
 NETWORK="${NETWORK:-testnet}"
 
 ADMIN="${ADMIN:-sci-admin}"
 ISSUER="${ISSUER:-sci-issuer}"
-DISPUTE_WINDOW="${DISPUTE_WINDOW:-259200}"   # 72 hours, in seconds
-FEE_BPS="${FEE_BPS:-100}"                    # 1%
-ATTESTER_SHARE_BPS="${ATTESTER_SHARE_BPS:-50}" # half the fee, in bps of the amount
+DISPUTE_WINDOW="${DISPUTE_WINDOW:-259200}"             # 72 hours, in seconds
+FEE_BPS="${FEE_BPS:-100}"                              # 1%
+ATTESTER_SHARE_BPS="${ATTESTER_SHARE_BPS:-50}"         # half the fee, in bps of the amount
 MAX_VOUCHER_AMOUNT="${MAX_VOUCHER_AMOUNT:-1000000000}" # 100 USDC, in stroops
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -95,6 +107,7 @@ run_quiet_or_already_deployed() {
 capture() {
   local var="$1"
   shift
+  # shellcheck disable=SC2016 # literal $(...) is the point: it previews the command, not expands it
   printf '+ %s="$(%s)"\n' "$var" "$(quote_cmd "$@")"
   if [ "$DRY_RUN" -eq 1 ]; then
     printf -v "$var" '<%s>' "$var"
@@ -118,7 +131,6 @@ run mkdir -p "$(dirname "$OUT")"
 
 capture ADMIN_ADDR stellar keys address "$ADMIN"
 capture ISSUER_ADDR stellar keys address "$ISSUER"
-capture SPONSOR_ADDR stellar keys address "$SPONSOR"
 
 # Public-network safeguard: mainnet requires explicit operator confirmation.
 # --dry-run is still allowed (it sends no transactions), but an interactive
@@ -128,7 +140,7 @@ if [ "$NETWORK" = "mainnet" ] && [ "$DRY_RUN" -eq 0 ]; then
   printf 'Admin identity:  %s (%s)\n' "$ADMIN" "$ADMIN_ADDR"
   printf 'Issuer identity: %s (%s)\n' "$ISSUER" "$ISSUER_ADDR"
   printf '\nType the word \033[1mmainnet\033[0m to confirm, or press Ctrl-C to abort: '
-  read -r _confirm < /dev/tty
+  read -r _confirm </dev/tty
   if [ "$_confirm" != "mainnet" ]; then
     printf 'Aborted.\n' >&2
     exit 1
@@ -156,7 +168,7 @@ echo "  USDC: $USDC_ID"
 
 # Contracts deploy in dependency order: registry and receipt own no
 # references, voucher points at both, sponsor depends on both.
-say "Deploying sponsor desk"
+say "Deploying registry"
 capture REGISTRY_ID stellar contract deploy \
   --wasm "$WASM_DIR/sci_registry.wasm" \
   --source-account "$ADMIN" --network "$NETWORK"
@@ -197,6 +209,13 @@ run stellar contract invoke --id "$VOUCHER_ID" --source-account "$ADMIN" \
   --fee_bps "$FEE_BPS" \
   --attester_share_bps "$ATTESTER_SHARE_BPS" \
   --fee_account "$ADMIN_ADDR"
+
+# Until the registry knows the voucher contract it refuses to count
+# attestations and upheld disputes, and those outcomes are not counted later.
+say "Letting the voucher escrow record attester outcomes"
+run stellar contract invoke --id "$REGISTRY_ID" --source-account "$ADMIN" \
+  --network "$NETWORK" -- set_voucher_contract \
+  --admin "$ADMIN_ADDR" --voucher "$VOUCHER_ID"
 
 say "Deploying sponsor desk"
 capture SPONSOR_ID stellar contract deploy \
@@ -241,7 +260,7 @@ BLOCK
   exit 0
 fi
 
-cat > "$OUT" <<ENVEOF
+cat >"$OUT" <<ENVEOF
 STELLAR_NETWORK=$NETWORK
 REGISTRY_CONTRACT_ID=$REGISTRY_ID
 VOUCHER_CONTRACT_ID=$VOUCHER_ID
@@ -259,9 +278,9 @@ OUT_JSON="${OUT%.env}.json"
 DEPLOYED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 RELEASE_TAG="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || printf 'dev')"
 registry_hash="$(grep 'sci_registry\.wasm' "$WASM_DIR/SHA256SUMS" 2>/dev/null | awk '{print $1}' || printf '')"
-voucher_hash="$(grep 'sci_voucher\.wasm'   "$WASM_DIR/SHA256SUMS" 2>/dev/null | awk '{print $1}' || printf '')"
-receipt_hash="$(grep 'sci_receipt\.wasm'   "$WASM_DIR/SHA256SUMS" 2>/dev/null | awk '{print $1}' || printf '')"
-cat > "$OUT_JSON" <<JSONEOF
+voucher_hash="$(grep 'sci_voucher\.wasm' "$WASM_DIR/SHA256SUMS" 2>/dev/null | awk '{print $1}' || printf '')"
+receipt_hash="$(grep 'sci_receipt\.wasm' "$WASM_DIR/SHA256SUMS" 2>/dev/null | awk '{print $1}' || printf '')"
+cat >"$OUT_JSON" <<JSONEOF
 {
   "network": "$NETWORK",
   "deployed_at": "$DEPLOYED_AT",
