@@ -111,7 +111,7 @@ fn bump_extends_receipt_ttl_without_changing_fields() {
         &provider,
         &101u32,
         &30_000_000,
-        &0,
+        &0i128,
         &30_000_000,
     );
     let before = f.client.get_receipt(&1u64);

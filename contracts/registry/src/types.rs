@@ -66,6 +66,13 @@ pub struct Provider {
     pub category: ProviderCategory,
     /// Hash of the verification evidence bundle (e.g. licence, inspection report).
     pub verification_evidence: Option<BytesN<32>>,
+    /// When this provider's verification lapses, set by `set_verification_expiry`.
+    /// Zero means no expiry is tracked.
+    pub verification_expires_at: u64,
+    /// The `verification_expires_at` value a warning has already been fired
+    /// for, so `check_verification_expiry` warns at most once per cycle.
+    /// Zero means no warning has fired for the current expiry.
+    pub verification_warned_for: u64,
 }
 
 /// Category of a care provider in the registry.
@@ -152,6 +159,10 @@ pub enum DataKey {
     Verifier(Address),
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// Admin-configured window before `verification_expires_at` in which
+    /// `check_verification_expiry` warns. Absent means
+    /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
+    ExpiryWarningWindow,
     /// The voucher contract allowed to record attester outcomes.
     VoucherContract,
     /// An attester's `AttesterStats`.
@@ -169,13 +180,18 @@ pub struct AttesterStats {
     pub disputes_upheld: u32,
 }
 
-/// Storage keys of the shared service category catalogue.
+/// Instance-storage keys for the shared service-category catalogue.
+///
+/// Kept in a dedicated enum (not `DataKey`) so the category feature's keys are
+/// grouped and the catalogue can be gated on and off without touching the
+/// per-provider registry keys. Stored in the contract instance because the
+/// catalogue is small, admin-managed config read on nearly every service call.
 #[contracttype]
 #[derive(Clone)]
 pub enum CategoryKey {
-    /// Whether new services must use an active category. Unset means no.
+    /// Whether category enforcement is switched on. Absent means off.
     Gate,
-    /// A catalogue entry, by service code.
+    /// Catalogue entry for a service category `code`.
     Item(u32),
 }
 
@@ -231,11 +247,13 @@ pub enum RegistryError {
     InvalidDepositAmount = 17,
     TokenTransferFailed = 18,
     TokenAmountMismatch = 19,
-    /// A name or label is longer than `MAX_NAME_LEN` or `MAX_LABEL_LEN`.
+    /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
+    /// A verification expiry warning window must be positive.
+    InvalidExpiryWarningWindow = 93,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

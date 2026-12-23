@@ -564,12 +564,12 @@ impl SponsorDesk {
                 return Err(SponsorError::InvalidRules);
             }
         }
-        // eligible_providers is bounded; enforce a reasonable cap.
-        if rules.eligible_providers.len() > 20 {
-            return Err(SponsorError::InvalidRules);
-        }
         // A campaign cannot start after it ends (when both are set).
         if rules.starts_at > 0 && rules.ends_at > 0 && rules.starts_at > rules.ends_at {
+            return Err(SponsorError::InvalidRules);
+        }
+        // eligible_providers is bounded; enforce a reasonable cap.
+        if rules.eligible_providers.len() > 20 {
             return Err(SponsorError::InvalidRules);
         }
         Ok(())
@@ -692,11 +692,11 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
-            let Some((_, _, provider, _, _, status, _, _)) =
-                vouchers.voucher_summary(&open.matched_voucher_id)
-            else {
-                return Err(SponsorError::VoucherNotFound);
-            };
+            let summary = vouchers
+                .voucher_summary(&open.matched_voucher_id)
+                .ok_or(SponsorError::VoucherNotFound)?;
+            let provider = summary.2;
+            let status = summary.5;
             match status {
                 VOUCHER_STATUS_SETTLED => {
                     // The money became care: it stays spent.

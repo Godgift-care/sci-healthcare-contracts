@@ -225,9 +225,9 @@ Every public function, with the exact signer it demands — no signature that is
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
 | `update_provider` | `owner` |
-| `update_provider_category` | `provider_addr` |
-| `set_provider_status` | `admin` |
+| `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
+| `update_provider_category` | `provider_addr` |
 | `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
 | `remove_service` | `provider_addr` |
@@ -311,6 +311,8 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
+| `verification_expiry_set` | `provider` | `expires_at` |
+| `verification_expiring_soon` | `provider` | `expires_at`, `now` |
 | `service_upserted` | `provider`, `code` | `label`, `price` |
 | `service_removed` | `provider` | `code` |
 | `service_price_scheduled` | `provider`, `code` | `price`, `effective_at` |
@@ -590,21 +592,25 @@ rejects the voucher's own provider even if it holds that role.
 | 29 | `InvalidPresenceProof` |
 | 30 | `NoPresenceCommitment` |
 | 31 | `InvalidDisputeWindow` |
-| 32 | `PresenceCommitmentRequired` |
-| 33 | `InvalidPresenceThreshold` |
-| 34 | `TokenAmountMismatch` |
-| 35 | `InvalidResponseCode` |
-| 36 | `DisputeAlreadyResponded` |
-| 37 | `AmountExceedsMax` |
-| 38 | `MaxAmountNoticeTooShort` |
-| 39 | `NoPendingMaxAmount` |
-| 40 | `MaxAmountChangeNotReady` |
-| 41 | `InvalidMaxAmount` |
-| 42 | `PriceChanged` |
-| 43 | `SelfFunded` |
-| 44 | `AmountAboveMaxPrice` |
-| 45 | `ReceiptMintFailed` |
-| 46 | `InvalidDisputeBond` |
+| 35 | `AmountAboveMaxPrice` |
+| 36 | `InvalidMaxAmount` |
+| 37 | `MaxAmountNoticeTooShort` |
+| 38 | `NoPendingMaxAmount` |
+| 39 | `MaxAmountChangeNotReady` |
+| 40 | `DisputeAlreadyResponded` |
+| 41 | `InvalidResponseCode` |
+| 42 | `SelfFunded` |
+| 43 | `PresenceCommitmentRequired` |
+| 44 | `AmountExceedsMax` |
+| 45 | `PriceChanged` |
+| 46 | `TokenAmountMismatch` |
+| 47 | `InvalidPresenceThreshold` |
+| 48 | `InvalidOutcomeCode` |
+| 49 | `CoFunderAlreadySet` |
+| 50 | `InvalidCoFunderAmount` |
+| 51 | `InvalidCoFunder` |
+| 52 | `ReceiptMintFailed` |
+| 53 | `InvalidDisputeBond` |
 
 ### Events
 

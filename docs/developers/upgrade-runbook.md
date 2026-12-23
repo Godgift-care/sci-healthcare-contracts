@@ -217,18 +217,22 @@ The storage version does not go back down. Follow the
 
 ## Worked example: adding the dispute time to a voucher
 
-This change is in the repository. A voucher used to be stored as 13 values. Two
-were added at the end: `response_code`, the clinic's answer to a dispute, and
-`disputed_at`, when the dispute was raised.
+This change is in the repository. A voucher used to be stored as 13 values. Five
+were added at the end: `disputed_at`, when the dispute was raised;
+`response_code`, the clinic's answer to it; `outcome_code`, what the attester
+recorded; and `co_funder` with `co_funder_share`, for a second funder.
 
 **Reading the old form.** `StoredVoucher` in `contracts/voucher/src/storage.rs`
 is stored as a plain list, so the code can tell the layouts apart by length:
 
 | Length | Type | Missing values read as |
 | --- | --- | --- |
-| 12 | `StoredVoucherV1` | `updated_ledger`, `response_code`, `disputed_at` = 0 |
-| 13 | `StoredVoucherV2` | `response_code`, `disputed_at` = 0 |
-| 15 | `StoredVoucher` | none missing |
+| 12 | `StoredVoucherV1` | `updated_ledger` = 0, and as for 13 |
+| 13 | `StoredVoucherV2` | `disputed_at` = 0, and as for 14 |
+| 14 | `StoredVoucherV3` | `response_code` = 0, and as for 15 |
+| 15 | `StoredVoucherV4` | `outcome_code` = 0, and as for 16 |
+| 16 | `StoredVoucherV5` | `co_funder` = none, `co_funder_share` = 0 |
+| 18 | `StoredVoucher` | none missing |
 
 **Moving the data.** Nothing is rewritten at upgrade time. Each voucher is saved
 in the new form the next time something happens to it. Rewriting them all in
@@ -242,7 +246,7 @@ by anyone **at once**, before the admin has decided. Nothing crashes and no test
 of the layout fails. That is why step 5 closes open disputes first and why the
 rehearsal prints a `WARNING`.
 
-**Going back.** After the upgrade, any voucher that changes is stored as 15
+**Going back.** After the upgrade, any voucher that changes is stored as 18
 values, which the old code cannot read. So this change can only go forward.
 
 ### Try it yourself

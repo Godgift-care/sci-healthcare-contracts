@@ -85,7 +85,7 @@ step() {
 
 on_error() {
   printf '\n\033[31mFAILED at: %s\033[0m\n' "$STEP" >&2
-  # shellcheck disable=SC2016 # the backticks are literal
+  # shellcheck disable=SC2016 # the backticks and $ are literal text for the user to type, not shell syntax
   printf 'Set DEBUG=1 and re-run with `bash -x` for the command that failed.\n' >&2
 }
 

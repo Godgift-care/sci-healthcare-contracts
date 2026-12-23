@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2086 # $N ("--network $NETWORK") is deliberately unquoted to split into two CLI args
 #
 # Seeds a deployed SCI Healthcare instance with a demo provider, service,
 # attester and one full voucher lifecycle. Safe to run against testnet only.

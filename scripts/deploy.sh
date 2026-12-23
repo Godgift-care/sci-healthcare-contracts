@@ -107,7 +107,7 @@ run_quiet_or_already_deployed() {
 capture() {
   local var="$1"
   shift
-  # shellcheck disable=SC2016 # printed as shell text, not expanded
+  # shellcheck disable=SC2016 # literal $(...) is the point: it previews the command, not expands it
   printf '+ %s="$(%s)"\n' "$var" "$(quote_cmd "$@")"
   if [ "$DRY_RUN" -eq 1 ]; then
     printf -v "$var" '<%s>' "$var"

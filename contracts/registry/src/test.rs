@@ -267,7 +267,7 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "set_provider_status",
-        auth: signer("`admin`", admin_addr),
+        auth: signer("`caller`", admin_addr),
     },
     AuthCase {
         function: "set_verification_evidence",
@@ -1684,6 +1684,8 @@ fn stored_type_fixtures_decode_against_current_code() {
             reason_code: REASON_VERIFIED,
             category: ProviderCategory::Clinic,
             verification_evidence: None,
+            verification_expires_at: 0,
+            verification_warned_for: 0,
         },
     );
     check_stored_type(
@@ -1838,6 +1840,18 @@ fn existing_service_unaffected_after_deprecation() {
     // A price cut on the already-listed service still works.
     f.client.upsert_service(&provider, &1u32, &label, &90i128);
     assert_eq!(f.client.get_service_price(&provider, &1u32), 90i128);
+}
+
+#[test]
+fn empty_category_label_rejected() {
+    let f = setup();
+    let err = f
+        .client
+        .try_add_category(&f.admin, &1u32, &String::from_str(&f.env, ""))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::EmptyName);
 }
 
 #[test]

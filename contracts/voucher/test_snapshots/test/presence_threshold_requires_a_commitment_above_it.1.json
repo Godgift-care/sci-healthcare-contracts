@@ -183,6 +183,56 @@
     ],
     [
       [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+              "function_name": "remove_service",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                },
+                {
+                  "u32": 101
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+              "function_name": "upsert_service",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                },
+                {
+                  "u32": 101
+                },
+                {
+                  "string": "Outpatient consult"
+                },
+                {
+                  "i128": "55000000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
         {
           "function": {
@@ -194,7 +244,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "i128": "33000000"
+                  "i128": "60000000"
                 }
               ]
             }
@@ -226,7 +276,7 @@
                   "u32": 101
                 },
                 {
-                  "i128": "32999999"
+                  "i128": "59999999"
                 },
                 {
                   "u64": "1702592000"
@@ -248,7 +298,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
                     },
                     {
-                      "i128": "32999999"
+                      "i128": "59999999"
                     }
                   ]
                 }
@@ -282,7 +332,7 @@
                   "u32": 101
                 },
                 {
-                  "i128": "33000000"
+                  "i128": "60000000"
                 },
                 {
                   "u64": "1702592000"
@@ -304,7 +354,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
                     },
                     {
-                      "i128": "33000000"
+                      "i128": "60000000"
                     }
                   ]
                 }
@@ -340,7 +390,7 @@
                   "u32": 101
                 },
                 {
-                  "i128": "33000001"
+                  "i128": "60000001"
                 },
                 {
                   "u64": "1702592000"
@@ -380,7 +430,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
                     },
                     {
-                      "i128": "33000001"
+                      "i128": "60000001"
                     }
                   ]
                 }
@@ -478,6 +528,26 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
                 "ledger_key_nonce": {
+                  "nonce": "1194852393571756375"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "ledger_key_nonce": {
                   "nonce": "4270020994084947596"
                 }
               },
@@ -518,26 +588,6 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "6277191135259896685"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "key": {
-                "ledger_key_nonce": {
                   "nonce": "8370022561469687789"
                 }
               },
@@ -558,7 +608,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "1194852393571756375"
+                  "nonce": "115220454072064130"
                 }
               },
               "durability": "temporary",
@@ -578,7 +628,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "1301173170172112462"
+                  "nonce": "3126073502131104533"
                 }
               },
               "durability": "temporary",
@@ -598,7 +648,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "5806905060045992000"
+                  "nonce": "7270604957039011794"
                 }
               },
               "durability": "temporary",
@@ -658,7 +708,47 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "6517132746326325848"
+                  "nonce": "2781962168096793370"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "5806905060045992000"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "6277191135259896685"
                 }
               },
               "durability": "temporary",
@@ -905,6 +995,22 @@
                       "symbol": "verification_evidence"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_expires_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_warned_for"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }
@@ -1041,7 +1147,7 @@
                       "symbol": "price"
                     },
                     "val": {
-                      "i128": "30000000"
+                      "i128": "55000000"
                     }
                   }
                 ]
@@ -1179,7 +1285,7 @@
                       "symbol": "value"
                     },
                     "val": {
-                      "i128": "99000000"
+                      "i128": "180000000"
                     }
                   },
                   {
@@ -1273,7 +1379,7 @@
                     "u32": 101
                   },
                   {
-                    "i128": "32999999"
+                    "i128": "59999999"
                   },
                   {
                     "u32": 0
@@ -1298,10 +1404,17 @@
                     "u32": 0
                   },
                   {
+                    "u64": "0"
+                  },
+                  {
                     "u32": 0
                   },
                   {
-                    "u64": "0"
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
                   }
                 ]
               }
@@ -1344,7 +1457,7 @@
                     "u32": 101
                   },
                   {
-                    "i128": "33000000"
+                    "i128": "60000000"
                   },
                   {
                     "u32": 0
@@ -1369,10 +1482,17 @@
                     "u32": 0
                   },
                   {
+                    "u64": "0"
+                  },
+                  {
                     "u32": 0
                   },
                   {
-                    "u64": "0"
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
                   }
                 ]
               }
@@ -1415,7 +1535,7 @@
                     "u32": 101
                   },
                   {
-                    "i128": "33000001"
+                    "i128": "60000001"
                   },
                   {
                     "u32": 1
@@ -1440,10 +1560,17 @@
                     "u32": 0
                   },
                   {
+                    "u64": "0"
+                  },
+                  {
                     "u32": 0
                   },
                   {
-                    "u64": "0"
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
                   }
                 ]
               }
@@ -1574,7 +1701,7 @@
                         ]
                       },
                       "val": {
-                        "i128": "99000000"
+                        "i128": "180000000"
                       }
                     },
                     {
@@ -1586,7 +1713,7 @@
                         ]
                       },
                       "val": {
-                        "i128": "33000000"
+                        "i128": "60000000"
                       }
                     }
                   ]
@@ -1671,7 +1798,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "901000000"
+                      "i128": "820000000"
                     }
                   },
                   {
@@ -1723,7 +1850,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "99000000"
+                      "i128": "180000000"
                     }
                   },
                   {

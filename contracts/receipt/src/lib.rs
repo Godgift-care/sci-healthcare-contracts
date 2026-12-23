@@ -165,7 +165,8 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
-    /// `bump` was given more than `MAX_RECEIPTS_PER_BUMP` ids.
+    /// A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so
+    /// it cannot exceed the host's resource limits; split the ids and retry.
     BatchTooLarge = 11,
 }
 
@@ -427,15 +428,20 @@ impl ReceiptBook {
         receipts
     }
 
-    /// Extends the TTL of existing receipts without changing them.
+    /// Extends the storage lifetime of a batch of receipts without touching
+    /// their fields.
     ///
-    /// Permissionless: anyone may keep a receipt alive. Unknown ids are
-    /// ignored; more than `MAX_RECEIPTS_PER_BUMP` ids is `BatchTooLarge`.
-    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
-        if ids.len() > MAX_RECEIPTS_PER_BUMP {
+    /// Permissionless maintenance: anyone may pay the ledger cost to keep a
+    /// clinic's receipts alive, so a long-lived track record is never archived
+    /// for want of a signer. Unknown ids are skipped, exactly like
+    /// `get_receipts`. A batch larger than `MAX_RECEIPTS_PER_BUMP` is refused
+    /// with `BatchTooLarge` so one call cannot exceed the host's resource
+    /// limits; split the ids and call again.
+    pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
             return Err(ReceiptError::BatchTooLarge);
         }
-        for voucher_id in ids.iter() {
+        for voucher_id in voucher_ids.iter() {
             let key = DataKey::Receipt(voucher_id);
             if env.storage().persistent().has(&key) {
                 common::extend_persistent(&env, &key);

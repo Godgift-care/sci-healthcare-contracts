@@ -67,6 +67,19 @@ pub struct Voucher {
     pub updated_ledger: u32,
     /// Clinic's response to a dispute; zero means no response was submitted.
     pub response_code: u32,
+    /// Clinical outcome code recorded by the attester alongside attestation;
+    /// zero (`OUTCOME_UNSPECIFIED`) means `attest` was used instead of
+    /// `attest_with_outcome`, or no outcome was given.
+    pub outcome_code: u32,
+    /// A second funder who topped up this voucher with `add_co_funder`
+    /// while it was still `Funded`. `None` until one does.
+    pub co_funder: Option<Address>,
+    /// The co-funder's share of `amount`, set once by `add_co_funder` and
+    /// never afterwards. Zero while `co_funder` is `None`. On refund, this
+    /// much goes back to `co_funder` and `amount - co_funder_share` to
+    /// `funder`; on settlement the clinic is paid against the combined
+    /// `amount` as always.
+    pub co_funder_share: i128,
 }
 
 /// Optional terms a funder can attach to a voucher with
@@ -228,44 +241,59 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
-    /// This voucher is above the admin-set presence threshold, so it must be
-    /// funded with a `presence_commitment`.
-    PresenceCommitmentRequired = 32,
-    /// The presence threshold cannot be negative.
-    InvalidPresenceThreshold = 33,
-    /// The settlement token moved a different amount than requested: the
-    /// escrow received less (or more) than a funder paid in, or a payout
-    /// debited the escrow or credited the recipient by something other than
-    /// the amount sent. Happens only with a token that charges transfer fees
-    /// or runs hooks; USDC on Stellar never does. The whole call reverts.
-    TokenAmountMismatch = 34,
-    /// A dispute response must carry a nonzero code.
-    InvalidResponseCode = 35,
-    /// The clinic has already responded to this dispute.
-    DisputeAlreadyResponded = 36,
-    /// The amount is above the protocol's maximum for one voucher.
-    AmountExceedsMax = 37,
-    /// A new maximum voucher amount needs at least
-    /// `MAX_AMOUNT_CHANGE_DELAY_SECS` of notice.
-    MaxAmountNoticeTooShort = 38,
-    /// There is no scheduled maximum voucher amount to activate.
-    NoPendingMaxAmount = 39,
-    /// The scheduled maximum voucher amount is still in its notice period.
-    MaxAmountChangeNotReady = 40,
-    /// The maximum voucher amount must be positive.
-    InvalidMaxAmount = 41,
-    /// The registry price changed between the quote the funder saw and this
-    /// call. Nothing was escrowed; re-quote before signing.
-    PriceChanged = 42,
-    /// A clinic cannot fund a voucher that pays itself.
-    SelfFunded = 43,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
-    AmountAboveMaxPrice = 44,
+    AmountAboveMaxPrice = 35,
+    /// A configured maximum voucher amount was zero or negative.
+    InvalidMaxAmount = 36,
+    /// A scheduled maximum-amount change gave less than the required notice.
+    MaxAmountNoticeTooShort = 37,
+    /// `apply_max_amount` ran with no maximum-amount change pending.
+    NoPendingMaxAmount = 38,
+    /// A pending maximum-amount change has not yet reached its effective time.
+    MaxAmountChangeNotReady = 39,
+    /// The clinic already responded to this dispute; a dispute is answered once.
+    DisputeAlreadyResponded = 40,
+    /// A dispute response code was zero; zero means "no response".
+    InvalidResponseCode = 41,
+    /// A voucher was funded by the clinic that would be paid for it.
+    SelfFunded = 42,
+    /// The service requires a presence commitment that was not supplied.
+    PresenceCommitmentRequired = 43,
+    /// The funded amount is above the configured maximum voucher amount.
+    AmountExceedsMax = 44,
+    /// The listed service price changed between funding and settlement.
+    PriceChanged = 45,
+    /// A token transfer moved a different amount than the contract expected.
+    TokenAmountMismatch = 46,
+    /// A configured presence-commitment threshold was negative.
+    InvalidPresenceThreshold = 47,
+    /// An outcome code given to `attest_with_outcome` is not one of the
+    /// allowed values.
+    InvalidOutcomeCode = 48,
+    /// `add_co_funder` on a voucher that already has one: only a single
+    /// co-funder is supported per voucher.
+    CoFunderAlreadySet = 49,
+    /// A co-funder contribution was zero or negative.
+    InvalidCoFunderAmount = 50,
+    /// The co-funder is the same address as the funder, or the provider.
+    InvalidCoFunder = 51,
     /// The receipt book refused to mint the care receipt. The payout is
     /// rolled back with it, so the call can be retried.
-    ReceiptMintFailed = 45,
+    ReceiptMintFailed = 52,
     /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
-    InvalidDisputeBond = 46,
+    InvalidDisputeBond = 53,
+}
+
+/// Clinical outcome recorded alongside an attestation, bounded to a known
+/// set so the indexer and any downstream reporting can trust the value.
+pub const OUTCOME_UNSPECIFIED: u32 = 0;
+pub const OUTCOME_TREATED: u32 = 1;
+pub const OUTCOME_REFERRED: u32 = 2;
+pub const OUTCOME_NO_SHOW: u32 = 3;
+
+/// Whether `code` is one of the allowed outcome codes.
+pub fn is_valid_outcome_code(code: u32) -> bool {
+    matches!(code, OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW)
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
