@@ -93,7 +93,7 @@ The voucher expired unclaimed, the clinic was no longer active before it could b
 
 ## The dispute sequence
 
-Everyone in a dispute has a fixed part to play: the admin can resolve it, and if the admin does not act within 30 days anyone can refund it to the funder:
+Everyone in a dispute has a fixed part to play: the admin can resolve it, and if the admin does not act within 30 days anyone can refund it to the funder (see [Multi-contract sequence diagrams](sequence-diagrams.md) for all five multi-contract call flows):
 
 ```mermaid
 sequenceDiagram

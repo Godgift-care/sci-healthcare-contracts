@@ -149,7 +149,7 @@ Thick arrows are cross-contract calls, declared in [`contracts/voucher/src/inter
     └── refund (claimed, never attested, 7 days past expiry)
 ```
 
-`settle` and `refund` are **permissionless** — a clinic never depends on the funder or an operator to get paid.
+`settle` and `refund` are **permissionless** — a clinic never depends on the funder or an operator to get paid. For step-by-step cross-contract call flows across funding, claiming, attesting, settling, and disputing, see [Multi-contract sequence diagrams](docs/protocol/sequence-diagrams.md).
 
 ## Trust model, stated plainly
 
