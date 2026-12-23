@@ -933,6 +933,17 @@ just storage-counts
 Explain a changed count in the pull request. An increase is a fee and
 entry-limit regression, and a decrease is a cost improvement worth recording.
 
+### Entry-point cost budgets
+
+The voucher and registry `AUTH_MATRIX` suites assert native Soroban test-host
+CPU and memory estimates against per-entry-point suite budgets. The checks are
+a CI regression guard; native-host estimates are not deployed-WASM gas
+measurements and should not be substituted for a Stellar transaction
+simulation. Each public entry point is exercised in the valid, typical fixture
+used by the authorization matrix. Calls with variable-size inputs need
+separate worst-case fixtures before their budget can be treated as
+worst-case coverage.
+
 ### Stored-type upgrade safety
 
 Entries written by one release may outlive the release that wrote them. Each
