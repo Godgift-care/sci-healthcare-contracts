@@ -16,22 +16,24 @@
 <a href=#16 id=16 data-nosnippet>16</a>    <span class="kw">fn </span>get_service_price(env: Env, provider_addr: Address, code: u32) -&gt; i128;
 <a href=#17 id=17 data-nosnippet>17</a>    <span class="kw">fn </span>is_service_available(env: Env, provider_addr: Address, code: u32) -&gt; bool;
 <a href=#18 id=18 data-nosnippet>18</a>    <span class="kw">fn </span>get_capacity(env: Env, provider_addr: Address) -&gt; u32;
-<a href=#19 id=19 data-nosnippet>19</a>}
-<a href=#20 id=20 data-nosnippet>20</a>
-<a href=#21 id=21 data-nosnippet>21</a><span class="doccomment">/// The slice of `sci-receipt` this contract depends on.
-<a href=#22 id=22 data-nosnippet>22</a></span><span class="attr">#[allow(dead_code, clippy::too_many_arguments)]
-<a href=#23 id=23 data-nosnippet>23</a>#[contractclient(name = <span class="string">"ReceiptClient"</span>)]
-<a href=#24 id=24 data-nosnippet>24</a></span><span class="kw">pub trait </span>ReceiptInterface {
-<a href=#25 id=25 data-nosnippet>25</a>    <span class="kw">fn </span>mint(
-<a href=#26 id=26 data-nosnippet>26</a>        env: Env,
-<a href=#27 id=27 data-nosnippet>27</a>        minter: Address,
-<a href=#28 id=28 data-nosnippet>28</a>        voucher_id: u64,
-<a href=#29 id=29 data-nosnippet>29</a>        beneficiary_ref: BytesN&lt;<span class="number">32</span>&gt;,
-<a href=#30 id=30 data-nosnippet>30</a>        provider: Address,
-<a href=#31 id=31 data-nosnippet>31</a>        service_code: u32,
-<a href=#32 id=32 data-nosnippet>32</a>        amount: i128,
-<a href=#33 id=33 data-nosnippet>33</a>        fee: i128,
-<a href=#34 id=34 data-nosnippet>34</a>        net: i128,
-<a href=#35 id=35 data-nosnippet>35</a>    );
-<a href=#36 id=36 data-nosnippet>36</a>}
+<a href=#19 id=19 data-nosnippet>19</a>    <span class="kw">fn </span>record_attestation(env: Env, voucher: Address, attester: Address, voucher_id: u64);
+<a href=#20 id=20 data-nosnippet>20</a>    <span class="kw">fn </span>record_dispute_upheld(env: Env, voucher: Address, attester: Address, voucher_id: u64);
+<a href=#21 id=21 data-nosnippet>21</a>}
+<a href=#22 id=22 data-nosnippet>22</a>
+<a href=#23 id=23 data-nosnippet>23</a><span class="doccomment">/// The slice of `sci-receipt` this contract depends on.
+<a href=#24 id=24 data-nosnippet>24</a></span><span class="attr">#[allow(dead_code, clippy::too_many_arguments)]
+<a href=#25 id=25 data-nosnippet>25</a>#[contractclient(name = <span class="string">"ReceiptClient"</span>)]
+<a href=#26 id=26 data-nosnippet>26</a></span><span class="kw">pub trait </span>ReceiptInterface {
+<a href=#27 id=27 data-nosnippet>27</a>    <span class="kw">fn </span>mint(
+<a href=#28 id=28 data-nosnippet>28</a>        env: Env,
+<a href=#29 id=29 data-nosnippet>29</a>        minter: Address,
+<a href=#30 id=30 data-nosnippet>30</a>        voucher_id: u64,
+<a href=#31 id=31 data-nosnippet>31</a>        beneficiary_ref: BytesN&lt;<span class="number">32</span>&gt;,
+<a href=#32 id=32 data-nosnippet>32</a>        provider: Address,
+<a href=#33 id=33 data-nosnippet>33</a>        service_code: u32,
+<a href=#34 id=34 data-nosnippet>34</a>        amount: i128,
+<a href=#35 id=35 data-nosnippet>35</a>        fee: i128,
+<a href=#36 id=36 data-nosnippet>36</a>        net: i128,
+<a href=#37 id=37 data-nosnippet>37</a>    );
+<a href=#38 id=38 data-nosnippet>38</a>}
 </code></pre></div></section></main></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["CategoryKey","DataKey","ProviderCategory","ProviderStatus","RegistryError"],"struct":["Provider","RegistrationDepositConfig","ServiceItem"]};
+window.SIDEBAR_ITEMS = {"enum":["CategoryKey","DataKey","ProviderCategory","ProviderStatus","RegistryError"],"struct":["AttesterStats","Category","Provider","RegistrationDepositConfig","ServiceItem"]};

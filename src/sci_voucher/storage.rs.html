@@ -570,35 +570,65 @@
 <a href=#570 id=570 data-nosnippet>570</a>    env.storage().instance().set(<span class="kw-2">&amp;</span>DataKey::EscrowCap, <span class="kw-2">&amp;</span>cap);
 <a href=#571 id=571 data-nosnippet>571</a>}
 <a href=#572 id=572 data-nosnippet>572</a>
-<a href=#573 id=573 data-nosnippet>573</a><span class="doccomment">/// The value above which a voucher must carry a presence commitment; 0 when
-<a href=#574 id=574 data-nosnippet>574</a>/// there is no protocol-level requirement.
-<a href=#575 id=575 data-nosnippet>575</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>read_presence_threshold(env: <span class="kw-2">&amp;</span>Env) -&gt; i128 {
-<a href=#576 id=576 data-nosnippet>576</a>    env.storage()
-<a href=#577 id=577 data-nosnippet>577</a>        .instance()
-<a href=#578 id=578 data-nosnippet>578</a>        .get(<span class="kw-2">&amp;</span>DataKey::PresenceThreshold)
-<a href=#579 id=579 data-nosnippet>579</a>        .unwrap_or(<span class="number">0</span>)
-<a href=#580 id=580 data-nosnippet>580</a>}
-<a href=#581 id=581 data-nosnippet>581</a>
-<a href=#582 id=582 data-nosnippet>582</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>write_presence_threshold(env: <span class="kw-2">&amp;</span>Env, threshold: i128) {
-<a href=#583 id=583 data-nosnippet>583</a>    env.storage()
-<a href=#584 id=584 data-nosnippet>584</a>        .instance()
-<a href=#585 id=585 data-nosnippet>585</a>        .set(<span class="kw-2">&amp;</span>DataKey::PresenceThreshold, <span class="kw-2">&amp;</span>threshold);
-<a href=#586 id=586 data-nosnippet>586</a>}
-<a href=#587 id=587 data-nosnippet>587</a>
-<a href=#588 id=588 data-nosnippet>588</a><span class="attr">#[cfg(test)]
-<a href=#589 id=589 data-nosnippet>589</a></span><span class="kw">mod </span>storage_coverage {
-<a href=#590 id=590 data-nosnippet>590</a>    <span class="kw">use </span>super::<span class="kw-2">*</span>;
-<a href=#591 id=591 data-nosnippet>591</a>
-<a href=#592 id=592 data-nosnippet>592</a>    <span class="attr">#[test]
-<a href=#593 id=593 data-nosnippet>593</a>    </span><span class="kw">fn </span>write_options_with_default_options_returns_early() {
-<a href=#594 id=594 data-nosnippet>594</a>        <span class="kw">let </span>env = Env::default();
-<a href=#595 id=595 data-nosnippet>595</a>        <span class="kw">let </span>contract_id = env.register(<span class="kw">crate</span>::VoucherEscrow, ());
-<a href=#596 id=596 data-nosnippet>596</a>        env.as_contract(<span class="kw-2">&amp;</span>contract_id, || {
-<a href=#597 id=597 data-nosnippet>597</a>            <span class="kw">let </span>id = <span class="number">1u64</span>;
-<a href=#598 id=598 data-nosnippet>598</a>            <span class="kw">let </span>options = VoucherOptions::default();
-<a href=#599 id=599 data-nosnippet>599</a>            write_options(<span class="kw-2">&amp;</span>env, id, <span class="kw-2">&amp;</span>options);
-<a href=#600 id=600 data-nosnippet>600</a>            <span class="macro">assert_eq!</span>(read_options(<span class="kw-2">&amp;</span>env, id), VoucherOptions::default());
-<a href=#601 id=601 data-nosnippet>601</a>        });
-<a href=#602 id=602 data-nosnippet>602</a>    }
-<a href=#603 id=603 data-nosnippet>603</a>}
+<a href=#573 id=573 data-nosnippet>573</a><span class="doccomment">/// Dispute bond in basis points of the voucher amount; 0 when never set.
+<a href=#574 id=574 data-nosnippet>574</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>read_dispute_bond_bps(env: <span class="kw-2">&amp;</span>Env) -&gt; u32 {
+<a href=#575 id=575 data-nosnippet>575</a>    env.storage()
+<a href=#576 id=576 data-nosnippet>576</a>        .instance()
+<a href=#577 id=577 data-nosnippet>577</a>        .get(<span class="kw-2">&amp;</span>DataKey::DisputeBondBps)
+<a href=#578 id=578 data-nosnippet>578</a>        .unwrap_or(<span class="number">0</span>)
+<a href=#579 id=579 data-nosnippet>579</a>}
+<a href=#580 id=580 data-nosnippet>580</a>
+<a href=#581 id=581 data-nosnippet>581</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>write_dispute_bond_bps(env: <span class="kw-2">&amp;</span>Env, bps: u32) {
+<a href=#582 id=582 data-nosnippet>582</a>    env.storage().instance().set(<span class="kw-2">&amp;</span>DataKey::DisputeBondBps, <span class="kw-2">&amp;</span>bps);
+<a href=#583 id=583 data-nosnippet>583</a>}
+<a href=#584 id=584 data-nosnippet>584</a>
+<a href=#585 id=585 data-nosnippet>585</a><span class="doccomment">/// The bond held for a voucher's open dispute; 0 when none is.
+<a href=#586 id=586 data-nosnippet>586</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>read_dispute_bond(env: <span class="kw-2">&amp;</span>Env, id: u64) -&gt; i128 {
+<a href=#587 id=587 data-nosnippet>587</a>    env.storage()
+<a href=#588 id=588 data-nosnippet>588</a>        .persistent()
+<a href=#589 id=589 data-nosnippet>589</a>        .get(<span class="kw-2">&amp;</span>DataKey::DisputeBond(id))
+<a href=#590 id=590 data-nosnippet>590</a>        .unwrap_or(<span class="number">0</span>)
+<a href=#591 id=591 data-nosnippet>591</a>}
+<a href=#592 id=592 data-nosnippet>592</a>
+<a href=#593 id=593 data-nosnippet>593</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>write_dispute_bond(env: <span class="kw-2">&amp;</span>Env, id: u64, amount: i128) {
+<a href=#594 id=594 data-nosnippet>594</a>    <span class="kw">let </span>key = DataKey::DisputeBond(id);
+<a href=#595 id=595 data-nosnippet>595</a>    env.storage().persistent().set(<span class="kw-2">&amp;</span>key, <span class="kw-2">&amp;</span>amount);
+<a href=#596 id=596 data-nosnippet>596</a>    common::extend_persistent(env, <span class="kw-2">&amp;</span>key);
+<a href=#597 id=597 data-nosnippet>597</a>}
+<a href=#598 id=598 data-nosnippet>598</a>
+<a href=#599 id=599 data-nosnippet>599</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>remove_dispute_bond(env: <span class="kw-2">&amp;</span>Env, id: u64) {
+<a href=#600 id=600 data-nosnippet>600</a>    env.storage().persistent().remove(<span class="kw-2">&amp;</span>DataKey::DisputeBond(id));
+<a href=#601 id=601 data-nosnippet>601</a>}
+<a href=#602 id=602 data-nosnippet>602</a>
+<a href=#603 id=603 data-nosnippet>603</a><span class="doccomment">/// The value above which a voucher must carry a presence commitment; 0 when
+<a href=#604 id=604 data-nosnippet>604</a>/// there is no protocol-level requirement.
+<a href=#605 id=605 data-nosnippet>605</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>read_presence_threshold(env: <span class="kw-2">&amp;</span>Env) -&gt; i128 {
+<a href=#606 id=606 data-nosnippet>606</a>    env.storage()
+<a href=#607 id=607 data-nosnippet>607</a>        .instance()
+<a href=#608 id=608 data-nosnippet>608</a>        .get(<span class="kw-2">&amp;</span>DataKey::PresenceThreshold)
+<a href=#609 id=609 data-nosnippet>609</a>        .unwrap_or(<span class="number">0</span>)
+<a href=#610 id=610 data-nosnippet>610</a>}
+<a href=#611 id=611 data-nosnippet>611</a>
+<a href=#612 id=612 data-nosnippet>612</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>write_presence_threshold(env: <span class="kw-2">&amp;</span>Env, threshold: i128) {
+<a href=#613 id=613 data-nosnippet>613</a>    env.storage()
+<a href=#614 id=614 data-nosnippet>614</a>        .instance()
+<a href=#615 id=615 data-nosnippet>615</a>        .set(<span class="kw-2">&amp;</span>DataKey::PresenceThreshold, <span class="kw-2">&amp;</span>threshold);
+<a href=#616 id=616 data-nosnippet>616</a>}
+<a href=#617 id=617 data-nosnippet>617</a>
+<a href=#618 id=618 data-nosnippet>618</a><span class="attr">#[cfg(test)]
+<a href=#619 id=619 data-nosnippet>619</a></span><span class="kw">mod </span>storage_coverage {
+<a href=#620 id=620 data-nosnippet>620</a>    <span class="kw">use </span>super::<span class="kw-2">*</span>;
+<a href=#621 id=621 data-nosnippet>621</a>
+<a href=#622 id=622 data-nosnippet>622</a>    <span class="attr">#[test]
+<a href=#623 id=623 data-nosnippet>623</a>    </span><span class="kw">fn </span>write_options_with_default_options_returns_early() {
+<a href=#624 id=624 data-nosnippet>624</a>        <span class="kw">let </span>env = Env::default();
+<a href=#625 id=625 data-nosnippet>625</a>        <span class="kw">let </span>contract_id = env.register(<span class="kw">crate</span>::VoucherEscrow, ());
+<a href=#626 id=626 data-nosnippet>626</a>        env.as_contract(<span class="kw-2">&amp;</span>contract_id, || {
+<a href=#627 id=627 data-nosnippet>627</a>            <span class="kw">let </span>id = <span class="number">1u64</span>;
+<a href=#628 id=628 data-nosnippet>628</a>            <span class="kw">let </span>options = VoucherOptions::default();
+<a href=#629 id=629 data-nosnippet>629</a>            write_options(<span class="kw-2">&amp;</span>env, id, <span class="kw-2">&amp;</span>options);
+<a href=#630 id=630 data-nosnippet>630</a>            <span class="macro">assert_eq!</span>(read_options(<span class="kw-2">&amp;</span>env, id), VoucherOptions::default());
+<a href=#631 id=631 data-nosnippet>631</a>        });
+<a href=#632 id=632 data-nosnippet>632</a>    }
+<a href=#633 id=633 data-nosnippet>633</a>}
 </code></pre></div></section></main></body></html>

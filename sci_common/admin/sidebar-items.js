@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["propose_admin","read_admin","read_pending_admin","require_admin","take_pending_admin","write_admin"],"struct":["AdminChanged","AdminProposed"]};
