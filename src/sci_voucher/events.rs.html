@@ -288,4 +288,21 @@
 <a href=#288 id=288 data-nosnippet>288</a>    </span><span class="kw">pub </span>admin: Address,
 <a href=#289 id=289 data-nosnippet>289</a>    <span class="kw">pub </span>threshold: i128,
 <a href=#290 id=290 data-nosnippet>290</a>}
+<a href=#291 id=291 data-nosnippet>291</a>
+<a href=#292 id=292 data-nosnippet>292</a><span class="doccomment">/// Fired by `check_voucher_expiry` once per configured interval before a
+<a href=#293 id=293 data-nosnippet>293</a>/// live voucher expires, so the indexer can trigger a reminder.
+<a href=#294 id=294 data-nosnippet>294</a></span><span class="attr">#[contractevent]
+<a href=#295 id=295 data-nosnippet>295</a>#[derive(Clone, Debug, Eq, PartialEq)]
+<a href=#296 id=296 data-nosnippet>296</a></span><span class="kw">pub struct </span>VoucherExpiringSoon {
+<a href=#297 id=297 data-nosnippet>297</a>    <span class="attr">#[topic]
+<a href=#298 id=298 data-nosnippet>298</a>    </span><span class="kw">pub </span>funder: Address,
+<a href=#299 id=299 data-nosnippet>299</a>    <span class="kw">pub </span>voucher_id: u64,
+<a href=#300 id=300 data-nosnippet>300</a>    <span class="kw">pub </span>provider: Address,
+<a href=#301 id=301 data-nosnippet>301</a>    <span class="kw">pub </span>service_code: u32,
+<a href=#302 id=302 data-nosnippet>302</a>    <span class="kw">pub </span>amount: i128,
+<a href=#303 id=303 data-nosnippet>303</a>    <span class="kw">pub </span>expires_at: u64,
+<a href=#304 id=304 data-nosnippet>304</a>    <span class="doccomment">/// The configured interval (seconds before expiry) this warning is for.
+<a href=#305 id=305 data-nosnippet>305</a>    </span><span class="kw">pub </span>interval_secs: u64,
+<a href=#306 id=306 data-nosnippet>306</a>    <span class="kw">pub </span>now: u64,
+<a href=#307 id=307 data-nosnippet>307</a>}
 </code></pre></div></section></main></body></html>

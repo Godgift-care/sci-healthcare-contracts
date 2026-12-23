@@ -111,16 +111,28 @@
 <a href=#111 id=111 data-nosnippet>111</a>            .map_err(|<span class="kw">_</span>| ReceiptError::ReceiptNotFound);
 <a href=#112 id=112 data-nosnippet>112</a>    }
 <a href=#113 id=113 data-nosnippet>113</a>
-<a href=#114 id=114 data-nosnippet>114</a>    StoredReceiptV1::try_from_val(env, <span class="kw-2">&amp;</span>raw)
-<a href=#115 id=115 data-nosnippet>115</a>        .map(|old| old.into_receipt())
-<a href=#116 id=116 data-nosnippet>116</a>        .map_err(|<span class="kw">_</span>| ReceiptError::ReceiptNotFound)
-<a href=#117 id=117 data-nosnippet>117</a>}
-<a href=#118 id=118 data-nosnippet>118</a>
-<a href=#119 id=119 data-nosnippet>119</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>write_receipt(env: <span class="kw-2">&amp;</span>Env, receipt: <span class="kw-2">&amp;</span>Receipt) {
-<a href=#120 id=120 data-nosnippet>120</a>    <span class="kw">let </span>key = DataKey::Receipt(receipt.voucher_id);
-<a href=#121 id=121 data-nosnippet>121</a>    env.storage()
-<a href=#122 id=122 data-nosnippet>122</a>        .persistent()
-<a href=#123 id=123 data-nosnippet>123</a>        .set(<span class="kw-2">&amp;</span>key, <span class="kw-2">&amp;</span>StoredReceipt::from_receipt(receipt));
-<a href=#124 id=124 data-nosnippet>124</a>    sci_common::extend_persistent(env, <span class="kw-2">&amp;</span>key);
-<a href=#125 id=125 data-nosnippet>125</a>}
+<a href=#114 id=114 data-nosnippet>114</a>    <span class="kw">match </span>StoredReceiptV1::try_from_val(env, <span class="kw-2">&amp;</span>raw) {
+<a href=#115 id=115 data-nosnippet>115</a>        <span class="prelude-val">Ok</span>(old) =&gt; {
+<a href=#116 id=116 data-nosnippet>116</a>            <span class="comment">// Migrate lazily: a receipt minted before fee/net were recorded is
+<a href=#117 id=117 data-nosnippet>117</a>            // rewritten in the current positional layout the first time it is
+<a href=#118 id=118 data-nosnippet>118</a>            // read. `migrate` cannot enumerate receipts by itself because the
+<a href=#119 id=119 data-nosnippet>119</a>            // receipt book has no id index over the legacy entries.
+<a href=#120 id=120 data-nosnippet>120</a>            </span><span class="kw">let </span>receipt = old.into_receipt();
+<a href=#121 id=121 data-nosnippet>121</a>            env.storage()
+<a href=#122 id=122 data-nosnippet>122</a>                .persistent()
+<a href=#123 id=123 data-nosnippet>123</a>                .set(<span class="kw-2">&amp;</span>key, <span class="kw-2">&amp;</span>StoredReceipt::from_receipt(<span class="kw-2">&amp;</span>receipt));
+<a href=#124 id=124 data-nosnippet>124</a>            sci_common::extend_persistent(env, <span class="kw-2">&amp;</span>key);
+<a href=#125 id=125 data-nosnippet>125</a>            <span class="prelude-val">Ok</span>(receipt)
+<a href=#126 id=126 data-nosnippet>126</a>        }
+<a href=#127 id=127 data-nosnippet>127</a>        <span class="prelude-val">Err</span>(<span class="kw">_</span>) =&gt; <span class="prelude-val">Err</span>(ReceiptError::ReceiptNotFound),
+<a href=#128 id=128 data-nosnippet>128</a>    }
+<a href=#129 id=129 data-nosnippet>129</a>}
+<a href=#130 id=130 data-nosnippet>130</a>
+<a href=#131 id=131 data-nosnippet>131</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>write_receipt(env: <span class="kw-2">&amp;</span>Env, receipt: <span class="kw-2">&amp;</span>Receipt) {
+<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">let </span>key = DataKey::Receipt(receipt.voucher_id);
+<a href=#133 id=133 data-nosnippet>133</a>    env.storage()
+<a href=#134 id=134 data-nosnippet>134</a>        .persistent()
+<a href=#135 id=135 data-nosnippet>135</a>        .set(<span class="kw-2">&amp;</span>key, <span class="kw-2">&amp;</span>StoredReceipt::from_receipt(receipt));
+<a href=#136 id=136 data-nosnippet>136</a>    sci_common::extend_persistent(env, <span class="kw-2">&amp;</span>key);
+<a href=#137 id=137 data-nosnippet>137</a>}
 </code></pre></div></section></main></body></html>
