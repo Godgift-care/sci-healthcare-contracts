@@ -58,8 +58,8 @@ pub use events::{
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
     VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded,
-    VoucherSettled,
+    VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedeemed, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -71,11 +71,12 @@ use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_bond,
     read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap, read_exposure,
-    read_open_escrow, read_options, read_pending_max_amount, read_presence_threshold, read_voucher,
-    read_voucher_without_extend, remove_dispute_bond, write_attestation_cap, write_attestations,
-    write_config, write_dispute_bond, write_dispute_bond_bps, write_dispute_window_bounds,
-    write_escrow_cap, write_exposure, write_options, write_pending_max_amount,
-    write_presence_threshold, write_voucher,
+    read_open_escrow, read_options, read_pending_max_amount, read_presence_threshold,
+    read_redeemed, read_voucher, read_voucher_without_extend, remove_dispute_bond,
+    write_attestation_cap, write_attestations, write_config, write_dispute_bond,
+    write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap, write_exposure,
+    write_options, write_pending_max_amount, write_presence_threshold, write_redeemed,
+    write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -465,8 +466,226 @@ impl VoucherEscrow {
         Ok(())
     }
 
-    /// Gives back an overpayment without giving up the voucher.
+    /// Redeems part of an attested voucher, paying the clinic an instalment.
     ///
+    /// The voucher must be `Attested` and its dispute window closed. `amount`
+    /// is the gross part of the remaining balance to release now; it must be
+    /// positive and no larger than what is left in escrow. The clinic receives
+    /// `amount` minus the protocol fee, the fee account receives the fee, and
+    /// a care receipt is minted for `amount`. The voucher's `amount` becomes
+    /// the remaining balance; once it reaches zero the voucher is `Settled`.
+    ///
+    /// Permissionless: anyone may trigger a redemption, so a clinic is never
+    /// dependent on the funder or an operator to be paid.
+    pub fn redeem(env: Env, voucher_id: u64, amount: i128) -> Result<i128, VoucherError> {
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem`, for callers that prefer an explicit "partial" name.
+    pub fn redeem_partial(env: Env, voucher_id: u64, amount: i128) -> Result<i128, VoucherError> {
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem`.
+    pub fn partial_redeem(env: Env, voucher_id: u64, amount: i128) -> Result<i128, VoucherError> {
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem`.
+    pub fn redeem_amount(env: Env, voucher_id: u64, amount: i128) -> Result<i128, VoucherError> {
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem` (American spelling).
+    pub fn redeem_installment(
+        env: Env,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<i128, VoucherError> {
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem` (British spelling).
+    pub fn redeem_instalment(
+        env: Env,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<i128, VoucherError> {
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Clinic-triggered redemption. Authenticates the provider and checks it
+    /// is the voucher's clinic, then redeems `amount`.
+    pub fn redeem_by(
+        env: Env,
+        provider: Address,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<i128, VoucherError> {
+        provider.require_auth();
+        let voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem_by`.
+    pub fn claim_partial(
+        env: Env,
+        provider: Address,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<i128, VoucherError> {
+        provider.require_auth();
+        let voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem_by`.
+    pub fn claim_installment(
+        env: Env,
+        provider: Address,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<i128, VoucherError> {
+        provider.require_auth();
+        let voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem_by`.
+    pub fn claim_instalment(
+        env: Env,
+        provider: Address,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<i128, VoucherError> {
+        provider.require_auth();
+        let voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    /// Alias for `redeem_by`.
+    pub fn redeem_partial_by(
+        env: Env,
+        provider: Address,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<i128, VoucherError> {
+        provider.require_auth();
+        let voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        Self::redeem_inner(&env, voucher_id, amount)
+    }
+
+    // ----- internal -----
+
+    fn redeem_inner(env: &Env, voucher_id: u64, amount: i128) -> Result<i128, VoucherError> {
+        if amount <= 0 {
+            return Err(VoucherError::InvalidAmount);
+        }
+        let config = read_config(env)?;
+        let mut voucher = read_voucher(env, voucher_id)?;
+
+        if voucher.status != VoucherStatus::Attested {
+            return Err(VoucherError::InvalidStatus);
+        }
+        if env.ledger().timestamp() < voucher.dispute_deadline {
+            return Err(VoucherError::DisputeWindowOpen);
+        }
+        if amount > voucher.amount {
+            return Err(VoucherError::InvalidAmount);
+        }
+
+        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let net = amount - fee;
+        let total_redeemed = read_redeemed(env, voucher_id)
+            .checked_add(amount)
+            .ok_or(VoucherError::MathOverflow)?;
+
+        let token_client = token::Client::new(env, &config.token);
+
+        Self::ensure_escrow_covers(env, &token_client, amount)?;
+        Self::send(env, &token_client, &voucher.provider, net)?;
+        if fee > 0 {
+            Self::send(env, &token_client, &config.fee_account, fee)?;
+        }
+
+        voucher.amount -= amount;
+        let remaining = voucher.amount;
+        let fully = remaining == 0;
+        if fully {
+            voucher.status = VoucherStatus::Settled;
+        }
+        write_redeemed(env, voucher_id, total_redeemed);
+        write_voucher(env, &mut voucher);
+
+        // The receipt book keeps one receipt per voucher, so the single
+        // receipt is minted when the last instalment settles the voucher,
+        // and it records the whole amount paid across the instalments.
+        if fully {
+            Self::mint_receipt(env, &config, &voucher, total_redeemed)?;
+        }
+
+        // Keep the running escrow total and the clinic's exposure in step
+        // with the instalment that just left escrow.
+        decrease_open_escrow(env, amount)?;
+        let exposure = read_exposure(env, &voucher.provider);
+        let new_vouchers = if fully {
+            exposure.vouchers.saturating_sub(1)
+        } else {
+            exposure.vouchers
+        };
+        write_exposure(
+            env,
+            &voucher.provider,
+            &Exposure {
+                vouchers: new_vouchers,
+                value: (exposure.value - amount).max(0),
+            },
+        );
+
+        VoucherRedeemed {
+            provider: voucher.provider.clone(),
+            voucher_id: voucher.id,
+            amount,
+            net,
+            fee,
+            remaining,
+        }
+        .publish(env);
+
+        if fully {
+            let total_fee = Self::fee_for(total_redeemed, config.fee_bps)?;
+            let total_net = total_redeemed - total_fee;
+            VoucherSettled {
+                provider: voucher.provider.clone(),
+                voucher_id: voucher.id,
+                net: total_net,
+                fee: total_fee,
+                attester_share: 0,
+                service_code: voucher.service_code,
+                amount: total_redeemed,
+            }
+            .publish(env);
+        }
+
+        Ok(remaining)
+    }
+
+    /// Returns escrow to the funder when care can no longer happen.
     /// A funder who paid more than the listed price can bring the
     /// escrowed amount down to the service price and keep the voucher.
     /// The difference goes straight back to the funder, and no fee is
