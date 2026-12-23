@@ -15,7 +15,7 @@
 //! contract documents is archived early, and a handover that skips the
 //! acceptance step strands a role on an address nobody controls.
 
-use soroban_sdk::{contractevent, Address, BytesN, Env, IntoVal, String, Val};
+use soroban_sdk::{contractevent, Address, BytesN, Env, IntoVal, Val};
 
 // ----- shared events -----
 
@@ -76,6 +76,24 @@ pub fn extend_instance(env: &Env) {
     env.storage()
         .instance()
         .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+}
+
+/// Clamps a (start, limit) page request against `total` rows and the
+/// per-call cap `max_page`.
+///
+/// Returns `None` when `start` is at or past `total` (empty page). Otherwise
+/// returns `(start, end)` where `end` is `min(start + min(limit, max_page),
+/// total)`. A `limit` of `0` yields an empty range.
+pub fn page_bounds(start: u32, limit: u32, total: u32, max_page: u32) -> Option<(u32, u32)> {
+    if start >= total {
+        return None;
+    }
+    let capped = limit.min(max_page);
+    let end = start.saturating_add(capped).min(total);
+    if end <= start {
+        return Some((start, start));
+    }
+    Some((start, end))
 }
 
 /// Pushes a persistent entry back out to 90 days once it crosses 30.
@@ -152,23 +170,6 @@ pub fn require_admin(stored: &Address, admin: &Address) -> Result<(), CommonErro
     }
     admin.require_auth();
     Ok(())
-}
-
-// ----- governance scaffolding -----
-
-/// A lightweight on-chain governance proposal.
-///
-/// Token-weighted voting on parameter changes (fee rates, caps) before they
-/// take effect. The proposal carries the proposed value and the votes cast;
-/// execution applies it once quorum and a majority are reached.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GovernanceProposal {
-    pub id: u64,
-    pub proposer: Address,
-    pub description: String,
-    pub votes_for: i128,
-    pub votes_against: i128,
-    pub executed: bool,
 }
 
 #[cfg(test)]

@@ -61,10 +61,9 @@ pub use types::{
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
 use storage::{
-    available_of, extend_instance, has_config,
-    read_account, read_config, read_match, read_original_of, read_totals,
-    reduce_committed_for_provider, record_movement, write_account, write_config,
-    write_match, write_original_of, write_totals,
+    available_of, extend_instance, has_config, read_account, read_config, read_match,
+    read_original_of, read_totals, record_movement, reduce_committed_for_provider, write_account,
+    write_config, write_match, write_original_of, write_totals,
 };
 
 /// Basis points in one hundred per cent.
@@ -298,9 +297,7 @@ impl SponsorDesk {
 
         // Enforce per-provider cap if set.
         let current_committed = storage::committed_for_provider(&account, &provider);
-        if rules.cap_per_provider > 0
-            && current_committed + match_amount > rules.cap_per_provider
-        {
+        if rules.cap_per_provider > 0 && current_committed + match_amount > rules.cap_per_provider {
             return Err(SponsorError::CapExceeded);
         }
         // Track the committed value per provider.
@@ -691,7 +688,13 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
-            let summary = vouchers.voucher_summary(&open.matched_voucher_id).unwrap();
+            let summary = match vouchers.voucher_summary(&open.matched_voucher_id) {
+                Some(s) => s,
+                None => {
+                    still_open.push_back(open.clone());
+                    continue;
+                }
+            };
             let provider = summary.2;
             let status = summary.5;
             match status {
@@ -710,12 +713,7 @@ impl SponsorDesk {
                         .checked_add(open.amount)
                         .ok_or(SponsorError::MathOverflow)?;
                     // The per-provider committed balance should also decrease.
-                    reduce_committed_for_provider(
-                        account,
-                        env,
-                        &provider,
-                        open.amount,
-                    )?;
+                    reduce_committed_for_provider(account, env, &provider, open.amount)?;
                     MatchRefunded {
                         sponsor: account.sponsor.clone(),
                         matched_voucher_id: open.matched_voucher_id,

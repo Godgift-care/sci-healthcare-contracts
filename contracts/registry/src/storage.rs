@@ -121,6 +121,93 @@ pub(crate) fn write_attester(env: &Env, addr: &Address, enabled: bool) {
     common::extend_persistent(env, &key);
 }
 
+pub(crate) fn read_attester_count(env: &Env) -> u32 {
+    match env
+        .storage()
+        .persistent()
+        .get::<_, u32>(&DataKey::AttesterCount)
+    {
+        Some(count) => {
+            common::extend_persistent(env, &DataKey::AttesterCount);
+            count
+        }
+        None => 0,
+    }
+}
+
+pub(crate) fn write_attester_count(env: &Env, count: &u32) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::AttesterCount, count);
+    common::extend_persistent(env, &DataKey::AttesterCount);
+}
+
+pub(crate) fn read_attester_at(env: &Env, index: u32) -> Option<Address> {
+    match env
+        .storage()
+        .persistent()
+        .get::<_, Address>(&DataKey::AttesterAt(index))
+    {
+        Some(addr) => {
+            common::extend_persistent(env, &DataKey::AttesterAt(index));
+            Some(addr)
+        }
+        None => None,
+    }
+}
+
+pub(crate) fn write_attester_at(env: &Env, index: u32, addr: &Address) {
+    let key = DataKey::AttesterAt(index);
+    env.storage().persistent().set(&key, addr);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_attester_at(env: &Env, index: u32) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::AttesterAt(index));
+}
+
+pub(crate) fn list_attesters(env: &Env, start: u32, limit: u32) -> Vec<Address> {
+    use soroban_sdk::Vec;
+    let mut out = Vec::new(env);
+    let total = read_attester_count(env);
+    let Some((s, e)) = common::page_bounds(start, limit, total, 50) else {
+        return out;
+    };
+    for i in s..e {
+        if let Some(addr) = read_attester_at(env, i) {
+            out.push_back(addr);
+        }
+    }
+    out
+}
+
+pub(crate) fn read_status_count(env: &Env, status: ProviderStatus) -> u32 {
+    env.storage()
+        .instance()
+        .get::<_, u32>(&DataKey::StatusCount(status))
+        .unwrap_or_default()
+}
+
+pub(crate) fn increment_status_count(env: &Env, status: ProviderStatus) {
+    let count = read_status_count(env, status);
+    env.storage()
+        .instance()
+        .set(&DataKey::StatusCount(status), &(count + 1));
+    common::extend_instance(env);
+}
+
+pub(crate) fn decrement_status_count(env: &Env, status: ProviderStatus) {
+    let count = read_status_count(env, status);
+    if count > 0 {
+        env.storage()
+            .instance()
+            .set(&DataKey::StatusCount(status), &(count - 1));
+        common::extend_instance(env);
+    }
+}
+
 /// Whether `addr` currently holds verifier rights.
 ///
 /// Extends the entry on every read, like providers, services and attesters, so

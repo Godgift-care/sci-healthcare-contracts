@@ -39,7 +39,7 @@
 
 mod events;
 mod interfaces;
-mod storage;
+pub mod storage;
 mod types;
 
 #[cfg(test)]
@@ -52,10 +52,11 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCreated, VoucherDeclined,
-    VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
+    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
+    DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
+    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
+    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
@@ -64,9 +65,9 @@ use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_window_bounds,
     read_escrow_cap, read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_voucher, write_attestation_cap, write_attestations, write_config,
-    write_dispute_window_bounds, write_escrow_cap, write_exposure, write_options,
-    write_pending_max_amount, write_voucher,
+    read_presence_threshold, read_voucher, read_voucher_without_extend, write_attestation_cap,
+    write_attestations, write_config, write_dispute_window_bounds, write_escrow_cap,
+    write_exposure, write_options, write_pending_max_amount, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -464,6 +465,31 @@ impl VoucherEscrow {
         Self::claim_voucher(&env, provider, voucher_id, None)
     }
 
+    /// Releases a claim the clinic made on a voucher, returning it to
+    /// `Funded` so it can be claimed again.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        provider.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        write_voucher(&env, &mut voucher);
+
+        ClaimReleased {
+            provider: provider.clone(),
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Claims a voucher funded with a presence commitment by revealing the
     /// secret behind it. `sha256(secret)` must equal the commitment
     /// (`InvalidPresenceProof` otherwise); a voucher without one is
@@ -601,7 +627,7 @@ impl VoucherEscrow {
 
         voucher.status = VoucherStatus::Disputed;
         voucher.disputed_at = now;
-        write_voucher(&env, &voucher);
+        write_voucher(&env, &mut voucher);
 
         VoucherDisputed {
             funder,
@@ -955,6 +981,26 @@ impl VoucherEscrow {
         read_presence_threshold(&env)
     }
 
+    /// Sets the value above which a voucher must carry a presence commitment.
+    /// Admin only.
+    pub fn set_presence_threshold(
+        env: Env,
+        admin: Address,
+        threshold: i128,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if threshold < 0 {
+            return Err(VoucherError::InvalidPresenceThreshold);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PresenceThreshold, &threshold);
+        common::extend_instance(&env);
+        PresenceThresholdChanged { admin, threshold }.publish(&env);
+        Ok(())
+    }
+
     /// The clinic's open vouchers: how many, and how much they escrow.
     pub fn get_exposure(env: Env, provider: Address) -> Exposure {
         read_exposure(&env, &provider)
@@ -1166,9 +1212,6 @@ impl VoucherEscrow {
         }
 
         let config = read_config(env)?;
-        if amount > config.max_amount {
-            return Err(VoucherError::AmountExceedsMax);
-        }
         let registry = RegistryClient::new(env, &config.registry);
 
         if !registry.is_active_provider(&provider) {
@@ -1195,6 +1238,9 @@ impl VoucherEscrow {
             .checked_mul(i128::from(MAX_OVERPAY_BPS))
             .and_then(|overpayment| price.checked_add(overpayment / BPS_DENOMINATOR))
             .ok_or(VoucherError::MathOverflow)?;
+        if amount > config.max_amount {
+            return Err(VoucherError::AmountExceedsMax);
+        }
         if amount > max_amount {
             return Err(VoucherError::AmountAboveMaxPrice);
         }

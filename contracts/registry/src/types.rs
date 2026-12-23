@@ -118,6 +118,14 @@ impl ServiceItem {
 }
 
 #[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegistrationDepositConfig {
+    pub token: Address,
+    pub amount: i128,
+    pub fee_account: Address,
+}
+
+#[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
     Admin,
@@ -143,6 +151,16 @@ pub enum DataKey {
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
     Verifier(Address),
+    /// Registration deposit configuration.
+    RegistrationDepositConfig,
+    /// Registration deposit held for a provider.
+    RegistrationDeposit(Address),
+    /// Gate controlling whether service codes must belong to an active category.
+    CategoryGate,
+    /// A service category by code.
+    Category(u32),
+    /// Count of providers in a given lifecycle status.
+    StatusCount(ProviderStatus),
 }
 
 #[contracterror]
@@ -159,15 +177,23 @@ pub enum RegistryError {
     InvalidPrice = 8,
     InvalidCountry = 9,
     EmptyName = 10,
-    NoPendingAdmin = 11,
+    ValueTooLong = 11,
+    NoPendingAdmin = 12,
     /// A scheduled price must give funders at least `MIN_PRICE_NOTICE_SECS`.
-    PriceNoticeTooShort = 12,
+    PriceNoticeTooShort = 13,
     /// `upsert_service` may lower a listed price at once, but a rise has to
     /// go through `schedule_service_price`.
-    PriceIncreaseNeedsNotice = 13,
+    PriceIncreaseNeedsNotice = 14,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
+    InvalidDepositAmount = 93,
+    LargePriceJumpNeedsConfirmation = 94,
+    TokenAmountMismatch = 95,
+    TokenTransferFailed = 96,
+    InvalidTransition = 97,
+    /// `set_provider_status` was called with `reason_code` 0.
+    MissingReasonCode = 16,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

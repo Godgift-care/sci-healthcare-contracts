@@ -36,6 +36,8 @@ pub(crate) struct StoredVoucher(
     u64,             // dispute_deadline
     Option<Address>, // attester
     u64,             // disputed_at
+    u32,             // updated_ledger
+    u32,             // response_code
 );
 
 impl StoredVoucher {
@@ -54,6 +56,8 @@ impl StoredVoucher {
             v.dispute_deadline,
             v.attester.clone(),
             v.disputed_at,
+            v.updated_ledger,
+            v.response_code,
         )
     }
 
@@ -73,6 +77,134 @@ impl StoredVoucher {
             dispute_deadline: self.10,
             attester: self.11,
             disputed_at: self.12,
+            updated_ledger: self.13,
+            response_code: self.14,
+        }
+    }
+}
+
+/// Older 14-field layout: everything except `response_code`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredVoucherV3(
+    Address,         // funder
+    BytesN<32>,      // beneficiary_ref
+    Address,         // provider
+    u32,             // service_code
+    i128,            // amount
+    VoucherStatus,   // status
+    u64,             // created_at
+    u64,             // expires_at
+    u64,             // claimed_at
+    u64,             // attested_at
+    u64,             // dispute_deadline
+    Option<Address>, // attester
+    u64,             // disputed_at
+    u32,             // updated_ledger
+);
+
+impl StoredVoucherV3 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            disputed_at: self.12,
+            updated_ledger: self.13,
+            response_code: 0,
+        }
+    }
+}
+
+/// Older 13-field layout: everything up to `disputed_at`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredVoucherV2(
+    Address,         // funder
+    BytesN<32>,      // beneficiary_ref
+    Address,         // provider
+    u32,             // service_code
+    i128,            // amount
+    VoucherStatus,   // status
+    u64,             // created_at
+    u64,             // expires_at
+    u64,             // claimed_at
+    u64,             // attested_at
+    u64,             // dispute_deadline
+    Option<Address>, // attester
+    u64,             // disputed_at
+);
+
+impl StoredVoucherV2 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            disputed_at: self.12,
+            updated_ledger: 0,
+            response_code: 0,
+        }
+    }
+}
+
+/// Oldest 12-field layout: everything up to `attester`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredVoucherV1(
+    pub Address,         // funder
+    pub BytesN<32>,      // beneficiary_ref
+    pub Address,         // provider
+    pub u32,             // service_code
+    pub i128,            // amount
+    pub VoucherStatus,   // status
+    pub u64,             // created_at
+    pub u64,             // expires_at
+    pub u64,             // claimed_at
+    pub u64,             // attested_at
+    pub u64,             // dispute_deadline
+    pub Option<Address>, // attester
+);
+
+impl StoredVoucherV1 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            disputed_at: 0,
+            updated_ledger: 0,
+            response_code: 0,
         }
     }
 }
@@ -138,9 +270,14 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
     // into a longer tuple traps inside the host rather than returning a
     // conversion error, and vouchers from older deployments must still decode.
     let fields = Vec::<Val>::try_from_val(env, &raw).map_err(|_| VoucherError::VoucherNotFound)?;
-    if fields.len() as usize == 14 {
+    if fields.len() as usize == 15 {
         return StoredVoucher::try_from_val(env, &raw)
             .map(|stored| stored.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 14 {
+        return StoredVoucherV3::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound);
     }
     if fields.len() as usize == 13 {
@@ -312,12 +449,6 @@ pub(crate) fn read_presence_threshold(env: &Env) -> i128 {
         .instance()
         .get(&DataKey::PresenceThreshold)
         .unwrap_or(0)
-}
-
-pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
-    env.storage()
-        .instance()
-        .set(&DataKey::PresenceThreshold, &threshold);
 }
 
 #[cfg(test)]

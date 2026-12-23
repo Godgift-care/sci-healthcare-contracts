@@ -217,3 +217,12 @@ pub struct PresenceThresholdChanged {
     pub admin: Address,
     pub threshold: i128,
 }
+
+/// A clinic released a claim it had made on a voucher.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+}

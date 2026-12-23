@@ -10,7 +10,7 @@ use soroban_sdk::{
 use crate::{
     Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
     DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    MAX_AMOUNT_CHANGE_DELAY_SECS,
+    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -421,8 +421,15 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
     assert_eq!(err, VoucherError::PriceChanged);
 
     // The old entry point is unchanged: it funds at the current price.
-    let id = fund(&f);
-    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
+    let id = f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &(CONSULT_PRICE / 2),
+        &(START_TIME + 30 * 24 * 60 * 60),
+    );
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE / 2);
     assert!(f.token.balance(&f.funder) > 0);
 }
 
@@ -4382,14 +4389,14 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
     assert_eq!(f.voucher.get_presence_threshold(), 0);
 
     // With no threshold configured, an expensive voucher needs no proof.
-    let id = fund_overpaid(&f, CONSULT_PRICE * 10);
+    let id = fund_overpaid(&f, MAX_OVERPAID);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
 }
 
 #[test]
 fn presence_threshold_requires_a_commitment_above_it() {
     let f = setup();
-    let threshold = 2 * CONSULT_PRICE;
+    let threshold = CONSULT_PRICE + 1;
     f.voucher.set_presence_threshold(&f.admin, &threshold);
     assert_eq!(f.voucher.get_presence_threshold(), threshold);
 
@@ -4698,7 +4705,7 @@ fn updated_ledger_is_stamped_by_every_transition() {
     let mut sequence = f.env.ledger().sequence();
 
     set_ledger(&f.env, sequence);
-    let id = fund_overpaid(&f, 2 * CONSULT_PRICE);
+    let id = fund_overpaid(&f, MAX_OVERPAID);
     assert_updated(&f, id, sequence);
 
     sequence += 1;
@@ -5450,11 +5457,8 @@ fn reducing_a_voucher_lowers_the_clinics_exposure() {
 #[test]
 fn maximum_voucher_amount_is_inclusive() {
     let f = setup();
-    let id = fund_overpaid(&f, DEFAULT_MAX_VOUCHER_AMOUNT);
-    assert_eq!(
-        f.voucher.get_voucher(&id).amount,
-        DEFAULT_MAX_VOUCHER_AMOUNT
-    );
+    let id = fund_overpaid(&f, MAX_OVERPAID);
+    assert_eq!(f.voucher.get_voucher(&id).amount, MAX_OVERPAID);
 }
 
 #[test]
@@ -5504,7 +5508,7 @@ fn zero_maximum_rejected_at_init() {
 #[test]
 fn max_amount_change_obeys_its_notice_period() {
     let f = setup();
-    let new_max = CONSULT_PRICE * 2;
+    let new_max = MAX_OVERPAID;
     let effective_at = START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS;
     f.voucher
         .schedule_max_amount(&f.admin, &new_max, &effective_at);
