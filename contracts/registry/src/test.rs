@@ -1207,14 +1207,19 @@ struct CaseRun {
     reads: u32,
     /// Ledger entries written by the last top-level invocation.
     writes: u32,
+    cpu: u64,
+    mem: u64,
 }
 
 fn case_run(env: &Env) -> CaseRun {
     let resources = env.cost_estimate().resources();
+    let budget = env.cost_estimate().budget();
     CaseRun {
         auths: recorded_auths(env),
         reads: resources.memory_read_entries,
         writes: resources.write_entries,
+        cpu: budget.cpu_instruction_cost(),
+        mem: budget.memory_bytes_cost(),
     }
 }
 
@@ -1445,6 +1450,29 @@ fn authorisation_matrix_matches_every_public_function() {
         let f = AuthFixture::new();
         let run = run_case(&f, case.function);
         assert_demands(&f, case, &run.auths);
+    }
+}
+
+const ENTRYPOINT_CPU_BUDGET: u64 = 100_000_000;
+const ENTRYPOINT_MEM_BUDGET: u64 = 40_000_000;
+
+#[test]
+fn entrypoint_cost_budgets_match_the_authorisation_matrix() {
+    for case in AUTH_MATRIX {
+        let f = AuthFixture::new();
+        let run = run_case(&f, case.function);
+        assert!(
+            run.cpu <= ENTRYPOINT_CPU_BUDGET,
+            "`{}` used {} CPU instructions (budget {ENTRYPOINT_CPU_BUDGET})",
+            case.function,
+            run.cpu,
+        );
+        assert!(
+            run.mem <= ENTRYPOINT_MEM_BUDGET,
+            "`{}` used {} memory bytes (budget {ENTRYPOINT_MEM_BUDGET})",
+            case.function,
+            run.mem,
+        );
     }
 }
 

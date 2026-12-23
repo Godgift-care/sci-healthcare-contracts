@@ -18,3 +18,4 @@ sci-common = { workspace = true }
 soroban-sdk = { workspace = true, features = ["testutils"] }
 sci-registry = { workspace = true }
 sci-receipt = { workspace = true }
+proptest = "1"

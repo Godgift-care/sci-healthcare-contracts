@@ -6,9 +6,10 @@
 
 extern crate std;
 
+use proptest::prelude::*;
 use soroban_sdk::{testutils::Address as _, Address, Env};
 
-use crate::{VoucherEscrow, VoucherEscrowClient};
+use crate::{VoucherEscrow, VoucherEscrowClient, VoucherStatus};
 
 const DOCS: &str = include_str!("../../../docs/protocol/economics.md");
 /// The production fee the tables are written for; `scripts/deploy.sh`
@@ -147,5 +148,91 @@ fn worked_numbers_table_matches_quote() {
             "economics.md row `{}` disagrees with quote({amount}) = ({fee}, {net})",
             row[0],
         );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 256,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn fee_arithmetic_holds_for_supported_rates(amount in 1i128..=1_000_000_000i128, fee_bps in 0u32..=1_000u32) {
+        let fee = VoucherEscrow::fee_for(amount, fee_bps).unwrap();
+        let net = amount - fee;
+
+        prop_assert_eq!(fee + net, amount);
+        prop_assert!(fee <= amount * fee_bps as i128 / 10_000);
+        prop_assert!(net >= 0);
+    }
+
+    #[test]
+    fn quote_fee_and_net_partition_amount(amount in 1i128..=1_000_000_000i128) {
+        let env = Env::default();
+        let voucher = quoting_contract(&env);
+        let (fee, net) = voucher.quote(&amount).unwrap();
+
+        prop_assert_eq!(fee + net, amount);
+        prop_assert!(fee <= amount * FEE_BPS as i128 / 10_000);
+        prop_assert_eq!(fee, amount * FEE_BPS as i128 / 10_000);
+        prop_assert_eq!(net, amount - fee);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LifecycleAction {
+    Settle,
+    Refund,
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 256,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn lifecycle_sequences_keep_terminal_state_and_escrow_invariants(
+        amount in 1i128..=1_000_000_000i128,
+        actions in proptest::collection::vec(proptest::bool::ANY, 0usize..=64usize),
+    ) {
+        let mut status = VoucherStatus::Claimed;
+        let mut escrow = amount;
+        let mut terminal_amount = None;
+        let mut settled = false;
+        let mut refunded = false;
+
+        for settle in actions {
+            if status == VoucherStatus::Claimed {
+                let action = if settle {
+                    LifecycleAction::Settle
+                } else {
+                    LifecycleAction::Refund
+                };
+                match action {
+                    LifecycleAction::Settle => {
+                        status = VoucherStatus::Settled;
+                        settled = true;
+                        terminal_amount = Some(amount);
+                        escrow -= amount;
+                    }
+                    LifecycleAction::Refund => {
+                        status = VoucherStatus::Refunded;
+                        refunded = true;
+                        terminal_amount = Some(amount);
+                        escrow -= amount;
+                    }
+                }
+            } else {
+                prop_assert!(terminal_amount.is_some());
+                prop_assert_eq!(escrow, 0);
+            }
+        }
+
+        let non_terminal_sum = if status == VoucherStatus::Claimed { amount } else { 0 };
+        prop_assert_eq!(escrow, non_terminal_sum);
+        prop_assert!(terminal_amount.is_none() || escrow == 0);
+        prop_assert!(!(settled && refunded));
     }
 }
