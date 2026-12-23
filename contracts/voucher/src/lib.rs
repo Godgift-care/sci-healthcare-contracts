@@ -50,13 +50,15 @@ mod invariant_test;
 mod test;
 
 use sci_common as common;
-use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, String, Vec};
+use soroban_sdk::{
+    contract, contractimpl, token, Address, Bytes, BytesN, Env, InvokeError, String, Symbol, Vec,
+};
 
 #[allow(unused_imports)]
 pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
+    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged, RetryHint,
     VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
     VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded,
     VoucherSettled,
@@ -1875,22 +1877,53 @@ impl VoucherEscrow {
     /// care from being attested or a funder from being refunded.
     fn record_attestation(env: &Env, config: &Config, voucher: &Voucher) {
         if let Some(attester) = &voucher.attester {
-            let _ = RegistryClient::new(env, &config.registry).try_record_attestation(
+            let registry = RegistryClient::new(env, &config.registry);
+            let failed = match registry.try_record_attestation(
                 &env.current_contract_address(),
                 attester,
                 &voucher.id,
-            );
+            ) {
+                Err(Ok(err)) => common::is_retryable_error(&err),
+                Err(Err(InvokeError::Abort)) => true,
+                _ => false,
+            };
+            if failed {
+                // A host/resource failure is worth retrying later, so publish
+                // a hint for the indexer or client without failing the
+                // attestation that has already succeeded.
+                common::emit_retry_hint(
+                    env,
+                    &config.registry,
+                    Symbol::new(env, "record_attestation"),
+                    1,
+                );
+            }
         }
     }
 
     /// Counts an upheld dispute against the attester of record, if any.
     fn record_dispute_upheld(env: &Env, config: &Config, voucher: &Voucher) {
         if let Some(attester) = &voucher.attester {
-            let _ = RegistryClient::new(env, &config.registry).try_record_dispute_upheld(
+            let registry = RegistryClient::new(env, &config.registry);
+            let failed = match registry.try_record_dispute_upheld(
                 &env.current_contract_address(),
                 attester,
                 &voucher.id,
-            );
+            ) {
+                Err(Ok(err)) => common::is_retryable_error(&err),
+                Err(Err(InvokeError::Abort)) => true,
+                _ => false,
+            };
+            if failed {
+                // See `record_attestation`: do not let a statistics failure
+                // undo a refund, but tell an indexer when to retry.
+                common::emit_retry_hint(
+                    env,
+                    &config.registry,
+                    Symbol::new(env, "record_dispute_upheld"),
+                    1,
+                );
+            }
         }
     }
 

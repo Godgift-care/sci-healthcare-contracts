@@ -6437,3 +6437,129 @@ fn settlement_pays_the_clinic_the_combined_amount() {
     assert_eq!(f.token.balance(&f.provider), provider_before + net);
     assert_escrow(&f, 0);
 }
+
+// ----- retry hints for failed cross-contract calls -----
+
+mod retry_hint_tests {
+    use super::*;
+    use soroban_sdk::{contract, contractimpl};
+
+    /// A registry stand-in whose best-effort `record_attestation` call
+    /// panics, which the SDK surfaces to the voucher as
+    /// `InvokeError::Abort` (the host/resource failure path).
+    #[contract]
+    struct AbortRegistry;
+
+    #[contractimpl]
+    impl AbortRegistry {
+        pub fn is_attester(_env: Env, _addr: Address) -> bool {
+            true
+        }
+
+        pub fn record_attestation(
+            _env: Env,
+            _voucher: Address,
+            _attester: Address,
+            _voucher_id: u64,
+        ) {
+            panic!("simulated resource limit");
+        }
+
+        pub fn record_dispute_upheld(
+            _env: Env,
+            _voucher: Address,
+            _attester: Address,
+            _voucher_id: u64,
+        ) {
+            panic!("simulated resource limit");
+        }
+    }
+
+    fn retry_hint_function(list: &[ContractEvent]) -> Option<&str> {
+        list.iter().find_map(|e| {
+            let topics = topics(e);
+            if topics.first().and_then(symbol) == Some("retry_hint") {
+                topics.get(2).and_then(symbol)
+            } else {
+                None
+            }
+        })
+    }
+
+    #[test]
+    fn aborting_cross_contract_call_publishes_retry_hint() {
+        let f = setup();
+        let id = fund(&f);
+        f.voucher.claim(&f.provider, &id);
+
+        let mock_registry = f.env.register(AbortRegistry, ());
+        f.env.as_contract(&f.voucher.address, || {
+            let mut config = crate::storage::read_config(&f.env).unwrap();
+            config.registry = mock_registry.clone();
+            crate::storage::write_config(&f.env, &config);
+        });
+
+        f.voucher.attest(&f.attester, &id);
+
+        // Read events before any other call replaces the last invocation.
+        let events = f.env.events().all().filter_by_contract(&f.voucher.address);
+        let list = events.events();
+        let hint = list
+            .iter()
+            .find(|e| {
+                topics(e)
+                    .first()
+                    .and_then(symbol)
+                    .is_some_and(|name| name == "retry_hint")
+            })
+            .unwrap_or_else(|| panic!("no retry_hint event in {:?}", list));
+
+        let topics = topics(hint);
+        assert_eq!(
+            symbol(&topics[0]),
+            Some("retry_hint"),
+            "topic 0 names the event"
+        );
+        assert!(matches!(topics.get(1), Some(ScVal::Address(_))));
+        assert_eq!(symbol(&topics[2]), Some("record_attestation"));
+        assert_eq!(field_u32(hint, "attempt"), 1);
+        assert_eq!(field_u64(hint, "delay_secs"), 5);
+        assert_eq!(field_u64(hint, "retry_at"), START_TIME + 5);
+        assert_eq!(
+            field_names(hint),
+            ["attempt", "delay_secs", "retry_at"],
+            "the retry hint data map is sorted by field name"
+        );
+
+        // The attestation itself succeeded despite the failed best-effort call.
+        assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Attested);
+    }
+
+    #[test]
+    fn aborting_dispute_record_publishes_retry_hint() {
+        let f = setup();
+        let id = fund(&f);
+        f.voucher.claim(&f.provider, &id);
+        f.voucher.attest(&f.attester, &id);
+        f.voucher.dispute(&f.funder, &id, &1u32);
+
+        let mock_registry = f.env.register(AbortRegistry, ());
+        f.env.as_contract(&f.voucher.address, || {
+            let mut config = crate::storage::read_config(&f.env).unwrap();
+            config.registry = mock_registry.clone();
+            crate::storage::write_config(&f.env, &config);
+        });
+
+        let admin = f.voucher.get_config().admin;
+        f.voucher.resolve_dispute(&admin, &id, &true);
+
+        let events = f.env.events().all().filter_by_contract(&f.voucher.address);
+        let list = events.events();
+        assert_eq!(
+            retry_hint_function(list),
+            Some("record_dispute_upheld"),
+            "expected a retry hint for record_dispute_upheld in {list:?}"
+        );
+        assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+    }
+}
