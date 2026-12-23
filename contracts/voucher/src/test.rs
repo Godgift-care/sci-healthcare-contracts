@@ -6306,3 +6306,17 @@ fn settlement_fails_when_receipt_mint_fails() {
         Err(Ok(VoucherError::ReceiptMintFailed))
     );
 }
+
+#[test]
+fn add_co_funder_works_when_service_has_no_price() {
+    let f = setup();
+    let id = fund(&f);
+    f.registry.remove_service(&f.provider, &CONSULT);
+
+    let co = Address::generate(&f.env);
+    token::StellarAssetClient::new(&f.env, &f.token.address).mint(&co, &CONSULT_PRICE);
+    f.voucher.add_co_funder(&co, &id, &(CONSULT_PRICE / 2));
+
+    let list = f.voucher.get_contributions(&id);
+    assert_eq!(list.len(), 2);
+}
