@@ -41,7 +41,10 @@ fn test_voucher_bounds_and_pause() {
     assert_eq!(voucher_id, 1);
 
     let voucher = client.get_voucher(&1);
-    assert_eq!(voucher.programme_tag, Bytes::from_slice(&env, b"maternal-2027-Q1"));
+    assert_eq!(
+        voucher.programme_tag,
+        Bytes::from_slice(&env, b"maternal-2027-Q1")
+    );
 
     // Test emergency pause
     assert!(!client.is_voucher_paused(&1));
