@@ -13,8 +13,10 @@ doctest = false
 [dependencies]
 soroban-sdk = { workspace = true, features = ["alloc"] }
 sci-common = { workspace = true }
+sci-common-upgrade = { workspace = true }
 
 [dev-dependencies]
+proptest = "1"
 soroban-sdk = { workspace = true, features = ["testutils"] }
 sci-registry = { workspace = true }
 sci-receipt = { workspace = true }
