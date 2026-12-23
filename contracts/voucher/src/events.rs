@@ -6,7 +6,7 @@
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
 pub use sci_common::Upgraded;
-use soroban_sdk::{contractevent, Address, BytesN};
+use soroban_sdk::{contractevent, Address, Bytes, BytesN};
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,6 +30,7 @@ pub struct VoucherCreated {
     pub amount: i128,
     pub created_at: u64,
     pub expires_at: u64,
+    pub programme_tag: Bytes,
 }
 
 #[contractevent]
@@ -216,4 +217,29 @@ pub struct PresenceThresholdChanged {
     #[topic]
     pub admin: Address,
     pub threshold: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherPaused {
+    #[topic]
+    pub admin: Address,
+    pub voucher_id: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherUnpaused {
+    #[topic]
+    pub admin: Address,
+    pub voucher_id: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherBoundsChanged {
+    #[topic]
+    pub admin: Address,
+    pub min_amount: i128,
+    pub max_amount: i128,
 }
