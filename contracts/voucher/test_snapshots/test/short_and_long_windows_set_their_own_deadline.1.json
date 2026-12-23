@@ -198,6 +198,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "memo"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "presence_commitment"
                       },
                       "val": "void"
@@ -316,6 +322,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "memo"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "presence_commitment"
                       },
                       "val": "void"
@@ -431,6 +443,12 @@
                       "val": {
                         "u64": "2592000"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "memo"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -1402,6 +1420,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "memo"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "presence_commitment"
                     },
                     "val": "void"
@@ -1444,6 +1468,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "memo"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "presence_commitment"
                     },
                     "val": "void"
@@ -1483,6 +1513,12 @@
                     "val": {
                       "u64": "2592000"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "memo"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -1556,7 +1592,14 @@
                   },
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
+                  },
+                  "void"
                 ]
               }
             }
@@ -1623,7 +1666,14 @@
                   },
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
+                  },
+                  "void"
                 ]
               }
             }
@@ -1690,7 +1740,14 @@
                   },
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
+                  },
+                  "void"
                 ]
               }
             }

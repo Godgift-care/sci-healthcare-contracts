@@ -34,6 +34,52 @@ pub struct VoucherCreated {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherContributed {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub amount: i128,
+    pub total: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherSeriesCreated {
+    #[topic]
+    pub funder: Address,
+    pub series_id: u64,
+    pub original_voucher_id: u64,
+    pub interval_secs: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherSeriesIssued {
+    #[topic]
+    pub funder: Address,
+    pub series_id: u64,
+    pub voucher_id: u64,
+    pub issued_count: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherMemoSet {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherClaimed {
     #[topic]
     pub provider: Address,

@@ -138,6 +138,10 @@ pub enum DataKey {
     /// Running total of the amounts of a provider's receipts: the money side
     /// of the clinic's on-chain track record, read by `provider_stats`.
     ProviderTotal(Address),
+    /// Running count of all receipts minted.
+    TotalCount,
+    /// Running total of the amounts of all receipts minted.
+    TotalAmount,
     /// Contract storage layout version for upgrades.
     StorageVersion,
 }
@@ -161,6 +165,8 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
+    /// A `bump` batch named more ids than `MAX_RECEIPTS_PER_BUMP`.
+    BatchTooLarge = 11,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -523,6 +529,25 @@ impl ReceiptBook {
             }
         }
         out
+    }
+
+    /// Extends the TTL of up to `MAX_RECEIPTS_PER_BUMP` receipts.
+    ///
+    /// Unknown ids are skipped. Permissionless: anyone may keep receipts
+    /// alive so they never archive.
+    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for index in 0..ids.len() {
+            let id = ids.get_unchecked(index);
+            let key = DataKey::Receipt(id);
+            if env.storage().persistent().has(&key) {
+                common::extend_persistent(&env, &key);
+            }
+        }
+        common::extend_instance(&env);
+        Ok(())
     }
 
     /// Human-readable name shown by wallets and explorers.

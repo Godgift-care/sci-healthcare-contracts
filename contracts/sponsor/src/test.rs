@@ -150,6 +150,7 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         min_voucher_amount: 0,
         min_voucher_age_secs: 0,
         eligible_countries: Vec::new(env),
+        eligible_providers: Vec::new(env),
         eligible_service_codes: Vec::new(env),
         starts_at: 0,
         ends_at: 0,
@@ -219,6 +220,7 @@ fn rules_are_stored_and_read_back() {
         min_voucher_amount: 1_000,
         min_voucher_age_secs: 60,
         eligible_countries: vec![&f.env, String::from_str(&f.env, "NG")],
+        eligible_providers: Vec::new(&f.env),
         eligible_service_codes: vec![&f.env, CONSULT],
         starts_at: 0,
         ends_at: 0,
@@ -2099,6 +2101,7 @@ fn stored_type_fixtures_decode_against_current_code() {
         min_voucher_amount: 1_000,
         min_voucher_age_secs: 3_600,
         eligible_countries: vec![&env, String::from_str(&env, "NG")],
+        eligible_providers: Vec::new(&env),
         eligible_service_codes: vec![&env, CONSULT],
         starts_at: 0,
         ends_at: 0,
@@ -2143,7 +2146,7 @@ fn stored_type_fixtures_decode_against_current_code() {
                 },
             ],
             committed_per_provider: Vec::new(&env),
-        }
+        },
     );
     check_stored_type(
         &env,
@@ -2167,5 +2170,59 @@ fn stored_type_fixtures_decode_against_current_code() {
             service_code: CONSULT,
             matched_at: START_TIME,
         },
+    );
+}
+
+// ----- withdrawal notice -----
+
+#[test]
+fn withdrawal_notice_delays_and_guards_unmatched_funds() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk.set_withdraw_notice(&f.admin, &DAY);
+    assert_eq!(f.desk.get_withdraw_notice(), DAY);
+
+    // No request yet.
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &1_000),
+        Err(Ok(SponsorError::NoWithdrawRequest))
+    );
+
+    f.desk.request_withdraw(&f.sponsor, &1_000);
+    let request = f.desk.get_withdraw_request(&f.sponsor).unwrap();
+    assert_eq!(request.amount, 1_000);
+    assert_eq!(request.unlock_at, START_TIME + DAY);
+
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &2_000),
+        Err(Ok(SponsorError::WithdrawAmountMismatch))
+    );
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &1_000),
+        Err(Ok(SponsorError::WithdrawNoticeNotElapsed))
+    );
+
+    advance(&f.env, DAY);
+    f.desk.withdraw(&f.sponsor, &1_000);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 1_000);
+    assert_eq!(f.desk.get_withdraw_request(&f.sponsor), None);
+}
+
+#[test]
+fn a_match_during_notice_prevents_the_withdrawal() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    f.desk.set_withdraw_notice(&f.admin, &DAY);
+
+    f.desk.request_withdraw(&f.sponsor, &BUDGET);
+    let original = fund(&f);
+    f.desk.match_voucher(&f.sponsor, &original);
+
+    advance(&f.env, DAY);
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &BUDGET),
+        Err(Ok(SponsorError::WithdrawExceedsBudget))
     );
 }

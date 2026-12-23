@@ -86,6 +86,30 @@ pub struct MatchRefunded {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawRequested {
+    #[topic]
+    pub sponsor: Address,
+    pub amount: i128,
+    pub unlock_at: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawRequestCancelled {
+    #[topic]
+    pub sponsor: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawNoticeChanged {
+    #[topic]
+    pub admin: Address,
+    pub notice_secs: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BudgetWithdrawn {
     #[topic]
     pub sponsor: Address,

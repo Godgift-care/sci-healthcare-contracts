@@ -196,6 +196,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "memo"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "presence_commitment"
                       },
                       "val": {
@@ -930,6 +936,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "memo"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "presence_commitment"
                     },
                     "val": {
@@ -1000,7 +1012,14 @@
                   "void",
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
+                  },
+                  "void"
                 ]
               }
             }

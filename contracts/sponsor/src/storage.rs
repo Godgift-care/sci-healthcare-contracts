@@ -1,7 +1,9 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env};
 
-use crate::types::{Config, DataKey, MatchRecord, Rules, SponsorAccount, SponsorError, Totals};
+use crate::types::{
+    Config, DataKey, MatchRecord, Rules, SponsorAccount, SponsorError, Totals, WithdrawRequest,
+};
 
 pub(crate) fn extend_instance(env: &Env) {
     common::extend_instance(env);
@@ -53,6 +55,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         min_voucher_amount: 0,
         min_voucher_age_secs: 0,
         eligible_countries: soroban_sdk::Vec::new(env),
+        eligible_providers: soroban_sdk::Vec::new(env),
         eligible_service_codes: soroban_sdk::Vec::new(env),
         starts_at: 0,
         ends_at: 0,
@@ -118,11 +121,47 @@ pub(crate) fn write_totals(env: &Env, totals: &Totals) {
     extend_instance(env);
 }
 
+/// Seconds a sponsor must wait between requesting and completing a withdrawal.
+pub(crate) fn read_withdraw_notice(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::WithdrawNotice)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_withdraw_notice(env: &Env, seconds: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::WithdrawNotice, &seconds);
+    extend_instance(env);
+}
+
+pub(crate) fn read_withdraw_request(env: &Env, sponsor: &Address) -> Option<WithdrawRequest> {
+    let key = DataKey::WithdrawRequest(sponsor.clone());
+    let request: Option<WithdrawRequest> = env.storage().persistent().get(&key);
+    if request.is_some() {
+        common::extend_persistent(env, &key);
+    }
+    request
+}
+
+pub(crate) fn write_withdraw_request(
+    env: &Env,
+    sponsor: &Address,
+    request: Option<&WithdrawRequest>,
+) {
+    let key = DataKey::WithdrawRequest(sponsor.clone());
+    match request {
+        Some(request) => {
+            env.storage().persistent().set(&key, request);
+            common::extend_persistent(env, &key);
+        }
+        None => env.storage().persistent().remove(&key),
+    }
+}
+
 /// Return the committed value for a given provider, if any.
-pub(crate) fn committed_for_provider(
-    account: &SponsorAccount,
-    provider: &Address,
-) -> i128 {
+pub(crate) fn committed_for_provider(account: &SponsorAccount, provider: &Address) -> i128 {
     for (p, amount) in &account.committed_per_provider {
         if p.eq(provider) {
             return amount;
@@ -164,8 +203,8 @@ pub(crate) fn reduce_committed_for_provider(
     let mut found = false;
     for _i in (0..vec.len()).rev() {
         let idx = vec.iter().position(|(p, _)| p == *provider);
-        match idx {
-            Some(_) => {
+        if idx.is_some() {
+            {
                 // Soroban Vec does not support indexing, so we drain and rebuild.
                 let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
                 for entry in vec.iter() {
@@ -183,7 +222,6 @@ pub(crate) fn reduce_committed_for_provider(
                 }
                 *vec = remaining;
             }
-            None => {}
         }
     }
     if found {

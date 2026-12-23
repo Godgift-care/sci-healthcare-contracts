@@ -23,19 +23,21 @@ mod types;
 mod test;
 
 use sci_common as common;
-use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
+use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, String, Vec};
 
 pub use events::{
     AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, Initialized,
-    ProviderRegistered, ProviderStatusChanged, ServiceAvailabilityChanged, ServicePriceScheduled,
-    ServiceRemoved, ServiceUpserted, VerifierAdded, VerifierRemoved,
+    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet,
 };
+pub use types::{DataKey, Provider, ProviderCategory, ProviderStatus, RegistryError, ServiceItem};
 
 use storage::{
     extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
-    read_capacity, read_pending_admin, read_provider, read_service, read_verifier,
+    read_capacity, read_pending_admin, read_provider, read_service,
     remove_service as storage_remove_service, write_admin, write_attester, write_capacity,
-    write_provider, write_service, write_verifier,
+    write_provider, write_service,
 };
 
 /// Least notice a clinic must give before a scheduled price takes effect.
@@ -63,15 +65,6 @@ pub const MAX_PRICE_JUMP: u32 = 5;
 #[contract]
 pub struct Registry;
 
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Category {
-    pub code: u32,
-    pub label: String,
-    pub active: bool,
-}
-
 #[contractimpl]
 impl Registry {
     /// Sets the administrator. Callable exactly once.
@@ -83,43 +76,6 @@ impl Registry {
         extend_instance(&env);
         Initialized { admin }.publish(&env);
         Ok(())
-    }
-
-    /// Sets the token, amount and rejection destination for future registrations.
-    ///
-    /// Existing deposits retain the terms recorded when their provider
-    /// registered. An amount of zero disables deposits without changing the
-    /// behavior of `register_provider`.
-    pub fn set_registration_deposit(
-        env: Env,
-        admin: Address,
-        token: Address,
-        amount: i128,
-        fee_account: Address,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        if amount < 0 {
-            return Err(RegistryError::InvalidDepositAmount);
-        }
-
-        env.storage().instance().set(
-            &DataKey::RegistrationDepositConfig,
-            &RegistrationDepositConfig {
-                token,
-                amount,
-                fee_account,
-            },
-        );
-        extend_instance(&env);
-        Ok(())
-    }
-
-    /// Reads the deposit terms for future registrations, if configured.
-    pub fn registration_deposit(env: Env) -> Option<RegistrationDepositConfig> {
-        extend_instance(&env);
-        env.storage()
-            .instance()
-            .get(&DataKey::RegistrationDepositConfig)
     }
 
     /// Self-registers a provider in `Pending` state.
@@ -153,17 +109,6 @@ impl Registry {
         }
         if has_provider(&env, &owner) {
             return Err(RegistryError::ProviderExists);
-        }
-
-        let deposit_config: Option<RegistrationDepositConfig> = env
-            .storage()
-            .instance()
-            .get(&DataKey::RegistrationDepositConfig);
-        if let Some(config) = deposit_config.as_ref().filter(|config| config.amount > 0) {
-            Self::receive_registration_deposit(&env, config, &owner)?;
-            let key = DataKey::RegistrationDeposit(owner.clone());
-            env.storage().persistent().set(&key, config);
-            common::extend_persistent(&env, &key);
         }
 
         let registered_at = env.ledger().timestamp();
@@ -291,7 +236,7 @@ impl Registry {
         Ok(())
     }
 
-    /// Moves a provider between lifecycle states. Admin or verifier.
+    /// Moves a provider between lifecycle states. Admin only.
     ///
     /// Only the four informative transitions are accepted — `Pending →
     /// Active`, `Pending → Suspended`, `Active → Suspended` and
@@ -314,31 +259,23 @@ impl Registry {
     /// index so `providers_in` can find them. When they become non-`Active`
     /// (e.g. `Suspended`), they are removed from the index using swap-and-pop
     /// so the index stays consistent and reads remain O(1) amortized.
-    ///
-    /// A pending provider's deposit is returned on activation and forwarded to
-    /// the saved fee account on rejection (`Pending → Suspended`). If that
-    /// transfer fails, the status change reverts and the deposit remains held.
     pub fn set_provider_status(
         env: Env,
-        caller: Address,
+        admin: Address,
         provider_addr: Address,
         status: ProviderStatus,
         reason_code: u32,
     ) -> Result<(), RegistryError> {
-        Self::require_admin_or_verifier(&env, &caller)?;
+        Self::require_admin(&env, &admin)?;
+        if reason_code == 0 {
+            return Err(RegistryError::MissingReasonCode);
+        }
 
         let mut provider = read_provider(&env, &provider_addr)?;
         if !ProviderStatus::is_transition_allowed(provider.status, status) {
             return Err(RegistryError::InvalidTransition);
         }
         let prev_status = provider.status;
-        if prev_status == ProviderStatus::Pending {
-            Self::release_registration_deposit(
-                &env,
-                &provider_addr,
-                status == ProviderStatus::Suspended,
-            )?;
-        }
         provider.status = status;
         provider.reason_code = reason_code;
         write_provider(&env, &provider_addr, &provider);
@@ -438,9 +375,7 @@ impl Registry {
     /// must register again. Retiring an already-retired clinic is refused
     /// with `InvalidTransition`, so the lifecycle history stays free of
     /// no-op events. `reason_code` follows the same documented codes as
-    /// `set_provider_status` (see `docs/protocol/trust.md`). Withdrawing while
-    /// pending returns any registration deposit; a failed transfer leaves the
-    /// provider pending so the deposit can be released later.
+    /// `set_provider_status` (see `docs/protocol/trust.md`).
     pub fn retire(env: Env, owner: Address, reason_code: u32) -> Result<(), RegistryError> {
         owner.require_auth();
 
@@ -449,9 +384,6 @@ impl Registry {
             return Err(RegistryError::InvalidTransition);
         }
         let prev_status = provider.status;
-        if prev_status == ProviderStatus::Pending {
-            Self::release_registration_deposit(&env, &owner, false)?;
-        }
         provider.status = ProviderStatus::Retired;
         provider.reason_code = reason_code;
         write_provider(&env, &owner, &provider);
@@ -479,26 +411,6 @@ impl Registry {
     /// `PriceIncreaseNeedsNotice`: use `schedule_service_price`, so a funder
     /// never sees one price and finds another minutes later. A price already
     /// scheduled is left in place.
-       fn check_category(env: &Env, code: u32) -> Result<(), Error> {
-        let gate: bool = env
-            .storage()
-            .persistent()
-            .get(&DataKey::CategoryGate)
-            .unwrap_or(false);
-        if !gate {
-            return Ok(());
-        }
-        match env
-            .storage()
-            .persistent()
-            .get::<DataKey, Category>(&DataKey::Category(code))
-        {
-            None => Err(Error::UnknownCategory),
-            Some(c) if !c.active => Err(Error::CategoryDeprecated),
-            Some(_) => Ok(()),
-        }
-    }
-   
     pub fn upsert_service(
         env: Env,
         provider_addr: Address,
@@ -537,19 +449,15 @@ impl Registry {
                     ..existing
                 }
             }
-        
-        Err(_) => {
-                Self::check_category(&env, code)?;
-                ServiceItem {
-                    code,
-                    label: label.clone(),
-                    price,
-                    active: true,
-                    available: true,
-                    pending_price: 0,
-                    effective_at: 0,
-                }
-            }
+            Err(_) => ServiceItem {
+                code,
+                label: label.clone(),
+                price,
+                active: true,
+                available: true,
+                pending_price: 0,
+                effective_at: 0,
+            },
         };
         write_service(&env, &provider_addr, code, &item);
         extend_instance(&env);
@@ -755,28 +663,6 @@ impl Registry {
         Ok(())
     }
 
-    /// Grants verifier rights. Admin only.
-    pub fn add_verifier(env: Env, admin: Address, verifier: Address) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        write_verifier(&env, &verifier, true);
-        extend_instance(&env);
-        VerifierAdded { verifier }.publish(&env);
-        Ok(())
-    }
-
-    /// Revokes verifier rights. Admin only.
-    pub fn remove_verifier(
-        env: Env,
-        admin: Address,
-        verifier: Address,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        write_verifier(&env, &verifier, false);
-        extend_instance(&env);
-        VerifierRemoved { verifier }.publish(&env);
-        Ok(())
-    }
-
     /// Nominates a new admin. Takes effect only once they accept.
     ///
     /// Two steps so a typo in the new address cannot permanently strand
@@ -948,8 +834,39 @@ impl Registry {
         list_providers_by_country(&env, &country, start, limit)
     }
 
-    pub fn is_verifier(env: Env, addr: Address) -> bool {
-        read_verifier(&env, &addr)
+    /// Storage layout version, or 0 if not yet set.
+    pub fn get_storage_version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::StorageVersion)
+            .unwrap_or(0)
+    }
+
+    /// Upgrades the contract's Wasm byte-code in place. Admin only.
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        new_wasm_hash: BytesN<32>,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        #[allow(deprecated)]
+        env.deployer()
+            .update_current_contract_wasm(new_wasm_hash.clone());
+        extend_instance(&env);
+        Upgraded { new_wasm_hash }.publish(&env);
+        Ok(())
+    }
+
+    /// Migrates the contract storage layout after an upgrade. Admin only.
+    pub fn migrate(env: Env, admin: Address) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        let current_version = Self::get_storage_version(env.clone());
+        let new_version = current_version.saturating_add(1);
+        env.storage()
+            .instance()
+            .set(&DataKey::StorageVersion, &new_version);
+        extend_instance(&env);
+        Ok(())
     }
 
     /// Crate version this contract was built from, e.g. `"0.2.0"`.
@@ -961,113 +878,10 @@ impl Registry {
     }
 
     // ----- internal -----
-        fn check_category(env: &Env, code: u32) -> Result<(), RegistryError> {
-        let gate: bool = env
-            .storage()
-            .instance()
-            .get(&CategoryKey::Gate)
-            .unwrap_or(false);
-        if !gate {
-            return Ok(());
-        }
-        match env
-            .storage()
-            .instance()
-            .get::<CategoryKey, Category>(&CategoryKey::Item(code))
-        {
-            None => Err(RegistryError::UnknownCategory),
-            Some(c) if !c.active => Err(RegistryError::CategoryDeprecated),
-            Some(_) => Ok(()),
-        }
-    }
-
-    fn token_balance(client: &token::Client, account: &Address) -> Result<i128, RegistryError> {
-        match client.try_balance(account) {
-            Ok(Ok(balance)) => Ok(balance),
-            _ => Err(RegistryError::TokenTransferFailed),
-        }
-    }
-
-    fn receive_registration_deposit(
-        env: &Env,
-        config: &RegistrationDepositConfig,
-        owner: &Address,
-    ) -> Result<(), RegistryError> {
-        let client = token::Client::new(env, &config.token);
-        let registry = env.current_contract_address();
-        let owner_before = Self::token_balance(&client, owner)?;
-        let registry_before = Self::token_balance(&client, &registry)?;
-        match client.try_transfer(owner, &registry, &config.amount) {
-            Ok(Ok(())) => {}
-            _ => return Err(RegistryError::TokenTransferFailed),
-        }
-        let owner_after = Self::token_balance(&client, owner)?;
-        let registry_after = Self::token_balance(&client, &registry)?;
-        Self::require_exact_movement(owner_before, owner_after, -config.amount)?;
-        Self::require_exact_movement(registry_before, registry_after, config.amount)
-    }
-
-    fn release_registration_deposit(
-        env: &Env,
-        owner: &Address,
-        rejected_for_cause: bool,
-    ) -> Result<(), RegistryError> {
-        let key = DataKey::RegistrationDeposit(owner.clone());
-        let Some(deposit) = env
-            .storage()
-            .persistent()
-            .get::<_, RegistrationDepositConfig>(&key)
-        else {
-            return Ok(());
-        };
-        common::extend_persistent(env, &key);
-
-        let destination = if rejected_for_cause {
-            &deposit.fee_account
-        } else {
-            owner
-        };
-        let client = token::Client::new(env, &deposit.token);
-        let registry = env.current_contract_address();
-        let registry_before = Self::token_balance(&client, &registry)?;
-        let recipient_before = Self::token_balance(&client, destination)?;
-        match client.try_transfer(&registry, destination, &deposit.amount) {
-            Ok(Ok(())) => {}
-            _ => return Err(RegistryError::TokenTransferFailed),
-        }
-        let registry_after = Self::token_balance(&client, &registry)?;
-        let recipient_after = Self::token_balance(&client, destination)?;
-        Self::require_exact_movement(registry_before, registry_after, -deposit.amount)?;
-        Self::require_exact_movement(recipient_before, recipient_after, deposit.amount)?;
-        env.storage().persistent().remove(&key);
-        Ok(())
-    }
-
-    fn require_exact_movement(
-        before: i128,
-        after: i128,
-        expected: i128,
-    ) -> Result<(), RegistryError> {
-        match after.checked_sub(before) {
-            Some(moved) if moved == expected => Ok(()),
-            _ => Err(RegistryError::TokenAmountMismatch),
-        }
-    }
 
     fn require_admin(env: &Env, admin: &Address) -> Result<(), RegistryError> {
         let stored = read_admin(env)?;
         common::require_admin(&stored, admin)?;
-        Ok(())
-    }
-
-    fn require_admin_or_verifier(env: &Env, caller: &Address) -> Result<(), RegistryError> {
-        let admin = read_admin(env)?;
-        let is_admin = &admin == caller;
-        let is_verifier = read_verifier(env, caller);
-        if !is_admin && !is_verifier {
-            return Err(RegistryError::NotAuthorized);
-        }
-        caller.require_auth();
         Ok(())
     }
 }

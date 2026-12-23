@@ -67,6 +67,9 @@ pub struct Voucher {
     pub updated_ledger: u32,
     /// Clinic's response to a dispute; zero means no response was submitted.
     pub response_code: u32,
+    /// Optional 32-byte memo the funder attached, e.g. an external payment
+    /// reference or invoice id. Carries no patient data.
+    pub memo: Option<BytesN<32>>,
 }
 
 /// Optional terms a funder can attach to a voucher with
@@ -83,6 +86,34 @@ pub struct VoucherOptions {
     /// protocol-wide `Config.dispute_window`. Must lie within the dispute
     /// window bounds.
     pub dispute_window: Option<u64>,
+    /// Optional 32-byte memo stored on the voucher.
+    pub memo: Option<BytesN<32>>,
+}
+
+/// A repeating voucher schedule for an ongoing treatment plan.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoucherSeries {
+    pub id: u64,
+    pub funder: Address,
+    pub beneficiary_ref: BytesN<32>,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    /// How long each issued voucher stays valid.
+    pub validity_secs: u64,
+    /// Minimum time between two issued vouchers.
+    pub interval_secs: u64,
+    /// Earliest ledger time the next voucher may be issued.
+    pub next_issue_at: u64,
+    /// Voucher that funded the plan and set its terms.
+    pub original_voucher_id: u64,
+    /// Most recently issued voucher in the series.
+    pub last_voucher_id: u64,
+    /// Number of vouchers issued after the original.
+    pub issued_count: u32,
+    /// Whether new vouchers may still be issued.
+    pub active: bool,
 }
 
 /// Protocol-level settings, fixed at initialization.
@@ -134,6 +165,14 @@ pub enum DataKey {
     /// Shortest and longest per-voucher dispute window a funder may choose.
     /// Unset means `DEFAULT_DISPUTE_WINDOW_BOUNDS`.
     DisputeWindowBounds,
+    /// Contributions to a voucher from each funder: `(address, amount)`.
+    Contributions(u64),
+    /// Next voucher series id, starting at 1.
+    NextSeriesId,
+    /// One voucher series schedule.
+    Series(u64),
+    /// Series id a voucher belongs to.
+    VoucherSeries(u64),
     /// Total amount held in escrow by vouchers that are not yet settled or
     /// refunded. Kept in instance storage and updated on every movement of
     /// funds, so `escrow_summary` can report it without scanning vouchers.
@@ -223,8 +262,49 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
+    /// This voucher is above the admin-set presence threshold, so it must be
+    /// funded with a `presence_commitment`.
+    PresenceCommitmentRequired = 32,
+    /// The presence threshold cannot be negative.
+    InvalidPresenceThreshold = 33,
+    /// The settlement token moved a different amount than requested.
+    TokenAmountMismatch = 34,
+    /// A clinic response code must be nonzero; zero means no response.
+    InvalidResponseCode = 35,
+    /// A clinic may respond to a dispute only once.
+    DisputeAlreadyResponded = 36,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
-    AmountAboveMaxPrice = 35,
+    AmountAboveMaxPrice = 37,
+    /// The receipt book refused the care receipt for a settled voucher; the
+    /// settlement rolls back.
+    ReceiptMintFailed = 41,
+    /// The registry price changed between the quote the funder saw and this
+    /// call. Nothing was escrowed; re-quote before signing.
+    PriceChanged = 42,
+    /// The maximum voucher amount must be positive.
+    InvalidMaxAmount = 43,
+    /// A clinic cannot fund a voucher payable to itself.
+    SelfFunded = 44,
+    /// The voucher amount is above the configured maximum.
+    AmountExceedsMax = 45,
+    /// A scheduled maximum amount needs at least 24 hours of notice.
+    MaxAmountNoticeTooShort = 46,
+    /// There is no scheduled maximum amount to activate.
+    NoPendingMaxAmount = 47,
+    /// The scheduled maximum amount's notice period has not ended.
+    MaxAmountChangeNotReady = 48,
+    /// The contribution amount is not positive.
+    InvalidContribution = 49,
+    /// The series interval must be positive.
+    InvalidSeriesInterval = 50,
+    /// The next series voucher is not due yet.
+    SeriesNotDue = 51,
+    /// The series is inactive.
+    SeriesInactive = 52,
+    /// No series has that id.
+    SeriesNotFound = 53,
+    /// A memo is only valid on a funded voucher.
+    MemoNotAllowed = 54,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

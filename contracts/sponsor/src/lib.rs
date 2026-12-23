@@ -53,18 +53,20 @@ use soroban_sdk::{
 
 pub use events::{
     AdminChanged, AdminProposed, BudgetDeposited, BudgetWithdrawn, Initialized, MatchCreated,
-    MatchRefunded, MatchSettled, RulesSet,
+    MatchRefunded, MatchSettled, RulesSet, WithdrawNoticeChanged, WithdrawRequestCancelled,
+    WithdrawRequested,
 };
 pub use types::{
     Config, DataKey, MatchRecord, OpenMatch, Rules, SponsorAccount, SponsorError, Totals,
+    WithdrawRequest,
 };
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
 use storage::{
-    available_of, extend_instance, has_config,
-    read_account, read_config, read_match, read_original_of, read_totals,
-    reduce_committed_for_provider, record_movement, write_account, write_config,
-    write_match, write_original_of, write_totals,
+    available_of, extend_instance, has_config, read_account, read_config, read_match,
+    read_original_of, read_totals, read_withdraw_notice, read_withdraw_request, record_movement,
+    reduce_committed_for_provider, write_account, write_config, write_match, write_original_of,
+    write_totals, write_withdraw_notice, write_withdraw_request,
 };
 
 /// Basis points in one hundred per cent.
@@ -298,9 +300,7 @@ impl SponsorDesk {
 
         // Enforce per-provider cap if set.
         let current_committed = storage::committed_for_provider(&account, &provider);
-        if rules.cap_per_provider > 0
-            && current_committed + match_amount > rules.cap_per_provider
-        {
+        if rules.cap_per_provider > 0 && current_committed + match_amount > rules.cap_per_provider {
             return Err(SponsorError::CapExceeded);
         }
         // Track the committed value per provider.
@@ -352,16 +352,90 @@ impl SponsorDesk {
         Ok(matched_id)
     }
 
+    /// Sets how long a sponsor must wait between requesting and completing a
+    /// withdrawal. `0` restores immediate withdrawals. Admin only.
+    pub fn set_withdraw_notice(
+        env: Env,
+        admin: Address,
+        notice_secs: u64,
+    ) -> Result<(), SponsorError> {
+        Self::require_admin(&env, &admin)?;
+        write_withdraw_notice(&env, notice_secs);
+        WithdrawNoticeChanged { admin, notice_secs }.publish(&env);
+        Ok(())
+    }
+
+    /// Starts the notice period for withdrawing `amount` from the sponsor's
+    /// unused budget. The money is still available for matches until the
+    /// withdrawal completes; completing it checks the budget again, so a
+    /// sponsor cannot pull funds out from under a match made during notice.
+    pub fn request_withdraw(env: Env, sponsor: Address, amount: i128) -> Result<(), SponsorError> {
+        let config = Self::read_config(&env)?;
+        sponsor.require_auth();
+        if amount <= 0 {
+            return Err(SponsorError::InvalidAmount);
+        }
+        let mut account = read_account(&env, &sponsor);
+        let mut totals = read_totals(&env);
+        let mut available = available_of(&account)?;
+        if amount > available {
+            Self::reconcile(&env, &config, &mut account, &mut totals)?;
+            write_account(&env, &account);
+            write_totals(&env, &totals);
+            available = available_of(&account)?;
+        }
+        if amount > available {
+            return Err(SponsorError::WithdrawExceedsBudget);
+        }
+        let unlock_at = env
+            .ledger()
+            .timestamp()
+            .checked_add(read_withdraw_notice(&env))
+            .ok_or(SponsorError::MathOverflow)?;
+        write_withdraw_request(&env, &sponsor, Some(&WithdrawRequest { amount, unlock_at }));
+        WithdrawRequested {
+            sponsor,
+            amount,
+            unlock_at,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Cancels a pending withdrawal request.
+    pub fn cancel_withdraw_request(env: Env, sponsor: Address) -> Result<(), SponsorError> {
+        sponsor.require_auth();
+        if read_withdraw_request(&env, &sponsor).is_none() {
+            return Err(SponsorError::NoWithdrawRequest);
+        }
+        write_withdraw_request(&env, &sponsor, None);
+        WithdrawRequestCancelled { sponsor }.publish(&env);
+        Ok(())
+    }
+
     /// Gives the sponsor back money it has not matched.
     ///
     /// Only the unused budget can be withdrawn: money that is escrowed in a
     /// matching voucher is not the sponsor's to take back while the care
-    /// could still be delivered.
+    /// could still be delivered. When a notice period is configured, the
+    /// sponsor must call `request_withdraw` first and wait until `unlock_at`.
     pub fn withdraw(env: Env, sponsor: Address, amount: i128) -> Result<(), SponsorError> {
         let config = Self::read_config(&env)?;
         sponsor.require_auth();
         if amount <= 0 {
             return Err(SponsorError::InvalidAmount);
+        }
+
+        let notice_secs = read_withdraw_notice(&env);
+        if notice_secs > 0 {
+            let request =
+                read_withdraw_request(&env, &sponsor).ok_or(SponsorError::NoWithdrawRequest)?;
+            if request.amount != amount {
+                return Err(SponsorError::WithdrawAmountMismatch);
+            }
+            if env.ledger().timestamp() < request.unlock_at {
+                return Err(SponsorError::WithdrawNoticeNotElapsed);
+            }
         }
 
         let mut account = read_account(&env, &sponsor);
@@ -384,6 +458,9 @@ impl SponsorDesk {
         record_movement(&mut account, &mut totals, 0, 0, 0, amount)?;
         write_account(&env, &account);
         write_totals(&env, &totals);
+        if notice_secs > 0 {
+            write_withdraw_request(&env, &sponsor, None);
+        }
 
         BudgetWithdrawn {
             sponsor,
@@ -522,6 +599,16 @@ impl SponsorDesk {
 
     pub fn get_pending_admin(env: Env) -> Option<Address> {
         common::read_pending_admin(&env, &DataKey::PendingAdmin)
+    }
+
+    /// Seconds a sponsor must wait before a requested withdrawal completes.
+    pub fn get_withdraw_notice(env: Env) -> u64 {
+        read_withdraw_notice(&env)
+    }
+
+    /// A sponsor's pending withdrawal request, if any.
+    pub fn get_withdraw_request(env: Env, sponsor: Address) -> Option<WithdrawRequest> {
+        read_withdraw_request(&env, &sponsor)
     }
 
     /// Crate version this contract was built from, e.g. `"0.2.0"`.
@@ -691,7 +778,9 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
-            let summary = vouchers.voucher_summary(&open.matched_voucher_id).unwrap();
+            let Some(summary) = vouchers.voucher_summary(&open.matched_voucher_id) else {
+                continue;
+            };
             let provider = summary.2;
             let status = summary.5;
             match status {
@@ -710,12 +799,7 @@ impl SponsorDesk {
                         .checked_add(open.amount)
                         .ok_or(SponsorError::MathOverflow)?;
                     // The per-provider committed balance should also decrease.
-                    reduce_committed_for_provider(
-                        account,
-                        env,
-                        &provider,
-                        open.amount,
-                    )?;
+                    reduce_committed_for_provider(account, env, &provider, open.amount)?;
                     MatchRefunded {
                         sponsor: account.sponsor.clone(),
                         matched_voucher_id: open.matched_voucher_id,

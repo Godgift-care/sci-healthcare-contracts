@@ -87,6 +87,20 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 34 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 35 | `InvalidResponseCode` | The clinic submitted a dispute response with code 0. | Submit a non-zero response code. |
 | 36 | `DisputeAlreadyResponded` | The clinic already submitted a response to this dispute. | Read the existing response; submitting another is not allowed. |
+| 37 | `AmountAboveMaxPrice` | The amount is more than 20% above the listed service price. | Fund at most the listed price plus 20%. |
+| 41 | `ReceiptMintFailed` | The receipt book refused the care receipt; the settlement rolled back. | Check the receipt book's minter and retry. |
+| 43 | `InvalidMaxAmount` | The maximum voucher amount is not positive. | Pass a positive maximum amount. |
+| 44 | `SelfFunded` | A clinic tried to fund a voucher payable to itself. | Use a different funder address. |
+| 45 | `AmountExceedsMax` | The voucher amount is above the configured maximum. | Fund a smaller amount. |
+| 46 | `MaxAmountNoticeTooShort` | A scheduled maximum amount needs at least 24 hours of notice. | Set a later effective time. |
+| 47 | `NoPendingMaxAmount` | There is no scheduled maximum amount to activate. | Call `schedule_max_amount` first. |
+| 48 | `MaxAmountChangeNotReady` | The scheduled maximum amount's notice period has not ended. | Wait until the effective time. |
+| 49 | `InvalidContribution` | The contribution amount is not positive. | Pass a positive amount. |
+| 50 | `InvalidSeriesInterval` | The series interval is zero. | Pass a positive interval in seconds. |
+| 51 | `SeriesNotDue` | The next series voucher is not due yet. | Wait until `next_issue_at`. |
+| 52 | `SeriesInactive` | The series has been stopped. | Reactivate it with `set_series_active`. |
+| 53 | `SeriesNotFound` | No series has that id. | Check the series id. |
+| 54 | `MemoNotAllowed` | `set_memo` was called on a voucher that is not `Funded`. | Set the memo before the clinic claims it. |
 | 42 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
 
 ## receipt
@@ -105,6 +119,7 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 8 | `NoPendingMinter` | `accept_minter` was called with no minter nomination waiting. | Have the admin call `propose_minter` first. |
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
+| 11 | `BatchTooLarge` | A `bump` batch named more ids than allowed. | Send at most 50 ids per call. |
 
 ## faucet (testnet only)
 
@@ -152,4 +167,8 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 23 | `ServiceUnavailable` | The clinic has paused this service. | Wait until the service is available again. |
 | 24 | `MatchTooSmall` | The match works out to nothing. | Raise the ratio, or match a larger voucher. |
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
-| 26 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
+| 26 | `CapExceeded` | The match would exceed the per-provider cap set in rules. | Lower the amount, raise the cap, or pick another clinic. |
+| 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
+| 28 | `NoWithdrawRequest` | `withdraw` was called without a pending request. | Call `request_withdraw` first. |
+| 29 | `WithdrawNoticeNotElapsed` | The withdrawal notice period has not ended. | Wait until `unlock_at`. |
+| 30 | `WithdrawAmountMismatch` | The withdrawal amount differs from the pending request. | Withdraw the requested amount or request again. |
