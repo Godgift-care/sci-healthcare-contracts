@@ -86,6 +86,13 @@ pub struct RegistrationDepositConfig {
     pub fee_account: Address,
 }
 
+pub struct ProviderRegistration {   // one entry in register_providers_batch
+    pub owner: Address,
+    pub name: String,
+    pub country: String,
+    pub category: ProviderCategory,
+}
+
 pub struct ServiceItem {
     pub code: u32,            // coarse category, never a diagnosis
     pub label: String,
@@ -103,6 +110,7 @@ pub struct ServiceItem {
 | --- | --- | --- | --- | --- |
 | `initialize` | `admin: Address` | `()` | once | `AlreadyInitialized` |
 | `register_provider` | `owner, name, country` | `()` | `owner` | `EmptyName`, `InvalidCountry`, `ProviderExists` |
+| `register_providers_batch` | `admin, providers: Vec<ProviderRegistration>` | `u32` | `admin` | `NotAuthorized`, `BatchTooLarge`, `EmptyName`, `InvalidCountry`, `ProviderExists` |
 | `set_provider_status` | `caller, provider_addr, status` | `()` | `caller` | `NotAuthorized`, `ProviderNotFound` |
 | `upsert_service` | `provider_addr, code, label, price` | `()` | `provider_addr` | `InvalidPrice`, `EmptyName`, `ProviderNotActive`, `PriceIncreaseNeedsNotice` |
 | `schedule_service_price` | `provider_addr, code, price, effective_at` | `()` | `provider_addr` | `InvalidPrice`, `ProviderNotActive`, `ServiceNotFound`, `PriceNoticeTooShort` |
@@ -224,6 +232,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_registration_deposit` | `admin` |
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
+| `register_providers_batch` | `admin` |
 | `update_provider` | `owner` |
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
@@ -331,6 +340,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 > Fields listed under **Topics** are published in the event's topic list, **not** in its data map. The table is checked against the `#[contractevent]` structs in `contracts/registry/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.
 
 The full schema — every topic, data field, type and the function that emits it — is in [Reading contract events](events.md).
+`register_providers_batch` emits `provider_registered` once per entry.
 
 ---
 
@@ -386,6 +396,17 @@ pub struct Exposure {            // a clinic's open vouchers
     pub vouchers: u32,           // funded and not yet settled or refunded
     pub value: i128,             // what they escrow in total
 }
+
+pub struct Aggregate {           // one internal status bucket
+    pub count: u32,
+    pub total: i128,
+}
+
+pub struct StatusAggregate {     // one row of status_aggregates / clinic_aggregates
+    pub status: VoucherStatus,
+    pub count: u32,
+    pub total: i128,
+}
 ```
 
 `Voucher` is what every function takes and returns. In storage it is kept positionally — an XDR vec of its values, without the id, which is already in the key — rather than as a map carrying every field name; for an attested voucher that is 276 bytes instead of 552, exactly half, and rent is charged on entry size (`stored_voucher_is_smaller_than_the_named_layout` prints both). Appending `updated_ledger` added 8 bytes to the stored entry (268 → 276); a voucher written before the field existed still decodes and reports `updated_ledger = 0`, meaning the ledger is unknown. `VoucherOptions` lives in its own entry, written only for a voucher that sets one.
@@ -416,6 +437,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `set_dispute_window_bounds` | `admin, min: u64, max: u64` | `()` | `admin` |
 | `set_max_escrow_per_provider` | `admin, max: i128` | `()` | `admin` |
 | `set_dispute_bond_bps` | `admin, bps: u32` | `()` | `admin` |
+| `set_settlement_delay` | `admin, delay: u64` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -429,6 +451,10 @@ pub struct Exposure {            // a clinic's open vouchers
 | `get_presence_threshold` | — | `i128` | view |
 | `get_dispute_bond_bps` | — | `u32` | view |
 | `get_dispute_bond` | `voucher_id` | `i128` | view |
+| `get_settlement_delay` | — | `u64` | view |
+| `dispute_priority` | `voucher_id` | `i128` | view |
+| `status_aggregates` | — | `Vec<StatusAggregate>` | view |
+| `clinic_aggregates` | `provider` | `Vec<StatusAggregate>` | view |
 | `get_exposure` | `provider` | `Exposure` | view |
 | `get_attestation_cap` | — | `u32` | view |
 | `attestations_left` | `attester` | `u32` | view |
@@ -476,6 +502,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_dispute_window_bounds` | `admin` |
 | `set_max_escrow_per_provider` | `admin` |
 | `set_dispute_bond_bps` | `admin` |
+| `set_settlement_delay` | `admin` |
 | `set_presence_threshold` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
@@ -488,6 +515,10 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_presence_threshold` | none (view) |
 | `get_dispute_bond_bps` | none (view) |
 | `get_dispute_bond` | none (view) |
+| `get_settlement_delay` | none (view) |
+| `dispute_priority` | none (view) |
+| `status_aggregates` | none (view) |
+| `clinic_aggregates` | none (view) |
 | `get_exposure` | none (view) |
 | `get_attestation_cap` | none (view) |
 | `attestations_left` | none (view) |
@@ -543,7 +574,7 @@ rejects the voucher's own provider even if it holds that role.
 
 **`dispute`** — caller is the funder; status is `Claimed`, or `Attested` and before the deadline.
 
-**`settle`** — status is `Attested`; now ≥ `dispute_deadline`; the contract still holds the voucher's amount (`EscrowShortfall` if the token issuer clawed escrow back); the token accepts the transfers (`TokenTransferFailed` if the issuer froze the escrow, the clinic or the attester). Pays the clinic `amount - fee`, the attester its share (`amount * attester_share_bps / 10_000`), and the fee account the remaining fee, then mints a receipt. The three payouts sum to `amount` exactly. If no attester is recorded — a dispute resolved for the provider without an attestation — the fee account receives the whole fee.
+**`settle`** — status is `Attested`; now ≥ `dispute_deadline`; now ≥ `dispute_deadline + get_settlement_delay()` (otherwise `SettlementDelayActive`); the contract still holds the voucher's amount (`EscrowShortfall` if the token issuer clawed escrow back); the token accepts the transfers (`TokenTransferFailed` if the issuer froze the escrow, the clinic or the attester). Pays the clinic `amount - fee`, the attester its share (`amount * attester_share_bps / 10_000`), and the fee account the remaining fee, then mints a receipt. The three payouts sum to `amount` exactly. If no attester is recorded — a dispute resolved for the provider without an attestation — the fee account receives the whole fee.
 
 **`refund`** — status is `Funded` and either now ≥ `expires_at` or the provider is no longer active in the registry (so a suspended clinic's voucher is refundable immediately, before expiry), status is `Claimed` and now ≥ `expires_at + CLAIM_GRACE_SECS` (7 days), or status is `Disputed` and now ≥ `disputed_at + DISPUTE_RESOLUTION_SECS` (30 days). Suspension does not shorten the claim grace: care may already have been given. A stale dispute returns the full amount to the funder; no fee is taken. `refundable_at` returns the exact time, which is the current ledger time when a funded voucher's provider is inactive. It has the same `EscrowShortfall` and `TokenTransferFailed` checks as `settle`, and so do `resolve_dispute`, `resolve_split` and the refund in `reduce_amount`, which pay through the same paths. Either error reverts the whole call, so the voucher keeps its status; see [the settlement token's issuer](../protocol/trust.md#the-settlement-tokens-issuer).
 
@@ -556,6 +587,12 @@ rejects the voucher's own provider even if it holds that role.
 **`resolve_dispute`** — caller is admin; status is `Disputed`. Routes to funder or provider; no third destination exists.
 
 **`escrow_summary`** — a read-only solvency check returning `(open_escrow, token_balance)`. `open_escrow` is a running instance-storage total of every funded voucher that has not yet settled or refunded; it is increased by `create_voucher` and decreased by `settle`, `refund` and both outcomes of `resolve_dispute`, and by `reduce_amount` for the part that goes back to the funder. `token_balance` is the contract's real balance of the settlement token. The two are equal when the accounting is correct, so anyone can check the contract without scanning every voucher. No authorisation is required.
+
+**`set_settlement_delay`** — caller is admin. Sets the hold period, in seconds, added after `dispute_deadline` before `settle` may release funds. `0`, the default, means no extra hold. During the hold `settle` fails with `SettlementDelayActive`, giving the admin time to review an attestation. The delay is read when `settle` runs, so a change applies to every attested voucher not yet settled. Emits `settlement_delay_changed { admin, delay }`; `get_settlement_delay` reads it.
+
+**`dispute_priority`** — a read-only urgency score for the admin UI, available only while the voucher is `Disputed` (`InvalidStatus` otherwise). The score is `amount * (age_seconds + 1)`, where `age_seconds = now - disputed_at`; a larger voucher or an older dispute scores higher. The value saturates at `i128::MAX` instead of overflowing. Unknown ids return `VoucherNotFound`.
+
+**Aggregate views (indexer reconciliation)** — `status_aggregates()` returns the global count and total amount of vouchers in each status; `clinic_aggregates(provider)` returns the same six rows scoped to one clinic. Rows are always in `VoucherStatus` order and include empty buckets. Both are read-only and are maintained on every voucher write: funding adds to `Funded`, each transition moves the count and amount to the new bucket, `add_co_funder` and `reduce_amount` adjust `amount` totals, `redirect` moves a voucher between clinic buckets, and `reassign` changes no totals. They are reconciliation sources for the indexer: the counts and totals derived from `voucher_created` and the lifecycle events must match these views, so an indexer can cross-check its projections with one cheap read instead of rescanning events. A voucher that was written by an older deployment before these views existed is reflected on its next write.
 
 ### Errors
 
@@ -611,6 +648,7 @@ rejects the voucher's own provider even if it holds that role.
 | 51 | `InvalidCoFunder` |
 | 52 | `ReceiptMintFailed` |
 | 53 | `InvalidDisputeBond` |
+| 54 | `SettlementDelayActive` |
 
 ### Events
 
@@ -637,6 +675,7 @@ rejects the voucher's own provider even if it holds that role.
 | `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |
 | `dispute_bond_released` | `funder`, `provider` | `voucher_id`, `returned`, `forfeited` |
 | `presence_threshold_changed` | `admin` | `threshold` |
+| `settlement_delay_changed` | `admin` | `delay` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 

@@ -8,8 +8,9 @@ use soroban_sdk::{
 };
 
 use crate::{
-    AttesterStats, Provider, ProviderCategory, ProviderStatus, Registry, RegistryClient,
-    RegistryError, ServiceItem, MAX_NAME_LEN, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE,
+    AttesterStats, Provider, ProviderCategory, ProviderRegistration, ProviderStatus, Registry,
+    RegistryClient, RegistryError, ServiceItem, MAX_NAME_LEN, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE,
+    MAX_PROVIDERS_PER_BATCH,
     MIN_PRICE_NOTICE_SECS,
 };
 
@@ -256,6 +257,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "register_provider",
         auth: signer("`owner`", new_provider_addr),
+    },
+    AuthCase {
+        function: "register_providers_batch",
+        auth: signer("`admin`", admin_addr),
     },
     AuthCase {
         function: "update_provider",
@@ -559,6 +564,20 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "migrate" => {
             client.migrate(&f.f.admin);
+        }
+        "register_providers_batch" => {
+            client.register_providers_batch(
+                &f.f.admin,
+                &Vec::from_array(
+                    env,
+                    [ProviderRegistration {
+                        owner: f.new_provider.clone(),
+                        name: label("Lagos Clinic"),
+                        country: label("NG"),
+                        category: ProviderCategory::Clinic,
+                    }],
+                ),
+            );
         }
         "update_provider_category" => {
             activate(&f.f, &f.provider);
@@ -2282,4 +2301,117 @@ fn suspending_one_clinic_keeps_the_others_in_the_country_index() {
     let left = f.client.providers_in(&ng, &0, &10);
     let owners: std::vec::Vec<Address> = left.iter().map(|p| p.owner).collect();
     assert_eq!(owners, [third, second], "the last clinic takes the gap");
+}
+
+// ----- batch provider registration -----
+
+fn registration(env: &Env, owner: &Address, name: &str) -> ProviderRegistration {
+    ProviderRegistration {
+        owner: owner.clone(),
+        name: String::from_str(env, name),
+        country: String::from_str(env, "NG"),
+        category: ProviderCategory::Clinic,
+    }
+}
+
+#[test]
+fn batch_registration_registers_every_provider_as_pending() {
+    let f = setup();
+    let first = Address::generate(&f.env);
+    let second = Address::generate(&f.env);
+    let third = Address::generate(&f.env);
+    let providers = Vec::from_array(
+        &f.env,
+        [
+            registration(&f.env, &first, "Batch Clinic A"),
+            registration(&f.env, &second, "Batch Clinic B"),
+            registration(&f.env, &third, "Batch Clinic C"),
+        ],
+    );
+
+    assert_eq!(f.client.register_providers_batch(&f.admin, &providers), 3);
+    assert_eq!(f.client.provider_counts(), (3, 0, 0));
+    for owner in [&first, &second, &third] {
+        let stored = f.client.get_provider(owner);
+        assert_eq!(stored.owner, *owner);
+        assert_eq!(stored.status, ProviderStatus::Pending);
+        assert!(!f.client.is_active_provider(owner));
+    }
+    assert_eq!(f.client.list_providers(&0u32, &10u32).len(), 3);
+}
+
+#[test]
+fn batch_registration_empty_batch_returns_zero() {
+    let f = setup();
+    let providers: Vec<ProviderRegistration> = Vec::new(&f.env);
+    assert_eq!(f.client.register_providers_batch(&f.admin, &providers), 0);
+    assert_eq!(f.client.provider_counts(), (0, 0, 0));
+}
+
+#[test]
+fn batch_registration_rejects_non_admin() {
+    let f = setup();
+    let caller = Address::generate(&f.env);
+    let owner = Address::generate(&f.env);
+    let providers = Vec::from_array(&f.env, [registration(&f.env, &owner, "Batch Clinic")]);
+    let err = f
+        .client
+        .try_register_providers_batch(&caller, &providers)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+    assert_eq!(f.client.provider_counts(), (0, 0, 0));
+}
+
+#[test]
+fn batch_registration_rejects_a_duplicate_within_the_batch() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    let providers = Vec::from_array(
+        &f.env,
+        [
+            registration(&f.env, &owner, "Batch Clinic A"),
+            registration(&f.env, &owner, "Batch Clinic B"),
+        ],
+    );
+    let err = f
+        .client
+        .try_register_providers_batch(&f.admin, &providers)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ProviderExists);
+}
+
+#[test]
+fn batch_registration_rejects_an_oversized_batch() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    let mut providers = Vec::new(&f.env);
+    for _ in 0..=MAX_PROVIDERS_PER_BATCH {
+        providers.push_back(registration(&f.env, &owner, "Batch Clinic"));
+    }
+    let err = f
+        .client
+        .try_register_providers_batch(&f.admin, &providers)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::BatchTooLarge);
+}
+
+#[test]
+fn batch_registration_skips_the_registration_deposit() {
+    let f = setup();
+    // The deposit is enabled and the owner has no tokens: an owner-paid
+    // registration would fail, while the admin batch does not collect it.
+    configure_deposit(&f, &f.admin, 5);
+    let owner = Address::generate(&f.env);
+    let providers = Vec::from_array(&f.env, [registration(&f.env, &owner, "Batch Clinic")]);
+    assert_eq!(f.client.register_providers_batch(&f.admin, &providers), 1);
+    assert_eq!(
+        f.client.get_provider(&owner).status,
+        ProviderStatus::Pending
+    );
 }

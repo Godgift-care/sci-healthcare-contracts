@@ -4,7 +4,7 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
 
 use crate::types::{
-    Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+    Aggregate, Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus,
 };
 
 /// How a voucher is laid out in storage.
@@ -427,6 +427,88 @@ pub(crate) fn read_voucher(env: &Env, id: u64) -> Result<Voucher, VoucherError> 
     Ok(voucher)
 }
 
+/// Count and amount total for `key`; zeroed when nothing has been recorded.
+pub(crate) fn read_aggregate(env: &Env, key: &DataKey) -> Aggregate {
+    match env.storage().persistent().get(key) {
+        Some(aggregate) => {
+            common::extend_persistent(env, key);
+            aggregate
+        }
+        None => Aggregate::default(),
+    }
+}
+
+fn write_aggregate(env: &Env, key: &DataKey, aggregate: &Aggregate) {
+    env.storage().persistent().set(key, aggregate);
+    common::extend_persistent(env, key);
+}
+
+fn add_to_aggregate(env: &Env, key: &DataKey, amount: i128) {
+    let mut aggregate = read_aggregate(env, key);
+    aggregate.count = aggregate.count.saturating_add(1);
+    aggregate.total = aggregate.total.saturating_add(amount);
+    write_aggregate(env, key, &aggregate);
+}
+
+fn remove_from_aggregate(env: &Env, key: &DataKey, amount: i128) {
+    let mut aggregate = read_aggregate(env, key);
+    aggregate.count = aggregate.count.saturating_sub(1);
+    aggregate.total = aggregate.total.saturating_sub(amount).max(0);
+    write_aggregate(env, key, &aggregate);
+}
+
+/// Keeps the aggregate views in step with a voucher write.
+///
+/// Compares the voucher before and after this write so every transition —
+/// funding, status changes, amount changes, redirects and refunds — moves the
+/// global and per-clinic buckets by the same rule. Views can then be read to
+/// reconcile the indexer's event projections without scanning vouchers.
+fn track_aggregates(env: &Env, voucher: &Voucher) {
+    match read_voucher_without_extend(env, voucher.id) {
+        Ok(previous) => {
+            if previous.status != voucher.status || previous.amount != voucher.amount {
+                remove_from_aggregate(
+                    env,
+                    &DataKey::StatusAggregate(previous.status),
+                    previous.amount,
+                );
+                add_to_aggregate(
+                    env,
+                    &DataKey::StatusAggregate(voucher.status),
+                    voucher.amount,
+                );
+            }
+            if previous.status != voucher.status
+                || previous.provider != voucher.provider
+                || previous.amount != voucher.amount
+            {
+                remove_from_aggregate(
+                    env,
+                    &DataKey::ClinicStatusAggregate(previous.provider.clone(), previous.status),
+                    previous.amount,
+                );
+                add_to_aggregate(
+                    env,
+                    &DataKey::ClinicStatusAggregate(voucher.provider.clone(), voucher.status),
+                    voucher.amount,
+                );
+            }
+        }
+        Err(_) => {
+            add_to_aggregate(
+                env,
+                &DataKey::StatusAggregate(voucher.status),
+                voucher.amount,
+            );
+            add_to_aggregate(
+                env,
+                &DataKey::ClinicStatusAggregate(voucher.provider.clone(), voucher.status),
+                voucher.amount,
+            );
+        }
+    }
+}
+
 /// Writes a voucher and keeps the contract instance alive with it.
 ///
 /// Every state transition goes through here, so a contract that is only
@@ -435,6 +517,7 @@ pub(crate) fn read_voucher(env: &Env, id: u64) -> Result<Voucher, VoucherError> 
 /// ledger sequence onto the voucher, which is why callers pass it mutably.
 pub(crate) fn write_voucher(env: &Env, voucher: &mut Voucher) {
     voucher.updated_ledger = env.ledger().sequence();
+    track_aggregates(env, voucher);
     let key = DataKey::Voucher(voucher.id);
     env.storage()
         .persistent()
@@ -613,6 +696,21 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
     env.storage()
         .instance()
         .set(&DataKey::PresenceThreshold, &threshold);
+}
+
+/// Seconds added after `dispute_deadline` before `settle` may release funds;
+/// 0 when the admin never set one.
+pub(crate) fn read_settlement_delay(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::SettlementDelay)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_settlement_delay(env: &Env, delay: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::SettlementDelay, &delay);
 }
 
 #[cfg(test)]

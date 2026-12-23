@@ -3337,6 +3337,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_settlement_delay",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "set_presence_threshold",
         auth: signer("`admin`", admin_addr),
     },
@@ -3382,6 +3386,22 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_dispute_bond",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_settlement_delay",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "dispute_priority",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "status_aggregates",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "clinic_aggregates",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -3649,6 +3669,24 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "set_max_escrow_per_provider" => {
             voucher.set_max_escrow_per_provider(&f.f.admin, &CONSULT_PRICE);
+        }
+        "set_settlement_delay" => {
+            voucher.set_settlement_delay(&f.f.admin, &60);
+        }
+        "get_settlement_delay" => {
+            voucher.get_settlement_delay();
+        }
+        "dispute_priority" => {
+            let id = fund(&f.f);
+            voucher.claim(&f.f.provider, &id);
+            voucher.dispute(&f.f.funder, &id, &1u32);
+            voucher.dispute_priority(&id);
+        }
+        "status_aggregates" => {
+            voucher.status_aggregates();
+        }
+        "clinic_aggregates" => {
+            voucher.clinic_aggregates(&f.f.provider);
         }
         "schedule_max_amount" => {
             voucher.schedule_max_amount(
@@ -6436,4 +6474,303 @@ fn settlement_pays_the_clinic_the_combined_amount() {
     let net = total - fee;
     assert_eq!(f.token.balance(&f.provider), provider_before + net);
     assert_escrow(&f, 0);
+}
+
+// ----- settlement delay, dispute priority and aggregate views -----
+
+fn aggregate_row(f: &Fixture, provider: Option<&Address>, status: VoucherStatus) -> (u32, i128) {
+    let rows = match provider {
+        Some(address) => f.voucher.clinic_aggregates(address),
+        None => f.voucher.status_aggregates(),
+    };
+    for row in rows.iter() {
+        if row.status == status {
+            return (row.count, row.total);
+        }
+    }
+    panic!("aggregate view did not include the requested status");
+}
+
+fn add_second_provider(f: &Fixture) -> Address {
+    let provider = Address::generate(&f.env);
+    f.registry.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Second Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.registry.set_provider_status(
+        &f.admin,
+        &provider,
+        &ProviderStatus::Active,
+        &REASON_VERIFIED,
+    );
+    f.registry.upsert_service(
+        &provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
+    );
+    provider
+}
+
+#[test]
+fn settlement_delay_holds_settlement_until_the_hold_passes() {
+    let f = setup();
+    assert_eq!(f.voucher.get_settlement_delay(), 0);
+
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.voucher
+            .try_set_settlement_delay(&stranger, &60u64)
+            .err()
+            .unwrap()
+            .unwrap(),
+        VoucherError::NotAuthorized
+    );
+
+    let hold = 24 * 60 * 60u64;
+    f.voucher.set_settlement_delay(&f.admin, &hold);
+    assert_eq!(f.voucher.get_settlement_delay(), hold);
+
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+
+    // At the dispute deadline the window is closed, but the admin's hold is
+    // still running.
+    advance(&f.env, DISPUTE_WINDOW);
+    assert_eq!(
+        f.voucher.try_settle(&id).err().unwrap().unwrap(),
+        VoucherError::SettlementDelayActive
+    );
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Attested);
+
+    advance(&f.env, hold - 1);
+    assert_eq!(
+        f.voucher.try_settle(&id).err().unwrap().unwrap(),
+        VoucherError::SettlementDelayActive
+    );
+
+    advance(&f.env, 1);
+    f.voucher.settle(&id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn settlement_delay_zero_settles_at_the_dispute_deadline() {
+    let f = setup();
+    f.voucher.set_settlement_delay(&f.admin, &60);
+    f.voucher.set_settlement_delay(&f.admin, &0);
+    assert_eq!(f.voucher.get_settlement_delay(), 0);
+
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW);
+    f.voucher.settle(&id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+}
+
+#[test]
+fn dispute_priority_is_weighted_by_amount_and_age() {
+    let f = setup();
+    assert_eq!(
+        f.voucher
+            .try_dispute_priority(&999u64)
+            .err()
+            .unwrap()
+            .unwrap(),
+        VoucherError::VoucherNotFound
+    );
+
+    let small = fund(&f);
+    assert_eq!(
+        f.voucher
+            .try_dispute_priority(&small)
+            .err()
+            .unwrap()
+            .unwrap(),
+        VoucherError::InvalidStatus
+    );
+
+    let big = fund_overpaid(&f, MAX_OVERPAID);
+    f.voucher.claim(&f.provider, &small);
+    f.voucher.dispute(&f.funder, &small, &1u32);
+
+    let small_at_dispute = f.voucher.dispute_priority(&small);
+    assert_eq!(small_at_dispute, CONSULT_PRICE);
+
+    advance(&f.env, 100);
+    f.voucher.claim(&f.provider, &big);
+    f.voucher.dispute(&f.funder, &big, &1u32);
+
+    // The small voucher is 100 seconds older, so its score grew by
+    // amount * 100; the freshly disputed larger voucher starts at its amount.
+    assert_eq!(f.voucher.dispute_priority(&small), CONSULT_PRICE * 101);
+    assert_eq!(f.voucher.dispute_priority(&big), MAX_OVERPAID);
+
+    // A bigger amount outscores a smaller one of the same age: the older big
+    // voucher beats a freshly disputed small one even one second later.
+    advance(&f.env, 1);
+    assert_eq!(f.voucher.dispute_priority(&small), CONSULT_PRICE * 102);
+    assert_eq!(f.voucher.dispute_priority(&big), MAX_OVERPAID * 2);
+    let fresh = fund(&f);
+    f.voucher.claim(&f.provider, &fresh);
+    f.voucher.dispute(&f.funder, &fresh, &1u32);
+    assert_eq!(f.voucher.dispute_priority(&fresh), CONSULT_PRICE);
+    assert!(f.voucher.dispute_priority(&big) > f.voucher.dispute_priority(&fresh));
+}
+
+#[test]
+fn aggregate_views_match_every_lifecycle_transition() {
+    let f = setup();
+    let all_statuses = [
+        VoucherStatus::Funded,
+        VoucherStatus::Claimed,
+        VoucherStatus::Attested,
+        VoucherStatus::Settled,
+        VoucherStatus::Disputed,
+        VoucherStatus::Refunded,
+    ];
+    assert_eq!(f.voucher.status_aggregates().len(), 6);
+    assert_eq!(f.voucher.clinic_aggregates(&f.provider).len(), 6);
+    for status in all_statuses {
+        assert_eq!(aggregate_row(&f, None, status), (0, 0));
+        assert_eq!(aggregate_row(&f, Some(&f.provider), status), (0, 0));
+    }
+
+    let first = fund(&f);
+    let second = fund_overpaid(&f, MAX_OVERPAID);
+    let initial_total = CONSULT_PRICE + MAX_OVERPAID;
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Funded),
+        (2, initial_total)
+    );
+    assert_eq!(
+        aggregate_row(&f, Some(&f.provider), VoucherStatus::Funded),
+        (2, initial_total)
+    );
+
+    // Co-funding changes the amount while the status stays Funded.
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &5_000_000i128);
+    let top_up = 3_000_000i128;
+    f.voucher.add_co_funder(&co_funder, &first, &top_up);
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Funded),
+        (2, initial_total + top_up)
+    );
+
+    // Reducing the overpaid voucher lowers the Funded total.
+    f.voucher.reduce_amount(&f.funder, &second, &CONSULT_PRICE);
+    let two_prices = 2 * CONSULT_PRICE + top_up;
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Funded),
+        (2, two_prices)
+    );
+
+    // Reassigning the patient reference moves nothing.
+    f.voucher.reassign(
+        &f.funder,
+        &first,
+        &BytesN::from_array(&f.env, &[0x33u8; 32]),
+    );
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Funded),
+        (2, two_prices)
+    );
+
+    // Redirecting moves the voucher between clinic buckets; the global total
+    // does not change.
+    let other = add_second_provider(&f);
+    f.voucher.redirect(&f.funder, &first, &other);
+    assert_eq!(
+        aggregate_row(&f, Some(&f.provider), VoucherStatus::Funded),
+        (1, CONSULT_PRICE)
+    );
+    assert_eq!(
+        aggregate_row(&f, Some(&other), VoucherStatus::Funded),
+        (1, CONSULT_PRICE + top_up)
+    );
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Funded),
+        (2, two_prices)
+    );
+
+    // Claim, release and claim again move status buckets at the new clinic.
+    f.voucher.claim(&other, &first);
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Funded),
+        (1, CONSULT_PRICE)
+    );
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Claimed),
+        (1, CONSULT_PRICE + top_up)
+    );
+    f.voucher.release_claim(&other, &first);
+    assert_eq!(
+        aggregate_row(&f, Some(&other), VoucherStatus::Funded),
+        (1, CONSULT_PRICE + top_up)
+    );
+    assert_eq!(
+        aggregate_row(&f, Some(&other), VoucherStatus::Claimed),
+        (0, 0)
+    );
+
+    // Attest and settle.
+    f.voucher.claim(&other, &first);
+    f.voucher.attest(&f.attester, &first);
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Attested),
+        (1, CONSULT_PRICE + top_up)
+    );
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&first);
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Settled),
+        (1, CONSULT_PRICE + top_up)
+    );
+    assert_eq!(aggregate_row(&f, None, VoucherStatus::Attested), (0, 0));
+
+    // Dispute, response (no aggregate change) and refund resolution.
+    f.voucher.claim(&f.provider, &second);
+    f.voucher.dispute(&f.funder, &second, &1u32);
+    assert_eq!(
+        aggregate_row(&f, Some(&f.provider), VoucherStatus::Disputed),
+        (1, CONSULT_PRICE)
+    );
+    f.voucher.respond_to_dispute(&f.provider, &second, &2u32);
+    assert_eq!(
+        aggregate_row(&f, Some(&f.provider), VoucherStatus::Disputed),
+        (1, CONSULT_PRICE)
+    );
+    f.voucher.resolve_dispute(&f.admin, &second, &true);
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Refunded),
+        (1, CONSULT_PRICE)
+    );
+    assert_eq!(aggregate_row(&f, None, VoucherStatus::Disputed), (0, 0));
+
+    // Declining a fresh voucher also lands in Refunded.
+    let third = fund(&f);
+    f.voucher.decline(&f.provider, &third, &7u32);
+    assert_eq!(
+        aggregate_row(&f, None, VoucherStatus::Refunded),
+        (2, 2 * CONSULT_PRICE)
+    );
+
+    // Every voucher is in exactly one bucket, and their totals add up.
+    let grand_count: u32 = all_statuses
+        .iter()
+        .map(|status| aggregate_row(&f, None, *status).0)
+        .sum();
+    let grand_total: i128 = all_statuses
+        .iter()
+        .map(|status| aggregate_row(&f, None, *status).1)
+        .sum();
+    assert_eq!(grand_count, 3);
+    assert_eq!(grand_total, 3 * CONSULT_PRICE + top_up);
+    assert_eq!(f.voucher.next_voucher_id(), 4);
 }

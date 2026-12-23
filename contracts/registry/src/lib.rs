@@ -34,7 +34,8 @@ pub use events::{
     VoucherContractSet,
 };
 pub use types::{
-    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory,
+    ProviderRegistration, ProviderStatus,
     RegistrationDepositConfig, RegistryError, ServiceItem,
 };
 
@@ -71,6 +72,12 @@ pub const MAX_PRICE_JUMP: u32 = 5;
 /// `check_verification_expiry` warns, until the admin sets another with
 /// `set_expiry_warning_window`. Seven days.
 pub const DEFAULT_EXPIRY_WARNING_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Most providers one `register_providers_batch` call may register.
+///
+/// Caps the work of a single transaction so an oversized batch cannot run
+/// out of the host's resource budget halfway through.
+pub const MAX_PROVIDERS_PER_BATCH: u32 = 50;
 
 #[contract]
 pub struct Registry;
@@ -137,7 +144,56 @@ impl Registry {
         category: ProviderCategory,
     ) -> Result<(), RegistryError> {
         owner.require_auth();
+        Self::create_pending_provider(&env, owner, name, country, category, true)
+    }
 
+    /// Admin registers several providers in one transaction.
+    ///
+    /// Each entry is validated and written exactly as `register_provider`
+    /// does: the provider starts `Pending`, is appended to the registration
+    /// index, increments the pending count and emits `ProviderRegistered`.
+    /// The admin signs once for the whole batch; the owners do not sign.
+    ///
+    /// Because the owners do not sign, the batch does not collect the
+    /// optional registration deposit. Use `register_provider` when a deposit
+    /// is configured and the provider is paying it.
+    ///
+    /// The whole call reverts if any entry is invalid or already registered.
+    /// A batch larger than `MAX_PROVIDERS_PER_BATCH` is refused with
+    /// `BatchTooLarge`. Returns the number of providers registered.
+    pub fn register_providers_batch(
+        env: Env,
+        admin: Address,
+        providers: Vec<ProviderRegistration>,
+    ) -> Result<u32, RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        let count = providers.len();
+        if count > MAX_PROVIDERS_PER_BATCH {
+            return Err(RegistryError::BatchTooLarge);
+        }
+        for entry in providers.iter() {
+            Self::create_pending_provider(
+                &env,
+                entry.owner.clone(),
+                entry.name.clone(),
+                entry.country.clone(),
+                entry.category,
+                false,
+            )?;
+        }
+        Ok(count)
+    }
+
+    /// Validates and stores one pending provider. Shared by
+    /// `register_provider` and `register_providers_batch`.
+    fn create_pending_provider(
+        env: &Env,
+        owner: Address,
+        name: String,
+        country: String,
+        category: ProviderCategory,
+        collect_deposit: bool,
+    ) -> Result<(), RegistryError> {
         if name.is_empty() {
             return Err(RegistryError::EmptyName);
         }
@@ -154,19 +210,21 @@ impl Registry {
         if country_bytes.len() != 2 || !country_bytes.iter().all(|byte| byte.is_ascii_uppercase()) {
             return Err(RegistryError::InvalidCountry);
         }
-        if has_provider(&env, &owner) {
+        if has_provider(env, &owner) {
             return Err(RegistryError::ProviderExists);
         }
 
-        let deposit_config: Option<RegistrationDepositConfig> = env
-            .storage()
-            .instance()
-            .get(&DataKey::RegistrationDepositConfig);
-        if let Some(config) = deposit_config.as_ref().filter(|config| config.amount > 0) {
-            Self::receive_registration_deposit(&env, config, &owner)?;
-            let key = DataKey::RegistrationDeposit(owner.clone());
-            env.storage().persistent().set(&key, config);
-            common::extend_persistent(&env, &key);
+        if collect_deposit {
+            let deposit_config: Option<RegistrationDepositConfig> = env
+                .storage()
+                .instance()
+                .get(&DataKey::RegistrationDepositConfig);
+            if let Some(config) = deposit_config.as_ref().filter(|config| config.amount > 0) {
+                Self::receive_registration_deposit(env, config, &owner)?;
+                let key = DataKey::RegistrationDeposit(owner.clone());
+                env.storage().persistent().set(&key, config);
+                common::extend_persistent(env, &key);
+            }
         }
 
         let registered_at = env.ledger().timestamp();
@@ -182,15 +240,15 @@ impl Registry {
             verification_expires_at: 0,
             verification_warned_for: 0,
         };
-        write_provider(&env, &owner, &provider);
-        extend_instance(&env);
+        write_provider(env, &owner, &provider);
+        extend_instance(env);
 
         // Append to the registration index so any app can enumerate clinics
         // without an indexer, in registration order.
-        let count = storage::read_provider_count(&env);
-        storage::write_provider_at(&env, count, &owner);
-        storage::write_provider_count(&env, &(count + 1));
-        storage::increment_status_count(&env, ProviderStatus::Pending);
+        let count = storage::read_provider_count(env);
+        storage::write_provider_at(env, count, &owner);
+        storage::write_provider_count(env, &(count + 1));
+        storage::increment_status_count(env, ProviderStatus::Pending);
 
         // `CountryCount` for this country is left unset; `read_country_count`
         // returns 0 when absent, so `providers_in` works even if the provider
@@ -204,7 +262,7 @@ impl Registry {
             registered_at,
             category,
         }
-        .publish(&env);
+        .publish(env);
         Ok(())
     }
 
