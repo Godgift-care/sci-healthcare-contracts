@@ -16,6 +16,7 @@ pub trait RegistryInterface {
     fn get_service_price(env: Env, provider_addr: Address, code: u32) -> i128;
     fn is_service_available(env: Env, provider_addr: Address, code: u32) -> bool;
     fn get_capacity(env: Env, provider_addr: Address) -> u32;
+    fn deactivation_grace_until(env: Env, provider_addr: Address) -> u64;
     fn record_attestation(env: Env, voucher: Address, attester: Address, voucher_id: u64);
     fn record_dispute_upheld(env: Env, voucher: Address, attester: Address, voucher_id: u64);
 }

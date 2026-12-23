@@ -111,6 +111,28 @@ pub(crate) fn read_attester(env: &Env, addr: &Address) -> bool {
 }
 
 /// A clinic's declared voucher capacity; 0 (unlimited) when never set.
+/// When `addr` left `Active`, if it has not been reactivated since.
+pub(crate) fn read_deactivated_at(env: &Env, addr: &Address) -> Option<u64> {
+    let key = DataKey::DeactivatedAt(addr.clone());
+    let value: Option<u64> = env.storage().persistent().get(&key);
+    if value.is_some() {
+        common::extend_persistent(env, &key);
+    }
+    value
+}
+
+pub(crate) fn write_deactivated_at(env: &Env, addr: &Address, at: u64) {
+    let key = DataKey::DeactivatedAt(addr.clone());
+    env.storage().persistent().set(&key, &at);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn clear_deactivated_at(env: &Env, addr: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::DeactivatedAt(addr.clone()));
+}
+
 pub(crate) fn read_capacity(env: &Env, addr: &Address) -> u32 {
     let key = DataKey::Capacity(addr.clone());
     match env.storage().persistent().get(&key) {

@@ -282,6 +282,9 @@ pub enum VoucherError {
     ReceiptMintFailed = 52,
     /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
     InvalidDisputeBond = 53,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    Reentrant = 54,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
@@ -303,6 +306,7 @@ impl From<sci_common::CommonError> for VoucherError {
         match error {
             sci_common::CommonError::NotAuthorized => VoucherError::NotAuthorized,
             sci_common::CommonError::NoPendingAdmin => VoucherError::NoPendingAdmin,
+            sci_common::CommonError::Reentrant => VoucherError::Reentrant,
         }
     }
 }
@@ -321,5 +325,11 @@ mod error_conversion_tests {
     fn no_pending_admin_maps() {
         let err: VoucherError = sci_common::CommonError::NoPendingAdmin.into();
         assert_eq!(err, VoucherError::NoPendingAdmin);
+    }
+
+    #[test]
+    fn reentrant_maps() {
+        let err: VoucherError = sci_common::CommonError::Reentrant.into();
+        assert_eq!(err, VoucherError::Reentrant);
     }
 }

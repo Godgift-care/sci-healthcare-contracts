@@ -163,6 +163,9 @@ pub enum DataKey {
     /// `check_verification_expiry` warns. Absent means
     /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
     ExpiryWarningWindow,
+    /// Ledger time when a provider left `Active`, for the deactivation grace
+    /// period. Absent when the provider was never active or was reactivated.
+    DeactivatedAt(Address),
     /// The voucher contract allowed to record attester outcomes.
     VoucherContract,
     /// An attester's `AttesterStats`.
@@ -254,6 +257,9 @@ pub enum RegistryError {
     CategoryExists = 92,
     /// A verification expiry warning window must be positive.
     InvalidExpiryWarningWindow = 93,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    Reentrant = 94,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -263,6 +269,7 @@ impl From<sci_common::CommonError> for RegistryError {
         match error {
             sci_common::CommonError::NotAuthorized => RegistryError::NotAuthorized,
             sci_common::CommonError::NoPendingAdmin => RegistryError::NoPendingAdmin,
+            sci_common::CommonError::Reentrant => RegistryError::Reentrant,
         }
     }
 }
@@ -281,6 +288,12 @@ mod tests {
     fn no_pending_admin_maps() {
         let err: RegistryError = sci_common::CommonError::NoPendingAdmin.into();
         assert_eq!(err, RegistryError::NoPendingAdmin);
+    }
+
+    #[test]
+    fn reentrant_maps() {
+        let err: RegistryError = sci_common::CommonError::Reentrant.into();
+        assert_eq!(err, RegistryError::Reentrant);
     }
 
     /// Every status, in the row and column order of `ALLOWED`.

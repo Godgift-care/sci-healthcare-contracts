@@ -41,6 +41,10 @@ pub struct RulesSet {
     pub starts_at: u64,
     /// The campaign end time, in ledger seconds since the epoch.
     pub ends_at: u64,
+    /// The most the sponsor will commit to one clinic; `0` means no cap.
+    pub cap_per_provider: i128,
+    /// The most the sponsor will commit to one country; `0` means no cap.
+    pub cap_per_country: i128,
 }
 
 #[contractevent]

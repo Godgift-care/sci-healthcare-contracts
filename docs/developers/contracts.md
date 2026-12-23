@@ -253,6 +253,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `is_attester` | none (view) |
 | `list_attesters` | none (view) |
 | `get_capacity` | none (view) |
+| `deactivation_grace_until` | none (view) |
 | `add_category` | `admin` |
 | `deprecate_category` | `admin` |
 | `set_category_gate` | `admin` |
@@ -310,6 +311,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `provider_updated` | `owner` | `name`, `country` |
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
+| `deactivation_grace_started` | `provider` | `deactivated_at`, `grace_until` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
 | `verification_expiry_set` | `provider` | `expires_at` |
 | `verification_expiring_soon` | `provider` | `expires_at`, `now` |
@@ -619,6 +621,7 @@ rejects the voucher's own provider even if it holds that role.
 | `initialized` | — | `admin` |
 | `voucher_created` | `funder`, `provider`, `beneficiary_ref` | `voucher_id`, `service_code`, `amount`, `created_at`, `expires_at` |
 | `voucher_claimed` | `provider` | `voucher_id`, `claimed_at`, `service_code`, `amount` |
+| `voucher_redeemed_in_grace` | `provider` | `voucher_id`, `grace_until` |
 | `voucher_declined` | `provider` | `voucher_id`, `reason_code`, `service_code`, `amount` |
 | `voucher_attested` | `attester` | `voucher_id`, `attested_at`, `dispute_deadline`, `service_code`, `amount`, `remaining_today` |
 | `voucher_disputed` | `funder` | `voucher_id`, `reason_code`, `service_code`, `amount` |
@@ -865,6 +868,10 @@ open and refunded ones return to the budget.
 | `min_voucher_age_secs` | How long a voucher must have been funded before it qualifies (the anti-farming wait). |
 | `eligible_countries` | ISO 3166-1 alpha-2 codes the clinic must be registered in. Empty means any country. |
 | `eligible_service_codes` | Service codes that qualify. Empty means any service. |
+| `eligible_providers` | Clinic addresses that qualify. Empty means any clinic. Bounded to 20 entries. |
+| `starts_at` / `ends_at` | Optional campaign window; `0` means unbounded on that side. |
+| `cap_per_provider` | The most the sponsor will commit to matches for one clinic in total. `0` means no cap. |
+| `cap_per_country` | The most the sponsor will commit to matches in one country in total. `0` means no cap. |
 
 **`match_voucher`** - caller is the sponsor. The desk is not paused; the
 sponsor has rules; the voucher exists, is `Funded`, is not expired and has not
@@ -902,6 +909,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `available_budget` | none (view) |
 | `get_match` | none (view) |
 | `get_match_of` | none (view) |
+| `get_exposure` | none (view) |
 | `budget_summary` | none (view) |
 | `get_pending_admin` | none (view) |
 | `version` | none (view) |
@@ -922,7 +930,10 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 10 | `AlreadyMatched` | 23 | `ServiceUnavailable` |
 | 11 | `SelfMatchNotAllowed` | 24 | `MatchTooSmall` |
 | 12 | `CountryNotEligible` | 25 | `MathOverflow` |
-| 13 | `ServiceNotEligible` | 26 | `NoPendingAdmin` |
+| 13 | `ServiceNotEligible` | 26 | `CapExceeded` |
+|  |  | 27 | `NoPendingAdmin` |
+|  |  | 28 | `CountryCapExceeded` |
+|  |  | 29 | `Reentrant` |
 
 ### Events
 
@@ -930,7 +941,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- | --- |
 | `initialized` | - | `admin` |
 | `budget_deposited` | `sponsor` | `amount`, `available` |
-| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at` |
+| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at`, `cap_per_provider`, `cap_per_country` |
 | `match_created` | `sponsor`, `original_voucher_id` | `matched_voucher_id`, `provider`, `service_code`, `amount`, `matched_at` |
 | `match_settled` | `sponsor` | `matched_voucher_id`, `amount` |
 | `match_refunded` | `sponsor` | `matched_voucher_id`, `amount` |

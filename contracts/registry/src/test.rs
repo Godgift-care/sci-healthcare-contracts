@@ -406,6 +406,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
+        function: "deactivation_grace_until",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "set_voucher_contract",
         auth: signer("`admin`", admin_addr),
     },
@@ -694,6 +698,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "list_attesters" => {
             client.list_attesters(&0u32, &10u32);
+        }
+        "deactivation_grace_until" => {
+            client.deactivation_grace_until(&f.provider);
         }
         "version" => {
             client.version();
@@ -1095,6 +1102,7 @@ fn provider_category_changed_event_snapshot() {
 #[test]
 fn provider_status_changed_event_snapshot() {
     let f = setup();
+    f.env.ledger().with_mut(|li| li.timestamp = START);
     let provider = register_active_provider(&f);
 
     f.client.set_provider_status(
@@ -1104,7 +1112,13 @@ fn provider_status_changed_event_snapshot() {
         &REASON_SUSPENDED_WHILE_TESTING,
     );
 
-    let e = one_event(&f);
+    let events = f.env.events().all().filter_by_contract(&f.client.address);
+    let list = events.events();
+    let e = list
+        .iter()
+        .find(|event| symbol(&topics(event)[0]) == Some("provider_status_changed"))
+        .expect("the status change publishes provider_status_changed")
+        .clone();
     assert_layout(
         &e,
         "provider_status_changed",
@@ -1114,6 +1128,23 @@ fn provider_status_changed_event_snapshot() {
     // Unit enum with explicit discriminants: Suspended is 2.
     assert_eq!(field_u32(&e, "status"), 2);
     assert_eq!(field_u32(&e, "reason_code"), REASON_SUSPENDED_WHILE_TESTING);
+
+    let grace = list
+        .iter()
+        .find(|event| symbol(&topics(event)[0]) == Some("deactivation_grace_started"))
+        .expect("deactivation publishes deactivation_grace_started")
+        .clone();
+    assert_layout(
+        &grace,
+        "deactivation_grace_started",
+        &[ScVal::from(&provider)],
+        &["deactivated_at", "grace_until"],
+    );
+    assert_eq!(field_u64(&grace, "deactivated_at"), START);
+    assert_eq!(
+        field_u64(&grace, "grace_until"),
+        START + crate::DEACTIVATION_GRACE_SECS
+    );
 }
 
 #[test]
