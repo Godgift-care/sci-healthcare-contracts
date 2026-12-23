@@ -225,6 +225,30 @@ pub enum VoucherError {
     InvalidDisputeWindow = 31,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
+    /// A configured maximum voucher amount was zero or negative.
+    InvalidMaxAmount = 36,
+    /// A scheduled maximum-amount change gave less than the required notice.
+    MaxAmountNoticeTooShort = 37,
+    /// `apply_max_amount` ran with no maximum-amount change pending.
+    NoPendingMaxAmount = 38,
+    /// A pending maximum-amount change has not yet reached its effective time.
+    MaxAmountChangeNotReady = 39,
+    /// The clinic already responded to this dispute; a dispute is answered once.
+    DisputeAlreadyResponded = 40,
+    /// A dispute response code was zero; zero means "no response".
+    InvalidResponseCode = 41,
+    /// A voucher was funded by the clinic that would be paid for it.
+    SelfFunded = 42,
+    /// The service requires a presence commitment that was not supplied.
+    PresenceCommitmentRequired = 43,
+    /// The funded amount is above the configured maximum voucher amount.
+    AmountExceedsMax = 44,
+    /// The listed service price changed between funding and settlement.
+    PriceChanged = 45,
+    /// A token transfer moved a different amount than the contract expected.
+    TokenAmountMismatch = 46,
+    /// A configured presence-commitment threshold was negative.
+    InvalidPresenceThreshold = 47,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

@@ -1461,7 +1461,13 @@
                   },
                   "void",
                   {
+                    "u32": 0
+                  },
+                  {
                     "u64": "0"
+                  },
+                  {
+                    "u32": 0
                   }
                 ]
               }
@@ -1528,7 +1534,13 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                   },
                   {
+                    "u32": 0
+                  },
+                  {
                     "u64": "0"
+                  },
+                  {
+                    "u32": 0
                   }
                 ]
               }
