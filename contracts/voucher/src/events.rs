@@ -288,3 +288,20 @@ pub struct PresenceThresholdChanged {
     pub admin: Address,
     pub threshold: i128,
 }
+
+/// Fired by `check_voucher_expiry` once per configured interval before a
+/// live voucher expires, so the indexer can trigger a reminder.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherExpiringSoon {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    pub expires_at: u64,
+    /// The configured interval (seconds before expiry) this warning is for.
+    pub interval_secs: u64,
+    pub now: u64,
+}

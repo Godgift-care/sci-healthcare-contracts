@@ -3337,6 +3337,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_expiry_warning_intervals",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "set_presence_threshold",
         auth: signer("`admin`", admin_addr),
     },
@@ -3379,6 +3383,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "get_dispute_bond_bps",
         auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_expiry_warning_intervals",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "check_voucher_expiry",
+        auth: Auth::Free("none (permissionless)"),
     },
     AuthCase {
         function: "get_dispute_bond",
@@ -3649,6 +3661,20 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "set_max_escrow_per_provider" => {
             voucher.set_max_escrow_per_provider(&f.f.admin, &CONSULT_PRICE);
+        }
+        "set_expiry_warning_intervals" => {
+            voucher.set_expiry_warning_intervals(
+                &f.f.admin,
+                &soroban_sdk::Vec::from_array(env, [7 * 24 * 60 * 60, 24 * 60 * 60]),
+            );
+        }
+        "get_expiry_warning_intervals" => {
+            voucher.get_expiry_warning_intervals();
+        }
+        "check_voucher_expiry" => {
+            let id = fund(&f.f);
+            advance(env, 24 * 24 * 60 * 60);
+            voucher.check_voucher_expiry(&id);
         }
         "schedule_max_amount" => {
             voucher.schedule_max_amount(
@@ -6776,4 +6802,321 @@ fn settlement_pays_the_clinic_the_combined_amount() {
     let net = total - fee;
     assert_eq!(f.token.balance(&f.provider), provider_before + net);
     assert_escrow(&f, 0);
+}
+
+// ----- storage migration correctness (#458) -----
+
+#[test]
+fn migrate_rewrites_every_legacy_voucher_layout_in_place() {
+    use soroban_sdk::{TryFromVal, Val, Vec};
+
+    let f = setup();
+    let current_id = fund(&f);
+    assert_eq!(current_id, 1);
+
+    let id_v1 = 2u64;
+    let id_v2 = 3u64;
+    let id_v3 = 4u64;
+    let id_v4 = 5u64;
+    let id_v5 = 6u64;
+    let expiry = START_TIME + 30 * 24 * 60 * 60;
+
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .instance()
+            .set(&crate::DataKey::NextId, &7u64);
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v1),
+            &crate::storage::StoredVoucherV1(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v2),
+            &crate::storage::StoredVoucherV2(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v3),
+            &crate::storage::StoredVoucherV3(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Disputed,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v4),
+            &crate::storage::StoredVoucherV4(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Disputed,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+                7,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v5),
+            &crate::storage::StoredVoucherV5(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+                7,
+                crate::types::OUTCOME_TREATED,
+            ),
+        );
+    });
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+
+    f.env.as_contract(&f.voucher.address, || {
+        for id in id_v1..=id_v5 {
+            let key = crate::DataKey::Voucher(id);
+            let raw: Val = f.env.storage().persistent().get(&key).unwrap();
+            let fields = Vec::<Val>::try_from_val(&f.env, &raw).unwrap();
+            assert_eq!(fields.len() as usize, 18, "voucher {id} was not rewritten");
+            let stored: crate::storage::StoredVoucher =
+                f.env.storage().persistent().get(&key).unwrap();
+            let voucher = stored.into_voucher(id);
+            assert_eq!(voucher.funder, f.funder);
+            assert_eq!(voucher.beneficiary_ref, patient(&f.env));
+            assert_eq!(voucher.provider, f.provider);
+            assert_eq!(voucher.amount, CONSULT_PRICE);
+            assert_eq!(voucher.expires_at, expiry);
+            assert_eq!(voucher.co_funder, None);
+            assert_eq!(voucher.co_funder_share, 0);
+            if id == id_v1 {
+                assert_eq!(voucher.updated_ledger, 0);
+                assert_eq!(voucher.disputed_at, 0);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v2 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, 0);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v3 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v4 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 7);
+                assert_eq!(voucher.outcome_code, 0);
+            } else {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 7);
+                assert_eq!(voucher.outcome_code, crate::types::OUTCOME_TREATED);
+            }
+        }
+
+        // The already-current voucher is untouched and keeps its ledger stamp.
+        let current: crate::storage::StoredVoucher = f
+            .env
+            .storage()
+            .persistent()
+            .get(&crate::DataKey::Voucher(current_id))
+            .unwrap();
+        assert_eq!(current.into_voucher(current_id).updated_ledger, 0);
+    });
+
+    // Running the migration again changes neither the entries nor their data.
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 2);
+    let v = f.voucher.get_voucher(&id_v4);
+    assert_eq!(v.status, VoucherStatus::Disputed);
+    assert_eq!(v.response_code, 7);
+    assert_eq!(v.updated_ledger, 42);
+}
+
+// ----- expiry grace-period warnings (#492) -----
+
+#[test]
+fn expiry_warning_intervals_default_to_seven_days_and_one_day() {
+    let f = setup();
+    let intervals = f.voucher.get_expiry_warning_intervals();
+    assert_eq!(
+        intervals,
+        soroban_sdk::Vec::from_array(
+            &f.env,
+            [
+                crate::DEFAULT_EXPIRY_WARNING_INTERVALS.0,
+                crate::DEFAULT_EXPIRY_WARNING_INTERVALS.1,
+            ]
+        )
+    );
+}
+
+#[test]
+fn expiry_warning_intervals_are_admin_set_and_validated() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+
+    let err = f
+        .voucher
+        .try_set_expiry_warning_intervals(
+            &stranger,
+            &soroban_sdk::Vec::from_array(&f.env, [86_400u64]),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+
+    let err = f
+        .voucher
+        .try_set_expiry_warning_intervals(
+            &f.admin,
+            &soroban_sdk::Vec::from_array(&f.env, [86_400u64, 0u64]),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidExpiryWarningInterval);
+
+    let custom = soroban_sdk::Vec::from_array(&f.env, [10u64 * 86_400, 3u64 * 86_400]);
+    f.voucher.set_expiry_warning_intervals(&f.admin, &custom);
+    assert_eq!(f.voucher.get_expiry_warning_intervals(), custom);
+
+    // An empty list disables warnings.
+    f.voucher
+        .set_expiry_warning_intervals(&f.admin, &soroban_sdk::Vec::<u64>::new(&f.env));
+    assert_eq!(f.voucher.get_expiry_warning_intervals().len(), 0);
+}
+
+#[test]
+fn expiry_warning_fires_once_at_each_due_interval() {
+    let f = setup();
+    let id = fund(&f);
+    let expires_at = START_TIME + 30 * 24 * 60 * 60;
+
+    // Eight days before expiry: still outside the seven-day window.
+    advance(&f.env, 22 * 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+
+    // Seven days before expiry: the seven-day warning fires once.
+    advance(&f.env, 24 * 60 * 60);
+    assert!(f.voucher.check_voucher_expiry(&id));
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "voucher_expiring_soon",
+        &[ScVal::from(&f.funder)],
+        &[
+            "voucher_id",
+            "provider",
+            "service_code",
+            "amount",
+            "expires_at",
+            "interval_secs",
+            "now",
+        ],
+    );
+    assert_eq!(field_u64(&e, "voucher_id"), id);
+    assert_eq!(field_u32(&e, "service_code"), CONSULT);
+    assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
+    assert_eq!(field_u64(&e, "expires_at"), expires_at);
+    assert_eq!(field_u64(&e, "interval_secs"), 7 * 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+
+    // One day before expiry: the one-day warning fires once.
+    advance(&f.env, 6 * 24 * 60 * 60);
+    assert!(f.voucher.check_voucher_expiry(&id));
+    let e = one_event(&f);
+    assert_eq!(field_u64(&e, "interval_secs"), 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+
+    // After expiry no warning fires at all.
+    advance(&f.env, 2 * 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+}
+
+#[test]
+fn expiry_warning_skips_vouchers_that_can_no_longer_expire() {
+    let f = setup();
+
+    // Settled before expiry: no warning even inside the window.
+    let settled = fund(&f);
+    f.voucher.claim(&f.provider, &settled);
+    f.voucher.attest(&f.attester, &settled);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&settled);
+    f.voucher.set_expiry_warning_intervals(
+        &f.admin,
+        &soroban_sdk::Vec::from_array(&f.env, [30u64 * 24 * 60 * 60]),
+    );
+    assert!(!f.voucher.check_voucher_expiry(&settled));
+
+    // Attested but unsettled: also skipped.
+    let attested = fund(&f);
+    f.voucher.claim(&f.provider, &attested);
+    f.voucher.attest(&f.attester, &attested);
+    assert!(!f.voucher.check_voucher_expiry(&attested));
+
+    // An empty interval list disables warnings for a live funded voucher.
+    let funded = fund(&f);
+    f.voucher
+        .set_expiry_warning_intervals(&f.admin, &soroban_sdk::Vec::<u64>::new(&f.env));
+    advance(&f.env, 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&funded));
 }

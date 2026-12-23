@@ -172,6 +172,7 @@ Notes:
 | `dispute_bond_changed` | `admin: Address` | `bps: u32` | `set_dispute_bond_bps` |
 | `dispute_bond_posted` | `funder: Address` | `voucher_id: u64`, `amount: i128` | `dispute`, when a bond is configured |
 | `dispute_bond_released` | `funder: Address`, `provider: Address` | `voucher_id: u64`, `returned: i128`, `forfeited: i128` | `resolve_dispute`, `resolve_split`, `refund`, when a bond was posted |
+| `voucher_expiring_soon` | `funder: Address` | `voucher_id: u64`, `provider: Address`, `service_code: u32`, `amount: i128`, `expires_at: u64`, `interval_secs: u64`, `now: u64` | `check_voucher_expiry` |
 | `attestation_cap_changed` | `admin: Address` | `cap: u32` | `set_attestation_cap` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
