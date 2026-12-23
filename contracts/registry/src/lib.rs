@@ -2,7 +2,7 @@
 
 #![no_std]
 
-use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, String, Vec};
+use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, String, Symbol};
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,7 +59,6 @@ pub struct ProviderRecord {
 }
 
 pub const MAX_NAME_LEN: u32 = 100;
-pub const MAX_LABEL_LEN: u32 = 100;
 
 #[contract]
 pub struct Registry;
@@ -71,7 +70,7 @@ impl Registry {
             return Err(RegistryError::ProviderExists);
         }
         env.storage().instance().set(&Symbol::new(&env, "admin"), &admin);
-        Ok(())
+        Ok()
     }
 
     pub fn get_admin(env: Env) -> Result<Address, RegistryError> {
@@ -89,7 +88,7 @@ impl Registry {
         category: ProviderCategory,
     ) -> Result<(), RegistryError> {
         owner.require_auth();
-        if name.len() == 0 {
+        if name.is_empty() {
             return Err(RegistryError::EmptyName);
         }
         if name.len() > MAX_NAME_LEN {
@@ -114,7 +113,7 @@ impl Registry {
             last_updated_timestamp: env.ledger().timestamp(),
         };
         env.storage().persistent().set(&key, &record);
-        Ok(())
+        Ok()
     }
 
     pub fn get_provider(env: Env, owner: Address) -> Result<ProviderRecord, RegistryError> {
@@ -133,7 +132,7 @@ impl Registry {
         country: String,
     ) -> Result<(), RegistryError> {
         owner.require_auth();
-        if name.len() == 0 {
+        if name.is_empty() {
             return Err(RegistryError::EmptyName);
         }
         if name.len() > MAX_NAME_LEN {
@@ -164,7 +163,7 @@ impl Registry {
 
         env.storage().persistent().set(&key, &record);
         env.storage().temporary().set(&rate_key, &now);
-        Ok(())
+        Ok()
     }
 }
 
