@@ -1,7 +1,10 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{AttesterStats, DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
+use crate::types::{
+    AttesterStats, DataKey, Provider, ProviderStatus, ProviderVerificationStats, RegistryError,
+    ServiceItem,
+};
 
 /// Most providers one `list_providers` call may return.
 ///
@@ -415,4 +418,31 @@ pub(crate) fn list_providers_by_country(
         }
     }
     out
+}
+
+/// A provider's verification history; the zero/Bronze default when no
+/// outcome has been recorded yet.
+pub(crate) fn read_verification_stats(env: &Env, provider: &Address) -> ProviderVerificationStats {
+    let key = DataKey::VerificationStats(provider.clone());
+    match env
+        .storage()
+        .persistent()
+        .get::<_, ProviderVerificationStats>(&key)
+    {
+        Some(stats) => {
+            common::extend_persistent(env, &key);
+            stats
+        }
+        None => ProviderVerificationStats::default(),
+    }
+}
+
+pub(crate) fn write_verification_stats(
+    env: &Env,
+    provider: &Address,
+    stats: &ProviderVerificationStats,
+) {
+    let key = DataKey::VerificationStats(provider.clone());
+    env.storage().persistent().set(&key, stats);
+    common::extend_persistent(env, &key);
 }

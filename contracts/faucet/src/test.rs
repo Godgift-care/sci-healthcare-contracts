@@ -1342,3 +1342,35 @@ fn lifetime_cap_refusals_do_not_use_up_the_daily_cap() {
         assert_eq!(f.token.balance(u), DRIP);
     }
 }
+
+// ----- #460 boundary values -----
+
+#[test]
+fn faucet_amount_and_cooldown_boundaries_are_exact() {
+    let f = setup_with_caps(i128::MAX, 0);
+    let user = Address::generate(&f.env);
+
+    f.faucet.set_drip(&f.admin, &1i128, &0u64);
+    assert_eq!(f.faucet.drip(&user), 1);
+    assert_eq!(f.faucet.drip(&user), 1);
+    assert_eq!(f.token.balance(&user), 2);
+
+    let other = Address::generate(&f.env);
+    f.faucet.set_drip(&f.admin, &i128::MAX, &u64::MAX);
+    assert_eq!(
+        f.faucet.try_drip(&other).err().unwrap().unwrap(),
+        FaucetError::DailyCapReached,
+        "the two one-unit drips already count against the daily cap"
+    );
+
+    let f = setup_with_caps(i128::MAX, 0);
+    let user = Address::generate(&f.env);
+    f.faucet.set_drip(&f.admin, &i128::MAX, &u64::MAX);
+    assert_eq!(f.faucet.drip(&user), i128::MAX);
+    assert_eq!(f.token.balance(&user), i128::MAX);
+    assert_eq!(f.faucet.next_drip_at(&user), u64::MAX);
+    assert_eq!(
+        f.faucet.try_drip(&user).err().unwrap().unwrap(),
+        FaucetError::CoolingDown
+    );
+}

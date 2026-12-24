@@ -185,7 +185,7 @@ impl Faucet {
         // admin did not set one.
         let lifetime_dripped = Self::read_lifetime_dripped(&env, &to);
         if config.lifetime_cap > 0
-            && lifetime_dripped.saturating_add(config.amount) > config.lifetime_cap
+            && config.amount > config.lifetime_cap.saturating_sub(lifetime_dripped)
         {
             return Err(FaucetError::LifetimeCapReached);
         }
@@ -197,7 +197,7 @@ impl Faucet {
         if state.0 != day {
             state = (day, 0);
         }
-        if state.1.saturating_add(config.amount) > config.daily_cap {
+        if config.amount > config.daily_cap.saturating_sub(state.1) {
             return Err(FaucetError::DailyCapReached);
         }
 

@@ -8,7 +8,7 @@ pub use sci_common::AdminProposed;
 pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN, String};
 
-use crate::types::{ProviderCategory, ProviderStatus};
+use crate::types::{ProviderCategory, ProviderOutcome, ProviderStatus, ProviderVerificationTier};
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -188,4 +188,21 @@ pub struct VerifierAdded {
 pub struct VerifierRemoved {
     #[topic]
     pub verifier: Address,
+}
+
+/// A provider outcome was recorded and its verification tier recomputed.
+///
+/// The counts are the provider's totals after this outcome, so an indexer can
+/// maintain the current tier from this event alone.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderTierChanged {
+    #[topic]
+    pub provider: Address,
+    #[topic]
+    pub caller: Address,
+    pub outcome: ProviderOutcome,
+    pub attestation_count: u32,
+    pub dispute_count: u32,
+    pub tier: ProviderVerificationTier,
 }

@@ -75,6 +75,55 @@ pub struct Provider {
     pub verification_warned_for: u64,
 }
 
+/// Tiered provider verification level.
+///
+/// Every registered provider starts at `Bronze`. `Silver` and `Gold` are
+/// earned from the attestation and dispute history recorded in
+/// `ProviderVerificationStats`; see `Registry::record_provider_outcome` for
+/// the thresholds. New tiers are added, never renumbered.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProviderVerificationTier {
+    Bronze = 0,
+    Silver = 1,
+    Gold = 2,
+}
+
+/// One recorded verification outcome for a provider.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderOutcome {
+    /// Care was attested as delivered.
+    Attested = 0,
+    /// A funder dispute was recorded against the provider.
+    Disputed = 1,
+}
+
+/// Attestation/dispute history behind a provider's verification tier.
+///
+/// Stored separately from `Provider` so adding tiers does not change the
+/// provider record layout. A provider with no recorded outcomes reads as
+/// zero counts, `Bronze`, and `updated_at = 0`.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProviderVerificationStats {
+    pub attestation_count: u32,
+    pub dispute_count: u32,
+    pub tier: ProviderVerificationTier,
+    pub updated_at: u64,
+}
+
+impl Default for ProviderVerificationStats {
+    fn default() -> Self {
+        Self {
+            attestation_count: 0,
+            dispute_count: 0,
+            tier: ProviderVerificationTier::Bronze,
+            updated_at: 0,
+        }
+    }
+}
+
 /// Category of a care provider in the registry.
 #[contracttype]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +212,8 @@ pub enum DataKey {
     /// `check_verification_expiry` warns. Absent means
     /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
     ExpiryWarningWindow,
+    /// Attestation/dispute history and tier for one provider.
+    VerificationStats(Address),
     /// The voucher contract allowed to record attester outcomes.
     VoucherContract,
     /// An attester's `AttesterStats`.
@@ -249,6 +300,8 @@ pub enum RegistryError {
     TokenAmountMismatch = 19,
     /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
+    /// A verification-history counter would overflow.
+    MathOverflow = 21,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,

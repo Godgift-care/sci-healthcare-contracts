@@ -200,9 +200,14 @@ const REGISTRY_ERRORS = {
   14: 'InvalidTransition',
   15: 'LargePriceJumpNeedsConfirmation',
   16: 'MissingReasonCode',
-  17: 'InvalidDepositAmount',
-  18: 'TokenTransferFailed',
-  19: 'TokenAmountMismatch',
+  17: 'ValueTooLong',
+  18: 'InvalidDepositAmount',
+  19: 'TokenTransferFailed',
+  20: 'TokenAmountMismatch',
+  21: 'MathOverflow',
+  90: 'UnknownCategory',
+  91: 'CategoryDeprecated',
+  92: 'CategoryExists',
 };
 
 const VOUCHER_ERRORS = {
@@ -238,7 +243,9 @@ const RECEIPT_ERRORS = {
   7: 'NoPendingAdmin',
   8: 'NoPendingMinter',
   9: 'MathOverflow',
-  10: 'BatchTooLarge',
+  10: 'AmountSplitMismatch',
+  11: 'BatchTooLarge',
+  12: 'ProofNotFound',
 };
 
 function describeError(contractId, method, message) {

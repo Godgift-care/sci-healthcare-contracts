@@ -290,8 +290,11 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | Function | Auth | Purpose |
 | --- | --- | --- |
 | `initialize(admin)` | once | Sets the administrator |
-| `register_provider(owner, name, country)` | owner | Self-registers a clinic as `Pending` |
-| `set_provider_status(caller, provider, status)` | admin or verifier | `Pending` → `Active` → `Suspended` |
+| `register_provider(owner, name, country, category)` | owner | Self-registers a clinic as `Pending` |
+| `set_provider_status(caller, provider, status, reason_code)` | admin or verifier | `Pending` → `Active` → `Suspended`, with a non-zero reason |
+| `record_provider_outcome(caller, provider, outcome)` | admin or verifier | Records an attestation/dispute and recomputes the Bronze/Silver/Gold tier |
+| `get_provider_verification_tier(provider)` | view | The provider's verification tier |
+| `get_provider_verification_stats(provider)` | view | Attestation/dispute counts behind the tier |
 | `upsert_service(provider, code, label, price)` | provider | Lists a billable service or lowers its price; requires `Active` |
 | `schedule_service_price(provider, code, price, effective_at, confirm_large_change)` | provider | Schedules a price change at least 24 h ahead; a 5× rise needs `confirm_large_change = true` |
 | `remove_service(provider, code)` | provider | Delists a service |
@@ -318,6 +321,8 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `create_voucher_at_price(funder, beneficiary_ref, provider, service_code, amount, expires_at, expected_price)` | funder | Same, but fails with `PriceChanged` if the registry price moved since the quote |
 | `reduce_amount(funder, voucher_id, new_amount)` | funder | Returns an overpayment to the funder while the voucher is still `Funded` |
 | `claim(provider, voucher_id)` | provider | Marks the patient as presented |
+| `release_claim(provider, voucher_id)` | provider | Returns a claimed voucher to `Funded` |
+| `set_presence_threshold(admin, threshold)` | admin | Requires a presence commitment above the threshold; 0 disables it |
 | `attest(attester, voucher_id)` | attester | Confirms delivery; opens the dispute window |
 | `dispute(funder, voucher_id, reason_code)` | funder | Contests before the window closes |
 | `settle(voucher_id)` | none | Releases escrow once the window closes |
@@ -336,7 +341,10 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `initialize(admin, minter)` | once | Sets admin and minter |
 | `propose_minter(admin, new_minter)` | admin | Nominates a new voucher contract |
 | `accept_minter(new_minter)` | new_minter | Completes the handover |
-| `mint(minter, voucher_id, beneficiary_ref, provider, service_code, amount)` | minter | Records a settled episode |
+| `mint(minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net)` | minter | Records a settled episode and extends the proof hash chain |
+| `get_receipt_proof(voucher_id)` | view | Downloadable hash-chain proof for offline verification |
+| `get_receipt_chain_head()` | view | Current proof-chain head, the offline trust anchor |
+| `verify_receipt_proof(proof)` | view | Recomputes a proof's hash and split |
 | `totals()` | view | Protocol-wide receipt count and total amount paid |
 | `bump(ids)` | none | Extends up to 50 receipt TTLs; anyone can call |
 | `count_for(beneficiary_ref)` | view | Settled episodes for a beneficiary |

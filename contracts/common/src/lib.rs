@@ -254,4 +254,19 @@ mod test {
     fn page_bounds_total_zero_always_returns_none() {
         assert_eq!(page_bounds(0, 10, 0, 50), None);
     }
+
+    #[test]
+    fn page_bounds_caps_and_handles_boundaries() {
+        assert_eq!(page_bounds(0, 10, 3, 50), Some((0, 3)));
+        assert_eq!(page_bounds(2, 10, 3, 50), Some((2, 3)));
+        assert_eq!(page_bounds(0, u32::MAX, 60, 50), Some((0, 50)));
+        assert_eq!(page_bounds(50, u32::MAX, 60, 50), Some((50, 60)));
+        assert_eq!(page_bounds(0, 0, 60, 50), None);
+        assert_eq!(page_bounds(60, 10, 60, 50), None);
+        assert_eq!(page_bounds(u32::MAX, u32::MAX, u32::MAX, 50), None);
+        assert_eq!(
+            page_bounds(u32::MAX - 1, u32::MAX, u32::MAX, 50),
+            Some((u32::MAX - 1, u32::MAX))
+        );
+    }
 }

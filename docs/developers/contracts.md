@@ -80,6 +80,17 @@ pub struct Provider {
     pub verification_evidence: Option<BytesN<32>>,
 }
 
+pub enum ProviderVerificationTier { Bronze = 0, Silver = 1, Gold = 2 }
+
+pub enum ProviderOutcome { Attested = 0, Disputed = 1 }
+
+pub struct ProviderVerificationStats {
+    pub attestation_count: u32,
+    pub dispute_count: u32,
+    pub tier: ProviderVerificationTier,
+    pub updated_at: u64,       // 0 before any outcome is recorded
+}
+
 pub struct RegistrationDepositConfig {
     pub token: Address,
     pub amount: i128,
@@ -102,10 +113,20 @@ pub struct ServiceItem {
 | Function | Parameters | Returns | Auth | Errors |
 | --- | --- | --- | --- | --- |
 | `initialize` | `admin: Address` | `()` | once | `AlreadyInitialized` |
-| `register_provider` | `owner, name, country` | `()` | `owner` | `EmptyName`, `InvalidCountry`, `ProviderExists` |
-| `set_provider_status` | `caller, provider_addr, status` | `()` | `caller` | `NotAuthorized`, `ProviderNotFound` |
+| `set_registration_deposit` | `admin, token, amount, fee_account` | `()` | `admin` | `NotAuthorized`, `InvalidDepositAmount` |
+| `registration_deposit` | — | `Option<RegistrationDepositConfig>` | view | — |
+| `register_provider` | `owner, name, country, category` | `()` | `owner` | `EmptyName`, `ValueTooLong`, `InvalidCountry`, `ProviderExists`, `TokenTransferFailed`, `TokenAmountMismatch` |
+| `update_provider` | `owner, name, country` | `()` | `owner` | `EmptyName`, `ValueTooLong`, `InvalidCountry`, `ProviderNotFound` |
+| `update_provider_category` | `provider_addr, category` | `()` | `provider_addr` | `ProviderNotFound` |
+| `set_provider_status` | `caller, provider_addr, status, reason_code` | `()` | `caller` | `NotAuthorized`, `MissingReasonCode`, `ProviderNotFound`, `InvalidTransition`, `TokenTransferFailed`, `TokenAmountMismatch` |
+| `set_verification_evidence` | `admin, provider_addr, evidence_hash` | `()` | `admin` | `NotAuthorized`, `ProviderNotFound` |
+| `retire` | `owner, reason_code` | `()` | `owner` | `ProviderNotFound`, `InvalidTransition`, `TokenTransferFailed`, `TokenAmountMismatch` |
+| `add_category` | `admin, code, label` | `()` | `admin` | `NotAuthorized`, `EmptyName`, `ValueTooLong`, `CategoryExists` |
+| `deprecate_category` | `admin, code` | `()` | `admin` | `NotAuthorized`, `UnknownCategory`, `CategoryDeprecated` |
+| `set_category_gate` | `admin, enabled` | `()` | `admin` | `NotAuthorized` |
+| `record_provider_outcome` | `caller, provider_addr, outcome` | `ProviderVerificationStats` | `caller` | `NotAuthorized`, `ProviderNotFound`, `MathOverflow` |
 | `upsert_service` | `provider_addr, code, label, price` | `()` | `provider_addr` | `InvalidPrice`, `EmptyName`, `ProviderNotActive`, `PriceIncreaseNeedsNotice` |
-| `schedule_service_price` | `provider_addr, code, price, effective_at` | `()` | `provider_addr` | `InvalidPrice`, `ProviderNotActive`, `ServiceNotFound`, `PriceNoticeTooShort` |
+| `schedule_service_price` | `provider_addr, code, price, effective_at, confirm_large_change` | `()` | `provider_addr` | `InvalidPrice`, `ProviderNotActive`, `ServiceNotFound`, `LargePriceJumpNeedsConfirmation`, `PriceNoticeTooShort` |
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_service_available` | `provider_addr, code, available: bool` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_capacity` | `provider_addr, max_outstanding: u32` | `()` | `provider_addr` | `ProviderNotFound` |
@@ -124,6 +145,11 @@ pub struct ServiceItem {
 | `provider_counts` | — | `(u32, u32, u32)` | view | — |
 | `providers_in` | `country: String, start, limit: u32` | `Vec<Provider>` | view | — |
 | `is_active_provider` | `provider_addr` | `bool` | view | — |
+| `get_provider_country` | `provider_addr` | `String` | view | — |
+| `get_category` | `code` | `Option<Category>` | view | — |
+| `is_category_active` | `code` | `bool` | view | — |
+| `get_provider_verification_stats` | `provider_addr` | `ProviderVerificationStats` | view | `ProviderNotFound` |
+| `get_provider_verification_tier` | `provider_addr` | `ProviderVerificationTier` | view | `ProviderNotFound` |
 | `get_service` | `provider_addr, code` | `ServiceItem` | view | `ServiceNotFound` |
 | `get_services` | `provider_addr, codes: Vec<u32>` | `Vec<ServiceItem>` | view | — |
 | `get_service_price` | `provider_addr, code` | `i128` | view | — |
@@ -168,6 +194,20 @@ Provider-chosen service codes are free-form `u32`s, so the same code can mean di
 When the gate is on, `upsert_service` rejects a **new** service whose code is unknown (`UnknownCategory`) or deprecated (`CategoryDeprecated`). Services listed before the gate was enabled, and price updates on them, are unaffected.
 
 Seeded categories (`scripts/seed.sh`): 1 Consultation, 2 Laboratory, 3 Imaging, 4 Medication, 5 Procedure, 6 Dental, 7 Vision. They are intentionally coarse and never name a condition or test result; see [privacy](../protocol/privacy.md).
+
+### Provider verification tiers
+
+Every registered provider starts at **Bronze**. The admin or a verifier records each attestation and dispute outcome with `record_provider_outcome(caller, provider, outcome)`, which stores the counts on chain as `ProviderVerificationStats` and recomputes the tier:
+
+| Tier | Attestations | Dispute share of all recorded outcomes |
+| --- | --- | --- |
+| Bronze | any (the starting tier) | any |
+| Silver | at least 10 | at most 10% (1,000 bps) |
+| Gold | at least 50 | at most 5% (500 bps) |
+
+A dispute can demote a provider and further attestations can earn the tier back; the tier is always derived from the stored counts, never granted directly. `get_provider_verification_tier` reads the tier and `get_provider_verification_stats` the counts behind it. An unregistered address is `ProviderNotFound`, never a misleading Bronze. Each recorded outcome emits `provider_tier_changed` (topics `provider`, `caller`; data `outcome`, `attestation_count`, `dispute_count`, `tier`), so the indexer needs `provider_tier_changed: ['provider', 'caller']` in `TOPIC_FIELDS` in `sci-healthcare-backend/src/stellar/events.ts`.
+
+The registry holds no voucher address and cannot observe attestations or disputes by itself, so recording each outcome is an admin/verifier step. That step is the seam a future voucher-to-registry call would replace; until then a tier is only as current as the outcomes recorded.
 
 `get_service_price` returns `0` when the service is absent or inactive. It exists so `voucher` can validate pricing over an interface of primitives only, without the two contracts sharing types.
 
@@ -225,9 +265,9 @@ Every public function, with the exact signer it demands — no signature that is
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
 | `update_provider` | `owner` |
+| `update_provider_category` | `provider_addr` |
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
-| `update_provider_category` | `provider_addr` |
 | `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
 | `remove_service` | `provider_addr` |
@@ -238,6 +278,10 @@ Every public function, with the exact signer it demands — no signature that is
 | `remove_attester` | `admin` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
+| `add_category` | `admin` |
+| `deprecate_category` | `admin` |
+| `set_category_gate` | `admin` |
+| `record_provider_outcome` | `caller` |
 | `providers_in` | none (view) |
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
@@ -245,6 +289,11 @@ Every public function, with the exact signer it demands — no signature that is
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
 | `is_active_provider` | none (view) |
+| `get_provider_country` | none (view) |
+| `get_category` | none (view) |
+| `is_category_active` | none (view) |
+| `get_provider_verification_stats` | none (view) |
+| `get_provider_verification_tier` | none (view) |
 | `get_service` | none (view) |
 | `get_services` | none (view) |
 | `get_service_price` | none (view) |
@@ -253,11 +302,6 @@ Every public function, with the exact signer it demands — no signature that is
 | `is_attester` | none (view) |
 | `list_attesters` | none (view) |
 | `get_capacity` | none (view) |
-| `add_category` | `admin` |
-| `deprecate_category` | `admin` |
-| `set_category_gate` | `admin` |
-| `get_category` | none (view) |
-| `is_category_active` | none (view) |
 | `add_verifier` | `admin` |
 | `remove_verifier` | `admin` |
 | `is_verifier` | none (view) |
@@ -297,6 +341,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 18 | `TokenTransferFailed` |
 | 19 | `TokenAmountMismatch` |
 | 20 | `ValueTooLong` |
+| 21 | `MathOverflow` |
 | 90 | `UnknownCategory` |
 | 91 | `CategoryDeprecated` |
 | 92 | `CategoryExists` |
@@ -313,6 +358,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `verification_evidence_set` | `provider` | `evidence_hash` |
 | `verification_expiry_set` | `provider` | `expires_at` |
 | `verification_expiring_soon` | `provider` | `expires_at`, `now` |
+| `provider_tier_changed` | `provider`, `caller` | `outcome`, `attestation_count`, `dispute_count`, `tier` |
 | `service_upserted` | `provider`, `code` | `label`, `price` |
 | `service_removed` | `provider` | `code` |
 | `service_price_scheduled` | `provider`, `code` | `price`, `effective_at` |
@@ -466,8 +512,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `reassign` | `funder` |
 | `claim` | `provider` |
 | `claim_with_proof` | `provider` |
-| `decline` | `provider` |
 | `release_claim` | `provider` |
+| `decline` | `provider` |
 | `attest` | `attester` |
 | `dispute` | `funder` |
 | `respond_to_dispute` | `provider` |
@@ -505,6 +551,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `next_voucher_id` | none (view) |
 | `quote` | none (view) |
 | `escrow_summary` | none (view) |
+| `voucher_summary` | none (view) |
 | `get_storage_version` | none (view) |
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
@@ -639,6 +686,7 @@ rejects the voucher's own provider even if it holds that role.
 | `attestation_cap_changed` | `admin` | `cap` |
 | `dispute_window_bounds_changed` | `admin` | `min`, `max` |
 | `escrow_cap_changed` | `admin` | `max` |
+| `presence_threshold_changed` | `admin` | `threshold` |
 | `claim_released` | `provider` | `voucher_id` |
 | `dispute_bond_changed` | `admin` | `bps` |
 | `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |
@@ -685,6 +733,15 @@ pub struct Receipt {
 
 `amount` is the gross value of the vouchers, `fee` the protocol fee taken from it at settlement and `net` what the clinic received: always `net + fee == amount`. A receipt minted before these two fields existed still decodes, with `fee = 0` and `net = amount` — the gross amount was all that layout recorded.
 
+```rust
+pub struct ReceiptProof {
+    pub receipt: Receipt,
+    pub chain_index: u64,          // position in the hash chain, from 0
+    pub previous_hash: BytesN<32>, // previous proof's hash; zero for the first
+    pub receipt_hash: BytesN<32>,  // SHA-256 of the canonical encoding below
+}
+```
+
 ### Functions
 
 | Function | Parameters | Returns | Auth |
@@ -696,6 +753,10 @@ pub struct Receipt {
 | `bump` | `ids: Vec<u64>` | `()` | **none** |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |
+| `bump` | `ids` | `()` | none (permissionless) |
+| `get_receipt_proof` | `voucher_id` | `ReceiptProof` | view |
+| `get_receipt_chain_head` | — | `BytesN<32>` | view |
+| `verify_receipt_proof` | `proof` | `bool` | view |
 | `count_for` | `beneficiary_ref` | `u32` | view |
 | `provider_stats` | `provider` | `(u32, i128)` | view |
 | `totals` | — | `(u32, i128)` | view |
@@ -706,6 +767,7 @@ pub struct Receipt {
 | `get_minter` | — | `Address` | view |
 | `get_pending_minter` | — | `Option<Address>` | view |
 | `get_admin` | — | `Address` | view |
+| `get_storage_version` | — | `u32` | view |
 | `version` | — | `String` | view |
 
 Only the minter — the voucher contract — may mint. Contract instances are deployed before either is initialised, so the receipt book can name the voucher contract as minter in `initialize`. Changing the minter later is a two-step handover: `propose_minter` then `accept_minter`.
@@ -724,7 +786,24 @@ Receipts are soulbound: there is deliberately no transfer function, so a receipt
 
 **`totals`** returns the protocol-wide `(receipt_count, total_amount)` and is updated atomically by every successful `mint`. Both counters use checked arithmetic and refuse an overflowing mint with `MathOverflow` (#9). On an already-deployed instance, the aggregate starts at zero and counts mints after this change; it does not reconstruct older receipts.
 
-**`bump(ids)`** is permissionless and extends the persistent TTL of existing receipts without changing their fields. Reading each id restores an archived entry before its TTL is extended. It accepts at most `MAX_RECEIPTS_PER_BUMP` (50) ids; larger batches fail with `BatchTooLarge` (#11), and missing ids are ignored. Split larger lists into separate calls.
+**`bump(ids)`** is permissionless and extends the persistent TTL of existing receipts (and their proofs) without changing their fields. Reading each id restores an archived entry before its TTL is extended. It accepts at most `MAX_RECEIPTS_PER_BUMP` (50) ids; larger batches fail with `BatchTooLarge` (#11), and missing ids are ignored. Split larger lists into separate calls.
+
+**Receipt proofs.** Every mint extends a hash chain: `get_receipt_proof(voucher_id)` returns the receipt with its `chain_index`, the `previous_hash` of the receipt minted before it (32 zero bytes for the first proof) and its own `receipt_hash`. The hash is SHA-256 over this exact layout, so a light client can recompute it offline:
+
+```text
+"SCI-RECEIPT-PROOF-V1"   domain separator, ASCII
+chain_index              u64 big-endian
+voucher_id               u64 big-endian
+beneficiary_ref          32 bytes
+provider length          u32 big-endian
+provider                 StrKey bytes (UTF-8)
+service_code             u32 big-endian
+amount, fee, net         i128 big-endian each
+settled_at               u64 big-endian
+previous_hash            32 bytes
+```
+
+`verify_receipt_proof(proof)` runs the same check on chain: the split adds up and the hash recomputes. Offline, a proof is only as trustworthy as the chain head it is checked against — `get_receipt_chain_head()` read from the contract, or a head anchored elsewhere. A self-consistent proof with no trusted head proves internal consistency only, because anyone can fabricate a chain. A receipt minted before proofs existed returns `ProofNotFound` (#12); no proof is fabricated for it. No event changed: `receipt_minted` keeps its layout, and the proof is read with `get_receipt_proof`.
 
 ### Authorisation matrix
 
@@ -742,6 +821,10 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_pending_minter` | none (view) |
 | `get_receipt` | none (view) |
 | `get_receipts` | none (view) |
+| `bump` | none (permissionless) |
+| `get_receipt_proof` | none (view) |
+| `get_receipt_chain_head` | none (view) |
+| `verify_receipt_proof` | none (view) |
 | `count_for` | none (view) |
 | `provider_stats` | none (view) |
 | `totals` | none (view) |
@@ -751,7 +834,6 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `receipt_uri` | none (view) |
 | `get_minter` | none (view) |
 | `get_admin` | none (view) |
-| `bump` | none (permissionless) |
 | `get_storage_version` | none (view) |
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
@@ -772,6 +854,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 9 | `MathOverflow` |
 | 10 | `AmountSplitMismatch` |
 | 11 | `BatchTooLarge` |
+| 12 | `ProofNotFound` |
 
 ### Events
 
@@ -930,7 +1013,9 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 10 | `AlreadyMatched` | 23 | `ServiceUnavailable` |
 | 11 | `SelfMatchNotAllowed` | 24 | `MatchTooSmall` |
 | 12 | `CountryNotEligible` | 25 | `MathOverflow` |
-| 13 | `ServiceNotEligible` | 26 | `NoPendingAdmin` |
+| 13 | `ServiceNotEligible` | 26 | `CapExceeded` |
+|  |  | 27 | `NoPendingAdmin` |
+|  |  | 28 | `CampaignNotActive` |
 
 ### Events
 

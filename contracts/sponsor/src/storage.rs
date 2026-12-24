@@ -1,5 +1,5 @@
 use sci_common as common;
-use soroban_sdk::{Address, Env};
+use soroban_sdk::{contracttype, Address, Env, String, TryFromVal, Val, Vec};
 
 use crate::types::{Config, DataKey, MatchRecord, Rules, SponsorAccount, SponsorError, Totals};
 
@@ -22,11 +22,74 @@ pub(crate) fn write_config(env: &Env, config: &Config) {
     env.storage().instance().set(&DataKey::Config, config);
 }
 
+/// `Rules` before `eligible_providers` was appended, kept so an account
+/// written by an older deployment still decodes. It migrates to the current
+/// layout on the next write, with no provider restriction.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OldRules {
+    match_bps: u32,
+    cap_per_voucher: i128,
+    min_voucher_amount: i128,
+    min_voucher_age_secs: u64,
+    eligible_countries: Vec<String>,
+    eligible_service_codes: Vec<u32>,
+    starts_at: u64,
+    ends_at: u64,
+    cap_per_provider: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OldSponsorAccount {
+    sponsor: Address,
+    deposited: i128,
+    committed: i128,
+    refunded: i128,
+    withdrawn: i128,
+    rules: OldRules,
+    open_matches: Vec<crate::types::OpenMatch>,
+    committed_per_provider: Vec<(Address, i128)>,
+}
+
+impl OldSponsorAccount {
+    fn into_current(self, env: &Env) -> SponsorAccount {
+        SponsorAccount {
+            sponsor: self.sponsor,
+            deposited: self.deposited,
+            committed: self.committed,
+            refunded: self.refunded,
+            withdrawn: self.withdrawn,
+            rules: Rules {
+                match_bps: self.rules.match_bps,
+                cap_per_voucher: self.rules.cap_per_voucher,
+                min_voucher_amount: self.rules.min_voucher_amount,
+                min_voucher_age_secs: self.rules.min_voucher_age_secs,
+                eligible_countries: self.rules.eligible_countries,
+                eligible_service_codes: self.rules.eligible_service_codes,
+                starts_at: self.rules.starts_at,
+                ends_at: self.rules.ends_at,
+                cap_per_provider: self.rules.cap_per_provider,
+                eligible_providers: Vec::new(env),
+            },
+            open_matches: self.open_matches,
+            committed_per_provider: self.committed_per_provider,
+        }
+    }
+}
+
 /// One sponsor's account, or a fresh empty one for a sponsor that has not
 /// used the desk yet.
 pub(crate) fn read_account(env: &Env, sponsor: &Address) -> SponsorAccount {
     let key = DataKey::Sponsor(sponsor.clone());
-    let account: Option<SponsorAccount> = env.storage().persistent().get(&key);
+    let raw: Option<Val> = env.storage().persistent().get(&key);
+    let account = raw.and_then(|raw| {
+        SponsorAccount::try_from_val(env, &raw).ok().or_else(|| {
+            OldSponsorAccount::try_from_val(env, &raw)
+                .ok()
+                .map(|old| old.into_current(env))
+        })
+    });
     match account {
         Some(account) => {
             common::extend_persistent(env, &key);
@@ -54,10 +117,10 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         min_voucher_age_secs: 0,
         eligible_countries: soroban_sdk::Vec::new(env),
         eligible_service_codes: soroban_sdk::Vec::new(env),
-        eligible_providers: soroban_sdk::Vec::new(env),
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        eligible_providers: soroban_sdk::Vec::new(env),
     }
 }
 
@@ -129,73 +192,49 @@ pub(crate) fn committed_for_provider(account: &SponsorAccount, provider: &Addres
     0
 }
 
-/// Add or update the committed value for a provider.
+/// Adds to the committed value tracked for one provider.
 pub(crate) fn add_committed_for_provider(
     account: &mut SponsorAccount,
     env: &Env,
     provider: Address,
     amount: i128,
-) {
-    let vec = &mut account.committed_per_provider;
-    // Remove any existing entry for this provider.
-    // Soroban Vec does not support indexing or retain, so we drain and filter.
-    let mut new_vec = soroban_sdk::Vec::new(env);
-    for entry in vec.iter() {
+) -> Result<(), SponsorError> {
+    let current = committed_for_provider(account, &provider);
+    let next = current
+        .checked_add(amount)
+        .ok_or(SponsorError::MathOverflow)?;
+    let mut rebuilt: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
+    for entry in account.committed_per_provider.iter() {
         if entry.0 != provider {
-            new_vec.push_back(entry.clone());
+            rebuilt.push_back(entry.clone());
         }
     }
-    *vec = new_vec;
-    // Add the new entry.
-    vec.push_back((provider, amount));
+    rebuilt.push_back((provider, next));
+    account.committed_per_provider = rebuilt;
+    Ok(())
 }
 
-/// Subtract the committed value for a provider (reduces or removes the entry),
-/// and also decreases the sponsor's total committed balance.
+/// Subtracts from the committed value tracked for one provider, removing the
+/// entry at zero. The sponsor's total `committed` is untouched: a refunded
+/// match is counted in `refunded`, and `available_of` adds it back there.
 pub(crate) fn reduce_committed_for_provider(
     account: &mut SponsorAccount,
     env: &Env,
     provider: &Address,
     amount: i128,
 ) -> Result<(), SponsorError> {
-    let vec = &mut account.committed_per_provider;
-    let mut found = false;
-    for _i in (0..vec.len()).rev() {
-        let idx = vec.iter().position(|(p, _)| p == *provider);
-        if idx.is_some() {
-            // Soroban Vec does not support indexing, so we drain and rebuild.
-            let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
-            for entry in vec.iter() {
-                let (p, a) = entry.clone();
-                if p == *provider {
-                    found = true;
-                    let new_a = a.checked_sub(amount).unwrap_or(0);
-                    if new_a > 0 {
-                        remaining.push_back((provider.clone(), new_a));
-                    }
-                    // If new_a == 0, the entry is removed (not re-added)
-                } else {
-                    remaining.push_back(entry);
-                }
-            }
-            *vec = remaining;
+    let current = committed_for_provider(account, provider);
+    let next = current.saturating_sub(amount);
+    let mut rebuilt: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
+    for entry in account.committed_per_provider.iter() {
+        if entry.0 != *provider {
+            rebuilt.push_back(entry.clone());
         }
     }
-    if found {
-        // Also decrease the total committed balance.
-        account.committed = account
-            .committed
-            .checked_sub(amount)
-            .ok_or(SponsorError::MathOverflow)?;
+    if next > 0 {
+        rebuilt.push_back((provider.clone(), next));
     }
-    // If provider not found but amount > 0, still decrease total committed
-    // to avoid getting stuck (defensive).
-    if !found && amount > 0 {
-        account.committed = account
-            .committed
-            .checked_sub(amount)
-            .ok_or(SponsorError::MathOverflow)?;
-    }
+    account.committed_per_provider = rebuilt;
     Ok(())
 }
 
@@ -302,7 +341,7 @@ mod per_provider_cap_coverage {
         let sponsor = Address::generate(&env);
         let provider = Address::generate(&env);
         let mut account = blank_account(&env, sponsor);
-        add_committed_for_provider(&mut account, &env, provider.clone(), 500);
+        add_committed_for_provider(&mut account, &env, provider.clone(), 500).unwrap();
 
         assert_eq!(committed_for_provider(&account, &provider), 500);
     }
@@ -315,12 +354,13 @@ mod per_provider_cap_coverage {
         let provider_b = Address::generate(&env);
         let mut account = blank_account(&env, sponsor);
 
-        add_committed_for_provider(&mut account, &env, provider_a.clone(), 100);
-        add_committed_for_provider(&mut account, &env, provider_b.clone(), 200);
+        add_committed_for_provider(&mut account, &env, provider_a.clone(), 100).unwrap();
+        add_committed_for_provider(&mut account, &env, provider_b.clone(), 200).unwrap();
         // Updating provider_a must leave provider_b's entry untouched.
-        add_committed_for_provider(&mut account, &env, provider_a.clone(), 150);
+        add_committed_for_provider(&mut account, &env, provider_a.clone(), 150).unwrap();
 
-        assert_eq!(committed_for_provider(&account, &provider_a), 150);
+        // A second match for the same provider accumulates towards its cap.
+        assert_eq!(committed_for_provider(&account, &provider_a), 250);
         assert_eq!(committed_for_provider(&account, &provider_b), 200);
         assert_eq!(account.committed_per_provider.len(), 2);
     }
@@ -332,13 +372,16 @@ mod per_provider_cap_coverage {
         let provider = Address::generate(&env);
         let mut account = blank_account(&env, sponsor);
         account.committed = 300;
-        add_committed_for_provider(&mut account, &env, provider.clone(), 300);
+        add_committed_for_provider(&mut account, &env, provider.clone(), 300).unwrap();
 
         reduce_committed_for_provider(&mut account, &env, &provider, 300).unwrap();
 
         assert_eq!(committed_for_provider(&account, &provider), 0);
         assert_eq!(account.committed_per_provider.len(), 0);
-        assert_eq!(account.committed, 0);
+        // The total is untouched: a refund is counted in `refunded`, and
+        // `available_of` adds it back there (lowering both would credit
+        // the sponsor twice).
+        assert_eq!(account.committed, 300);
     }
 
     #[test]
@@ -348,16 +391,16 @@ mod per_provider_cap_coverage {
         let provider = Address::generate(&env);
         let mut account = blank_account(&env, sponsor);
         account.committed = 300;
-        add_committed_for_provider(&mut account, &env, provider.clone(), 300);
+        add_committed_for_provider(&mut account, &env, provider.clone(), 300).unwrap();
 
         reduce_committed_for_provider(&mut account, &env, &provider, 100).unwrap();
 
         assert_eq!(committed_for_provider(&account, &provider), 200);
-        assert_eq!(account.committed, 200);
+        assert_eq!(account.committed, 300);
     }
 
     #[test]
-    fn reduce_committed_for_provider_still_lowers_the_total_when_the_provider_is_unknown() {
+    fn reduce_committed_for_provider_unknown_provider_is_a_no_op() {
         let env = Env::default();
         let sponsor = Address::generate(&env);
         let provider = Address::generate(&env);
@@ -367,36 +410,25 @@ mod per_provider_cap_coverage {
 
         reduce_committed_for_provider(&mut account, &env, &provider, 100).unwrap();
 
-        assert_eq!(account.committed, 400);
+        assert_eq!(account.committed, 500);
         assert_eq!(account.committed_per_provider.len(), 0);
     }
 
     #[test]
-    fn reduce_committed_for_provider_rejects_overflow() {
+    fn reduce_committed_for_provider_saturates_at_zero() {
         let env = Env::default();
         let sponsor = Address::generate(&env);
         let provider = Address::generate(&env);
         let mut account = blank_account(&env, sponsor);
-        account.committed = i128::MIN;
-        add_committed_for_provider(&mut account, &env, provider.clone(), 10);
+        account.committed = 10;
+        add_committed_for_provider(&mut account, &env, provider.clone(), 10).unwrap();
 
-        let err = reduce_committed_for_provider(&mut account, &env, &provider, 1)
-            .err()
-            .unwrap();
-        assert_eq!(err, SponsorError::MathOverflow);
-    }
+        // Reducing by more than was committed removes the entry rather
+        // than wrapping or going negative.
+        reduce_committed_for_provider(&mut account, &env, &provider, i128::MAX).unwrap();
 
-    #[test]
-    fn reduce_committed_for_provider_unknown_provider_rejects_overflow() {
-        let env = Env::default();
-        let sponsor = Address::generate(&env);
-        let provider = Address::generate(&env);
-        let mut account = blank_account(&env, sponsor);
-        account.committed = i128::MIN;
-
-        let err = reduce_committed_for_provider(&mut account, &env, &provider, 1)
-            .err()
-            .unwrap();
-        assert_eq!(err, SponsorError::MathOverflow);
+        assert_eq!(committed_for_provider(&account, &provider), 0);
+        assert_eq!(account.committed_per_provider.len(), 0);
+        assert_eq!(account.committed, 10);
     }
 }

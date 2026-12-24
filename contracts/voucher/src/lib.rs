@@ -592,6 +592,34 @@ impl VoucherEscrow {
         Self::claim_voucher(&env, provider, voucher_id, Some(secret))
     }
 
+    /// Releases a claim, returning the voucher to `Funded`.
+    ///
+    /// A clinic that claimed a voucher it turns out it cannot serve yet can
+    /// hand it back without forcing the funder to dispute or wait out the
+    /// claim grace period. Only the named provider, and only while the
+    /// voucher is `Claimed`: once attested, care is recorded as delivered
+    /// and the dispute window governs. A presence commitment, if any, still
+    /// applies to the next claim.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        provider.require_auth();
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        write_voucher(&env, &mut voucher);
+        ClaimReleased {
+            provider,
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Declines a funded voucher the clinic cannot provide and returns the
     /// full amount to the funder.
     pub fn decline(
@@ -619,37 +647,6 @@ impl VoucherEscrow {
             reason_code,
             service_code: voucher.service_code,
             amount: voucher.amount,
-        }
-        .publish(&env);
-        Ok(())
-    }
-
-    /// Lets the provider give up a claim on a voucher whose patient never
-    /// attended, returning it to `Funded` so the funder can reclaim or refund.
-    ///
-    /// Only the voucher's own provider may release it (`NotAuthorized`), and
-    /// only while it is `Claimed` (`InvalidStatus`): once an attester has
-    /// confirmed delivery there is a real payout to make, and a never-claimed
-    /// or already-settled voucher has nothing to release. No money moves — the
-    /// amount stays in escrow against the funder's voucher.
-    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
-        provider.require_auth();
-
-        let mut voucher = read_voucher(&env, voucher_id)?;
-        if voucher.provider != provider {
-            return Err(VoucherError::NotAuthorized);
-        }
-        if voucher.status != VoucherStatus::Claimed {
-            return Err(VoucherError::InvalidStatus);
-        }
-
-        voucher.status = VoucherStatus::Funded;
-        voucher.claimed_at = 0;
-        write_voucher(&env, &mut voucher);
-
-        ClaimReleased {
-            provider,
-            voucher_id,
         }
         .publish(&env);
         Ok(())
@@ -1392,6 +1389,9 @@ impl VoucherEscrow {
     /// Fee and net payout for an amount, without mutating anything.
     /// Lets a client show the provider exactly what will land.
     pub fn quote(env: Env, amount: i128) -> Result<(i128, i128), VoucherError> {
+        if amount < 0 {
+            return Err(VoucherError::InvalidAmount);
+        }
         let config = read_config(&env)?;
         let fee = Self::fee_for(amount, config.fee_bps)?;
         Ok((fee, amount - fee))
@@ -1539,8 +1539,7 @@ impl VoucherEscrow {
             return Err(VoucherError::AmountBelowPrice);
         }
         let max_amount = price
-            .checked_mul(i128::from(MAX_OVERPAY_BPS))
-            .and_then(|overpayment| price.checked_add(overpayment / BPS_DENOMINATOR))
+            .checked_add(Self::bps_of(price, MAX_OVERPAY_BPS)?)
             .ok_or(VoucherError::MathOverflow)?;
         if amount > max_amount {
             return Err(VoucherError::AmountAboveMaxPrice);
@@ -1575,12 +1574,15 @@ impl VoucherEscrow {
             env,
             &provider,
             &Exposure {
-                vouchers: exposure.vouchers + 1,
+                vouchers: exposure
+                    .vouchers
+                    .checked_add(1)
+                    .ok_or(VoucherError::MathOverflow)?,
                 value: escrowed,
             },
         );
 
-        let id = bump_next_id(env);
+        let id = bump_next_id(env)?;
         let mut voucher = Voucher {
             id,
             funder: funder.clone(),
@@ -1730,11 +1732,22 @@ impl VoucherEscrow {
     }
 
     /// Share of `amount` in basis points, rounded down.
+    ///
+    /// Split into whole 10,000s and the remainder so the multiplication
+    /// cannot overflow for any non-negative `amount` and `bps` up to
+    /// 10,000: `i128::MAX` at the 1,000 bps fee cap has an exact fee even
+    /// though `amount * bps` does not fit. Truncation favours the provider.
     fn bps_of(amount: i128, bps: u32) -> Result<i128, VoucherError> {
-        amount
-            .checked_mul(bps as i128)
-            .ok_or(VoucherError::MathOverflow)?
-            .checked_div(BPS_DENOMINATOR)
+        if amount < 0 {
+            return Err(VoucherError::InvalidAmount);
+        }
+        let bps = i128::from(bps);
+        let whole = (amount / BPS_DENOMINATOR)
+            .checked_mul(bps)
+            .ok_or(VoucherError::MathOverflow)?;
+        let remainder = (amount % BPS_DENOMINATOR) * bps / BPS_DENOMINATOR;
+        whole
+            .checked_add(remainder)
             .ok_or(VoucherError::MathOverflow)
     }
 
@@ -1857,7 +1870,7 @@ impl VoucherEscrow {
         decrease_open_escrow(env, voucher.amount)?;
         Self::release_exposure(env, voucher);
 
-        Self::mint_receipt(env, config, voucher, voucher.amount)?;
+        Self::mint_receipt(env, config, voucher, voucher.amount, fee)?;
 
         VoucherSettled {
             provider: voucher.provider.clone(),
@@ -1910,7 +1923,7 @@ impl VoucherEscrow {
         // No care was paid for when the split sends everything back, so no
         // receipt is minted and the beneficiary's episode count stays put.
         if to_provider > 0 {
-            Self::mint_receipt(env, config, voucher, to_provider)?;
+            Self::mint_receipt(env, config, voucher, to_provider, fee)?;
         }
         Ok(())
     }
@@ -1994,18 +2007,19 @@ impl VoucherEscrow {
         env: &Env,
         config: &Config,
         voucher: &Voucher,
-        amount: i128,
+        gross: i128,
+        fee: i128,
     ) -> Result<(), VoucherError> {
-        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let net = gross.checked_sub(fee).ok_or(VoucherError::MathOverflow)?;
         match ReceiptClient::new(env, &config.receipt_book).try_mint(
             &env.current_contract_address(),
             &voucher.id,
             &voucher.beneficiary_ref,
             &voucher.provider,
             &voucher.service_code,
-            &amount,
+            &gross,
             &fee,
-            &(amount - fee),
+            &net,
         ) {
             Ok(Ok(())) => Ok(()),
             _ => Err(VoucherError::ReceiptMintFailed),

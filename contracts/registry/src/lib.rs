@@ -28,21 +28,23 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
-    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
-    VerificationExpiringSoon, VerificationExpirySet, VerifierAdded, VerifierRemoved,
-    VoucherContractSet,
+    ProviderRegistered, ProviderStatusChanged, ProviderTierChanged, ProviderUpdated,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
-    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
-    RegistrationDepositConfig, RegistryError, ServiceItem,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderOutcome,
+    ProviderStatus, ProviderVerificationStats, ProviderVerificationTier, RegistrationDepositConfig,
+    RegistryError, ServiceItem,
 };
 
 use storage::{
     extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
     read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
-    read_verifier, remove_service as storage_remove_service, write_admin, write_attester,
-    write_capacity, write_expiry_warning_window, write_provider, write_service, write_verifier,
+    read_verification_stats, read_verifier, remove_service as storage_remove_service, write_admin,
+    write_attester, write_capacity, write_expiry_warning_window, write_provider, write_service,
+    write_verification_stats, write_verifier,
 };
 
 /// Least notice a clinic must give before a scheduled price takes effect.
@@ -67,6 +69,16 @@ pub use storage::MAX_PROVIDERS_PAGE;
 /// price to call a change off, never needs the flag.
 pub const MAX_PRICE_JUMP: u32 = 5;
 
+/// Attestations needed for the Silver verification tier.
+pub const SILVER_MIN_ATTESTATIONS: u32 = 10;
+/// Attestations needed for the Gold verification tier.
+pub const GOLD_MIN_ATTESTATIONS: u32 = 50;
+/// Largest dispute share, in basis points of all recorded outcomes, that
+/// still earns Silver: 10%.
+pub const SILVER_MAX_DISPUTE_BPS: u32 = 1_000;
+/// Largest dispute share, in basis points of all recorded outcomes, that
+/// still earns Gold: 5%.
+pub const GOLD_MAX_DISPUTE_BPS: u32 = 500;
 /// Default window before `verification_expires_at` in which
 /// `check_verification_expiry` warns, until the admin sets another with
 /// `set_expiry_warning_window`. Seven days.
@@ -554,6 +566,9 @@ impl Registry {
 
         storage::decrement_status_count(&env, prev_status);
         storage::increment_status_count(&env, ProviderStatus::Retired);
+        if prev_status == ProviderStatus::Active {
+            Self::remove_from_country_index(&env, &provider.country, &owner);
+        }
 
         ProviderStatusChanged {
             provider: owner,
@@ -841,6 +856,9 @@ impl Registry {
         if label.is_empty() {
             return Err(RegistryError::EmptyName);
         }
+        if label.len() > MAX_LABEL_LEN {
+            return Err(RegistryError::ValueTooLong);
+        }
         let key = CategoryKey::Item(code);
         if env.storage().instance().has(&key) {
             return Err(RegistryError::CategoryExists);
@@ -866,6 +884,9 @@ impl Registry {
             .instance()
             .get(&key)
             .ok_or(RegistryError::UnknownCategory)?;
+        if !cat.active {
+            return Err(RegistryError::CategoryDeprecated);
+        }
         cat.active = false;
         env.storage().instance().set(&key, &cat);
         extend_instance(&env);
@@ -996,6 +1017,65 @@ impl Registry {
         Ok(())
     }
 
+    /// Records one attestation or dispute outcome for a provider and
+    /// recomputes its verification tier. Admin or verifier only.
+    ///
+    /// Tiers are earned from history, not granted directly:
+    ///
+    /// - `Bronze`: every registered provider starts here.
+    /// - `Silver`: at least `SILVER_MIN_ATTESTATIONS` attestations and
+    ///   disputes at most `SILVER_MAX_DISPUTE_BPS` of all recorded outcomes.
+    /// - `Gold`: at least `GOLD_MIN_ATTESTATIONS` attestations and disputes
+    ///   at most `GOLD_MAX_DISPUTE_BPS` of all recorded outcomes.
+    ///
+    /// A dispute can therefore demote a provider, and further attestations
+    /// can earn the tier back. The registry cannot observe voucher
+    /// attestations or disputes by itself — it holds no voucher address — so
+    /// the admin/verifier records each outcome here; that recording step is
+    /// the seam a future voucher-to-registry call would replace. Counts are
+    /// checked: an overflowing counter fails with `MathOverflow` and records
+    /// nothing.
+    pub fn record_provider_outcome(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        outcome: ProviderOutcome,
+    ) -> Result<ProviderVerificationStats, RegistryError> {
+        Self::require_admin_or_verifier(&env, &caller)?;
+        read_provider(&env, &provider_addr)?;
+
+        let mut stats = read_verification_stats(&env, &provider_addr);
+        match outcome {
+            ProviderOutcome::Attested => {
+                stats.attestation_count = stats
+                    .attestation_count
+                    .checked_add(1)
+                    .ok_or(RegistryError::MathOverflow)?;
+            }
+            ProviderOutcome::Disputed => {
+                stats.dispute_count = stats
+                    .dispute_count
+                    .checked_add(1)
+                    .ok_or(RegistryError::MathOverflow)?;
+            }
+        }
+        stats.tier = Self::verification_tier(stats.attestation_count, stats.dispute_count);
+        stats.updated_at = env.ledger().timestamp();
+        write_verification_stats(&env, &provider_addr, &stats);
+        extend_instance(&env);
+
+        ProviderTierChanged {
+            provider: provider_addr,
+            caller,
+            outcome,
+            attestation_count: stats.attestation_count,
+            dispute_count: stats.dispute_count,
+            tier: stats.tier,
+        }
+        .publish(&env);
+        Ok(stats)
+    }
+
     // ----- views -----
 
     pub fn get_admin(env: Env) -> Result<Address, RegistryError> {
@@ -1050,6 +1130,27 @@ impl Registry {
             Ok(p) => p.country,
             Err(_) => String::from_str(&env, ""),
         }
+    }
+
+    /// A provider's attestation/dispute history and verification tier.
+    ///
+    /// A registered provider with no recorded outcomes returns zero counts
+    /// and `Bronze`; an unregistered address is `ProviderNotFound`, never a
+    /// misleading Bronze.
+    pub fn get_provider_verification_stats(
+        env: Env,
+        provider_addr: Address,
+    ) -> Result<ProviderVerificationStats, RegistryError> {
+        read_provider(&env, &provider_addr)?;
+        Ok(read_verification_stats(&env, &provider_addr))
+    }
+
+    /// A provider's verification tier: `Bronze`, `Silver` or `Gold`.
+    pub fn get_provider_verification_tier(
+        env: Env,
+        provider_addr: Address,
+    ) -> Result<ProviderVerificationTier, RegistryError> {
+        Ok(Self::get_provider_verification_stats(env, provider_addr)?.tier)
     }
 
     pub fn get_service(
@@ -1215,8 +1316,51 @@ impl Registry {
             .get::<CategoryKey, Category>(&CategoryKey::Item(code))
         {
             None => Err(RegistryError::UnknownCategory),
-            Some(c) if !c.active => Err(RegistryError::CategoryDeprecated),
+            Some(category) if !category.active => Err(RegistryError::CategoryDeprecated),
             Some(_) => Ok(()),
+        }
+    }
+
+    /// The tier earned by an attestation/dispute history.
+    ///
+    /// The dispute share is disputes over all recorded outcomes, compared in
+    /// basis points with `u64` arithmetic so `u32::MAX` counts cannot
+    /// overflow the comparison.
+    fn verification_tier(attestations: u32, disputes: u32) -> ProviderVerificationTier {
+        let total = u64::from(attestations) + u64::from(disputes);
+        let dispute_share_within =
+            |max_bps: u32| total > 0 && u64::from(disputes) * 10_000 <= total * u64::from(max_bps);
+        if attestations >= GOLD_MIN_ATTESTATIONS && dispute_share_within(GOLD_MAX_DISPUTE_BPS) {
+            ProviderVerificationTier::Gold
+        } else if attestations >= SILVER_MIN_ATTESTATIONS
+            && dispute_share_within(SILVER_MAX_DISPUTE_BPS)
+        {
+            ProviderVerificationTier::Silver
+        } else {
+            ProviderVerificationTier::Bronze
+        }
+    }
+
+    /// Removes a provider from its country's active index (swap-and-pop).
+    fn remove_from_country_index(env: &Env, country: &String, provider_addr: &Address) {
+        let total = storage::read_country_count(env, country);
+        let mut idx = None;
+        for i in 0..total {
+            if let Some(addr) = storage::read_country_at(env, country, i) {
+                if &addr == provider_addr {
+                    idx = Some(i);
+                    break;
+                }
+            }
+        }
+        if let Some(i) = idx {
+            let last_idx = total.saturating_sub(1);
+            if i != last_idx {
+                if let Some(last_addr) = storage::read_country_at(env, country, last_idx) {
+                    storage::write_country_at(env, country, i, &last_addr);
+                }
+            }
+            storage::write_country_count(env, country, &(total - 1));
         }
     }
 
