@@ -138,6 +138,15 @@ fn bump_refuses_batches_over_the_limit() {
     assert_eq!(err, ReceiptError::BatchTooLarge);
 }
 
+/// Uploads the smallest wasm the host accepts — a header and the environment
+/// metadata section — for calls that only need a hash that is on the ledger.
+fn empty_wasm(env: &Env) -> BytesN<32> {
+    let mut wasm = std::vec::Vec::from(*b"\0asm\x01\0\0\0\0\x1e\x11contractenvmetav0");
+    wasm.extend([0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 0, 0]);
+    env.deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(env, &wasm))
+}
+
 fn bref(env: &Env, seed: u8) -> BytesN<32> {
     BytesN::from_array(env, &[seed; 32])
 }
@@ -1008,6 +1017,22 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
+        function: "bump",
+        auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "get_storage_version",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "upgrade",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "migrate",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "version",
         auth: Auth::Free("none (view)"),
     },
@@ -1077,6 +1102,19 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "accept_minter" => {
             client.propose_minter(&f.f.admin, &f.new_minter);
             client.accept_minter(&f.new_minter);
+        }
+        "bump" => {
+            mint_one(&f.f);
+            client.bump(&soroban_sdk::Vec::from_array(env, [1u64]));
+        }
+        "get_storage_version" => {
+            client.get_storage_version();
+        }
+        "upgrade" => {
+            client.upgrade(&f.f.admin, &empty_wasm(env));
+        }
+        "migrate" => {
+            client.migrate(&f.f.admin);
         }
         "mint" => {
             mint_one(&f.f);
@@ -2136,5 +2174,55 @@ fn upgrade_and_migrate_receipt() {
 
     // Admin can migrate
     f.client.migrate(&f.admin);
+    assert_eq!(f.client.get_storage_version(), 1);
+}
+
+#[test]
+fn migrate_then_read_transforms_a_legacy_receipt_in_place() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 42u64;
+    let old = crate::storage::StoredReceiptV1 {
+        voucher_id: id,
+        beneficiary_ref: bref(&f.env, 7),
+        provider: provider.clone(),
+        service_code: 101,
+        amount: 30_000_000,
+        settled_at: 1_700_000_000,
+    };
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    f.client.migrate(&f.admin);
+    assert_eq!(f.client.get_storage_version(), 1);
+
+    // The first read after the migration rewrites the legacy entry in the
+    // current positional layout, defaulting fee and net from the gross amount.
+    let r = f.client.get_receipt(&id);
+    assert_eq!(r.voucher_id, id);
+    assert_eq!(r.provider, provider);
+    assert_eq!(r.service_code, 101);
+    assert_eq!(r.amount, 30_000_000);
+    assert_eq!(r.fee, 0);
+    assert_eq!(r.net, 30_000_000);
+    assert_eq!(r.settled_at, 1_700_000_000);
+
+    f.env.as_contract(&contract, || {
+        let stored: crate::storage::StoredReceipt = f
+            .env
+            .storage()
+            .persistent()
+            .get(&DataKey::Receipt(id))
+            .expect("the legacy entry was rewritten");
+        assert_eq!(stored.into_receipt(), r);
+    });
+
+    // A second read is unchanged and the version does not move on its own.
+    assert_eq!(f.client.get_receipt(&id), r);
     assert_eq!(f.client.get_storage_version(), 1);
 }

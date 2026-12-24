@@ -89,30 +89,32 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 29 | `InvalidPresenceProof` | The secret does not hash to the presence commitment. | Ask the patient for the correct secret. |
 | 30 | `NoPresenceCommitment` | `claim_with_proof` on a voucher funded without a commitment. | Call `claim` instead. |
 | 31 | `InvalidDisputeWindow` | The dispute window, or the bounds themselves, are out of range. | Choose a window between the admin-set minimum and maximum. |
-| 32 | `PresenceCommitmentRequired` | The voucher is above the presence threshold but has no commitment. | Fund it with a `presence_commitment`. |
-| 33 | `InvalidPresenceThreshold` | The presence threshold is negative. | Pass zero or a positive threshold. |
-| 34 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
-| 35 | `InvalidResponseCode` | The clinic submitted a dispute response with code 0. | Submit a non-zero response code. |
-| 36 | `DisputeAlreadyResponded` | The clinic already submitted a response to this dispute. | Read the existing response; submitting another is not allowed. |
-| 37 | `AmountAboveMaxPrice` | The amount is more than 20% above the listed service price. | Fund at most the listed price plus 20%. |
-| 41 | `ReceiptMintFailed` | The receipt book refused the care receipt; the settlement rolled back. | Check the receipt book's minter and retry. |
-| 42 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
-| 43 | `InvalidMaxAmount` | The maximum voucher amount is not positive. | Pass a positive maximum amount. |
-| 44 | `SelfFunded` | A clinic tried to fund a voucher payable to itself. | Use a different funder address. |
-| 45 | `AmountExceedsMax` | The voucher amount is above the configured maximum. | Fund a smaller amount. |
-| 46 | `MaxAmountNoticeTooShort` | A scheduled maximum amount needs at least 24 hours of notice. | Set a later effective time. |
-| 47 | `NoPendingMaxAmount` | There is no scheduled maximum amount to activate. | Call `schedule_max_amount` first. |
-| 48 | `MaxAmountChangeNotReady` | The scheduled maximum amount's notice period has not ended. | Wait until the effective time. |
-| 49 | `InvalidContribution` | The contribution amount is not positive. | Pass a positive amount. |
-| 50 | `InvalidSeriesInterval` | The series interval is zero. | Pass a positive interval in seconds. |
-| 51 | `SeriesNotDue` | The next series voucher is not due yet. | Wait until `next_issue_at`. |
-| 52 | `SeriesInactive` | The series has been stopped. | Reactivate it with `set_series_active`. |
-| 53 | `SeriesNotFound` | No series has that id. | Check the series id. |
-| 54 | `MemoNotAllowed` | `set_memo` was called on a voucher that is not `Funded`. | Set the memo before the clinic claims it. |
-| 55 | `InvalidOutcomeCode` | `attest_with_outcome` was called with a code outside the allowed set. | Pass `OUTCOME_TREATED`, `OUTCOME_REFERRED` or `OUTCOME_NO_SHOW`. |
-| 56 | `CoFunderAlreadySet` | `add_co_funder` was called on a voucher that already has one. | Only one co-funder is supported per voucher. |
-| 57 | `InvalidCoFunderAmount` | A co-funder contribution was zero or negative. | Pass a positive contribution. |
-| 58 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
+| 35 | `AmountAboveMaxPrice` | The amount is more than the allowed overpayment (`MAX_OVERPAY_BPS`, 20%) above the listed price. | Fund closer to the listed service price. |
+| 36 | `InvalidMaxAmount` | A configured maximum voucher amount was zero or negative. | Pass a positive maximum. |
+| 37 | `MaxAmountNoticeTooShort` | A scheduled maximum-amount change gives less than the required notice. | Choose a later effective time. |
+| 38 | `NoPendingMaxAmount` | `activate_max_amount` ran with no maximum-amount change pending. | Schedule a change first. |
+| 39 | `MaxAmountChangeNotReady` | A pending maximum-amount change has not reached its effective time. | Wait until the effective time. |
+| 40 | `DisputeAlreadyResponded` | The clinic already responded to this dispute. | Read the existing response; a dispute is answered once. |
+| 41 | `InvalidResponseCode` | The clinic submitted a dispute response with code 0. | Submit a non-zero response code. |
+| 42 | `SelfFunded` | The voucher was funded by the clinic that would be paid for it. | Fund from a different account. |
+| 43 | `PresenceCommitmentRequired` | The amount is above the presence threshold but has no commitment. | Fund it with a `presence_commitment`. |
+| 44 | `AmountExceedsMax` | The amount is above the configured maximum voucher amount. | Fund at most the maximum. |
+| 45 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
+| 46 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
+| 47 | `InvalidPresenceThreshold` | The presence threshold is negative. | Pass zero or a positive threshold. |
+| 48 | `InvalidOutcomeCode` | `attest_with_outcome` was called with a code outside the allowed set. | Pass `OUTCOME_TREATED`, `OUTCOME_REFERRED` or `OUTCOME_NO_SHOW`. |
+| 49 | `CoFunderAlreadySet` | `add_co_funder` was called on a voucher that already has one. | Only one co-funder is supported per voucher. |
+| 50 | `InvalidCoFunderAmount` | A co-funder contribution was zero or negative. | Pass a positive contribution. |
+| 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
+| 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
+| 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
+| 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
+| 55 | `InvalidContribution` | The contribution amount is not positive. | Pass a positive amount. |
+| 56 | `InvalidSeriesInterval` | The series interval is zero. | Pass a positive interval in seconds. |
+| 57 | `SeriesNotDue` | The next series voucher is not due yet. | Wait until `next_issue_at`. |
+| 58 | `SeriesInactive` | The series has been stopped. | Reactivate it with `set_series_active`. |
+| 59 | `SeriesNotFound` | No series has that id. | Check the series id. |
+| 60 | `MemoNotAllowed` | `set_memo` was called on a voucher that is not `Funded`. | Set the memo before the clinic claims it. |
 
 ## receipt
 

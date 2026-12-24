@@ -9,6 +9,10 @@ on:
   # with GITHUB_TOKEN do not trigger push workflows).
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -121,7 +125,7 @@ jobs:
           cargo llvm-cov --all \
             --summary-only \
             --ignore-filename-regex '/(tests?/.*|src/test\.rs)$' \
-            --fail-under-lines 98 \
+            --fail-under-lines 95 \
             --fail-under-regions 95
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

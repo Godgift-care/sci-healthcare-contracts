@@ -2,7 +2,10 @@ name: E2E local node
 
 # Deploys the contracts to a real Stellar node in local mode, seeds them with
 # the scripts a maintainer runs, and asserts that voucher 1 reaches Attested.
-#
+
+permissions:
+  contents: read
+  actions: read
 # Unit tests run in an in-process host, so they never exercise the CLI flags,
 # the RPC or `scripts/deploy.sh` / `scripts/seed.sh`. This job is the only
 # thing that does.

@@ -200,6 +200,17 @@ pub enum DataKey {
     PresenceThreshold,
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// Bond a funder posts to dispute, in basis points of the voucher
+    /// amount. Unset or 0 means disputing is free.
+    DisputeBondBps,
+    /// Bond held for a voucher's open dispute. Absent when none was posted.
+    DisputeBond(u64),
+    /// Seconds before a voucher expires at which `check_voucher_expiry`
+    /// warns. Absent means the default intervals.
+    ExpiryWarningIntervals,
+    /// Intervals already warned for a voucher. Written only after a warning
+    /// fires, so an un-warned voucher pays for no extra entry.
+    ExpiryWarned(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -275,59 +286,61 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
-    /// This voucher is above the admin-set presence threshold, so it must be
-    /// funded with a `presence_commitment`.
-    PresenceCommitmentRequired = 32,
-    /// The presence threshold cannot be negative.
-    InvalidPresenceThreshold = 33,
-    /// The settlement token moved a different amount than requested.
-    TokenAmountMismatch = 34,
-    /// A clinic response code must be nonzero; zero means no response.
-    InvalidResponseCode = 35,
-    /// A clinic may respond to a dispute only once.
-    DisputeAlreadyResponded = 36,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
-    AmountAboveMaxPrice = 37,
-    /// The receipt book refused the care receipt for a settled voucher; the
-    /// settlement rolls back.
-    ReceiptMintFailed = 41,
-    /// The registry price changed between the quote the funder saw and this
-    /// call. Nothing was escrowed; re-quote before signing.
-    PriceChanged = 42,
-    /// The maximum voucher amount must be positive.
-    InvalidMaxAmount = 43,
-    /// A clinic cannot fund a voucher payable to itself.
-    SelfFunded = 44,
-    /// The voucher amount is above the configured maximum.
-    AmountExceedsMax = 45,
-    /// A scheduled maximum amount needs at least 24 hours of notice.
-    MaxAmountNoticeTooShort = 46,
-    /// There is no scheduled maximum amount to activate.
-    NoPendingMaxAmount = 47,
-    /// The scheduled maximum amount's notice period has not ended.
-    MaxAmountChangeNotReady = 48,
-    /// The contribution amount is not positive.
-    InvalidContribution = 49,
-    /// The series interval must be positive.
-    InvalidSeriesInterval = 50,
-    /// The next series voucher is not due yet.
-    SeriesNotDue = 51,
-    /// The series is inactive.
-    SeriesInactive = 52,
-    /// No series has that id.
-    SeriesNotFound = 53,
-    /// A memo is only valid on a funded voucher.
-    MemoNotAllowed = 54,
+    AmountAboveMaxPrice = 35,
+    /// A configured maximum voucher amount was zero or negative.
+    InvalidMaxAmount = 36,
+    /// A scheduled maximum-amount change gave less than the required notice.
+    MaxAmountNoticeTooShort = 37,
+    /// `apply_max_amount` ran with no maximum-amount change pending.
+    NoPendingMaxAmount = 38,
+    /// A pending maximum-amount change has not yet reached its effective time.
+    MaxAmountChangeNotReady = 39,
+    /// The clinic already responded to this dispute; a dispute is answered once.
+    DisputeAlreadyResponded = 40,
+    /// A dispute response code was zero; zero means "no response".
+    InvalidResponseCode = 41,
+    /// A voucher was funded by the clinic that would be paid for it.
+    SelfFunded = 42,
+    /// The service requires a presence commitment that was not supplied.
+    PresenceCommitmentRequired = 43,
+    /// The funded amount is above the configured maximum voucher amount.
+    AmountExceedsMax = 44,
+    /// The listed service price changed between funding and settlement.
+    PriceChanged = 45,
+    /// A token transfer moved a different amount than the contract expected.
+    TokenAmountMismatch = 46,
+    /// A configured presence-commitment threshold was negative.
+    InvalidPresenceThreshold = 47,
     /// An outcome code given to `attest_with_outcome` is not one of the
     /// allowed values.
-    InvalidOutcomeCode = 55,
+    InvalidOutcomeCode = 48,
     /// `add_co_funder` on a voucher that already has one: only a single
     /// co-funder is supported per voucher.
-    CoFunderAlreadySet = 56,
+    CoFunderAlreadySet = 49,
     /// A co-funder contribution was zero or negative.
-    InvalidCoFunderAmount = 57,
+    InvalidCoFunderAmount = 50,
     /// The co-funder is the same address as the funder, or the provider.
-    InvalidCoFunder = 58,
+    InvalidCoFunder = 51,
+    /// The receipt book refused to mint the care receipt. The payout is
+    /// rolled back with it, so the call can be retried.
+    ReceiptMintFailed = 52,
+    /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
+    InvalidDisputeBond = 53,
+    /// An expiry warning interval was zero.
+    InvalidExpiryWarningInterval = 54,
+    /// The contribution amount is not positive.
+    InvalidContribution = 55,
+    /// The series interval must be positive.
+    InvalidSeriesInterval = 56,
+    /// The next series voucher is not due yet.
+    SeriesNotDue = 57,
+    /// The series is inactive.
+    SeriesInactive = 58,
+    /// No series has that id.
+    SeriesNotFound = 59,
+    /// A memo is only valid on a funded voucher.
+    MemoNotAllowed = 60,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
