@@ -58,10 +58,10 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
-    VoucherRefunded, VoucherSettled,
+    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, MaxAmountChanged,
+    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
+    VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherExpiringSoon,
+    VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -1254,10 +1254,17 @@ impl VoucherEscrow {
             return Err(VoucherError::MaxAmountChangeNotReady);
         }
 
+        let previous_max_amount = config.max_amount;
         config.max_amount = max_amount;
         write_config(&env, &config);
         write_pending_max_amount(&env, None);
         extend_instance(&env);
+        MaxAmountChanged {
+            admin: config.admin.clone(),
+            previous_max_amount,
+            new_max_amount: max_amount,
+        }
+        .publish(&env);
         Ok(())
     }
 

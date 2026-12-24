@@ -305,3 +305,13 @@ pub struct VoucherExpiringSoon {
     pub interval_secs: u64,
     pub now: u64,
 }
+
+/// The admin activated a scheduled change to the maximum voucher amount.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MaxAmountChanged {
+    #[topic]
+    pub admin: Address,
+    pub previous_max_amount: i128,
+    pub new_max_amount: i128,
+}
