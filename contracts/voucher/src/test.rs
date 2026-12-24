@@ -2,6 +2,11 @@
 
 use std::string::ToString;
 
+mod batch;
+mod cancel;
+mod config;
+mod transfer;
+
 use soroban_sdk::{
     testutils::{Address as _, IssuerFlags, Ledger as _, StellarAssetContract},
     token, Address, Bytes, BytesN, Env, String,
@@ -9,9 +14,9 @@ use soroban_sdk::{
 
 use crate::{
     Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
-    DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_DISPUTE_BOND_BPS,
-    MAX_STATUSES_PER_CALL,
+    CONFIG_CHANGE_DELAY_SECS, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
+    DEFAULT_MAX_VOUCHER_AMOUNT, DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS,
+    MAX_DISPUTE_BOND_BPS, MAX_SETTLE_BATCH, MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -3313,6 +3318,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (permissionless)"),
     },
     AuthCase {
+        function: "settle_batch",
+        auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "cancel",
+        auth: signer("`funder`", funder_addr),
+    },
+    AuthCase {
         function: "resolve_dispute",
         auth: signer("`admin`", admin_addr),
     },
@@ -3351,6 +3364,18 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "activate_max_amount",
         auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "propose_config",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "apply_config",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "get_pending_config",
+        auth: Auth::Free("none (view)"),
     },
     AuthCase {
         function: "get_pending_max_amount",
@@ -3644,6 +3669,17 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             advance(env, 31 * 24 * 60 * 60);
             voucher.refund(&id);
         }
+        "settle_batch" => {
+            let id = fund(&f.f);
+            voucher.claim(&f.f.provider, &id);
+            voucher.attest(&f.f.attester, &id);
+            advance(env, DISPUTE_WINDOW + 1);
+            voucher.settle_batch(&soroban_sdk::Vec::from_array(env, [id]));
+        }
+        "cancel" => {
+            let id = fund(&f.f);
+            voucher.cancel(&f.f.funder, &id);
+        }
         "resolve_dispute" => {
             let id = fund(&f.f);
             voucher.claim(&f.f.provider, &id);
@@ -3731,6 +3767,17 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "statuses" => {
             let id = fund(&f.f);
             voucher.statuses(&soroban_sdk::Vec::from_array(env, [id]));
+        }
+        "propose_config" => {
+            voucher.propose_config(&f.f.admin, &FEE_BPS, &DISPUTE_WINDOW, &f.f.fee_account);
+        }
+        "apply_config" => {
+            voucher.propose_config(&f.f.admin, &FEE_BPS, &DISPUTE_WINDOW, &f.f.fee_account);
+            advance(env, CONFIG_CHANGE_DELAY_SECS + 1);
+            voucher.apply_config(&f.f.admin);
+        }
+        "get_pending_config" => {
+            voucher.get_pending_config();
         }
         "get_config" => {
             voucher.get_config();
@@ -6591,11 +6638,12 @@ fn migrate_rewrites_every_legacy_voucher_layout_in_place() {
             let key = crate::DataKey::Voucher(id);
             let raw: Val = f.env.storage().persistent().get(&key).unwrap();
             let fields = Vec::<Val>::try_from_val(&f.env, &raw).unwrap();
-            assert_eq!(fields.len() as usize, 18, "voucher {id} was not rewritten");
+            assert_eq!(fields.len() as usize, 19, "voucher {id} was not rewritten");
             let stored: crate::storage::StoredVoucher =
                 f.env.storage().persistent().get(&key).unwrap();
             let voucher = stored.into_voucher(id);
             assert_eq!(voucher.funder, f.funder);
+            assert_eq!(voucher.fee_bps, crate::UNKNOWN_FEE_BPS);
             assert_eq!(voucher.beneficiary_ref, patient(&f.env));
             assert_eq!(voucher.provider, f.provider);
             assert_eq!(voucher.amount, CONSULT_PRICE);

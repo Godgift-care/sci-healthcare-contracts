@@ -1,7 +1,17 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{AttesterStats, DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
+use crate::types::{
+    AttesterStats, DataKey, Provider, ProviderStatus, RegistrationDepositConfig, RegistryError,
+    ServiceItem,
+};
+
+/// Most alias hops `resolve_provider_alias` follows before giving up.
+///
+/// Every transfer appends one hop to a chain, so a long chain means a clinic
+/// moved repeatedly. The bound keeps a corrupted or hostile alias chain from
+/// making a read unbounded; eight transfers is far more than a clinic needs.
+pub const MAX_ALIAS_HOPS: u32 = 8;
 
 /// Most providers one `list_providers` call may return.
 ///
@@ -415,4 +425,260 @@ pub(crate) fn list_providers_by_country(
         }
     }
     out
+}
+
+// ----- provider ownership transfer -----
+
+/// Removes a provider record. Used only after its entries have moved to the
+/// new owner; reads of the old address still resolve through the alias.
+pub(crate) fn remove_provider(env: &Env, addr: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Provider(addr.clone()));
+}
+
+/// Whether `addr` is an old owner address that already resolved to another.
+pub(crate) fn has_provider_alias(env: &Env, addr: &Address) -> bool {
+    env.storage()
+        .persistent()
+        .has(&DataKey::ProviderAlias(addr.clone()))
+}
+
+/// Alias written when `addr` transferred its provider record away.
+pub(crate) fn read_provider_alias(env: &Env, addr: &Address) -> Option<Address> {
+    let key = DataKey::ProviderAlias(addr.clone());
+    match env.storage().persistent().get::<_, Address>(&key) {
+        Some(next) => {
+            common::extend_persistent(env, &key);
+            Some(next)
+        }
+        None => None,
+    }
+}
+
+pub(crate) fn write_provider_alias(env: &Env, addr: &Address, new_owner: &Address) {
+    let key = DataKey::ProviderAlias(addr.clone());
+    env.storage().persistent().set(&key, new_owner);
+    common::extend_persistent(env, &key);
+}
+
+/// Follows the alias chain from `addr` to the address that owns the provider
+/// today, stopping after `MAX_ALIAS_HOPS`.
+///
+/// Returns `addr` itself when it has no alias, so callers can use the result
+/// unconditionally.
+pub(crate) fn resolve_provider_alias(env: &Env, addr: &Address) -> Address {
+    let mut current = addr.clone();
+    for _ in 0..MAX_ALIAS_HOPS {
+        match read_provider_alias(env, &current) {
+            Some(next) if next != current => current = next,
+            _ => return current,
+        }
+    }
+    current
+}
+
+/// Reads a provider record, following the owner alias when `addr` is an old
+/// owner address. The alias is only consulted after the direct read misses,
+/// so the common path costs one entry read.
+pub(crate) fn read_provider_resolved(env: &Env, addr: &Address) -> Result<Provider, RegistryError> {
+    match read_provider(env, addr) {
+        Ok(provider) => Ok(provider),
+        Err(error) => {
+            let resolved = resolve_provider_alias(env, addr);
+            if resolved == *addr {
+                Err(error)
+            } else {
+                read_provider(env, &resolved)
+            }
+        }
+    }
+}
+
+/// Reads a service, following the owner alias when `addr` is an old owner
+/// address. The alias is only consulted after the direct read misses.
+pub(crate) fn read_service_resolved(
+    env: &Env,
+    addr: &Address,
+    code: u32,
+) -> Result<ServiceItem, RegistryError> {
+    match read_service(env, addr, code) {
+        Ok(item) => Ok(item),
+        Err(error) => {
+            let resolved = resolve_provider_alias(env, addr);
+            if resolved == *addr {
+                Err(error)
+            } else {
+                read_service(env, &resolved, code)
+            }
+        }
+    }
+}
+
+/// The current owner that nominated `new_owner`; `None` when nothing is
+/// pending.
+pub(crate) fn read_pending_owner_of(env: &Env, new_owner: &Address) -> Option<Address> {
+    let key = DataKey::PendingOwnerOf(new_owner.clone());
+    match env.storage().persistent().get::<_, Address>(&key) {
+        Some(owner) => {
+            common::extend_persistent(env, &key);
+            Some(owner)
+        }
+        None => None,
+    }
+}
+
+pub(crate) fn write_pending_owner_of(env: &Env, new_owner: &Address, owner: &Address) {
+    let key = DataKey::PendingOwnerOf(new_owner.clone());
+    env.storage().persistent().set(&key, owner);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_pending_owner_of(env: &Env, new_owner: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::PendingOwnerOf(new_owner.clone()));
+}
+
+/// The nominee the provider at `owner` proposed; `None` when nothing is
+/// pending.
+pub(crate) fn read_pending_owner(env: &Env, owner: &Address) -> Option<Address> {
+    let key = DataKey::PendingOwner(owner.clone());
+    match env.storage().persistent().get::<_, Address>(&key) {
+        Some(new_owner) => {
+            common::extend_persistent(env, &key);
+            Some(new_owner)
+        }
+        None => None,
+    }
+}
+
+pub(crate) fn write_pending_owner(env: &Env, owner: &Address, new_owner: &Address) {
+    let key = DataKey::PendingOwner(owner.clone());
+    env.storage().persistent().set(&key, new_owner);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_pending_owner(env: &Env, owner: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::PendingOwner(owner.clone()));
+}
+
+/// The service codes a provider lists, or an empty vec when it never listed
+/// one. Kept beside the service entries so `accept_owner` can move them all.
+pub(crate) fn read_service_codes(env: &Env, addr: &Address) -> Vec<u32> {
+    let key = DataKey::ServiceCodes(addr.clone());
+    match env.storage().persistent().get::<_, Vec<u32>>(&key) {
+        Some(codes) => {
+            common::extend_persistent(env, &key);
+            codes
+        }
+        None => Vec::new(env),
+    }
+}
+
+pub(crate) fn write_service_codes(env: &Env, addr: &Address, codes: &Vec<u32>) {
+    let key = DataKey::ServiceCodes(addr.clone());
+    env.storage().persistent().set(&key, codes);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_service_codes(env: &Env, addr: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::ServiceCodes(addr.clone()));
+}
+
+/// Adds `code` to the provider's service index unless it is already there.
+pub(crate) fn add_service_code(env: &Env, addr: &Address, code: u32) {
+    let mut codes = read_service_codes(env, addr);
+    if codes.contains(code) {
+        return;
+    }
+    codes.push_back(code);
+    write_service_codes(env, addr, &codes);
+}
+
+/// Removes `code` from the provider's service index, if present.
+pub(crate) fn remove_service_code(env: &Env, addr: &Address, code: u32) {
+    let codes = read_service_codes(env, addr);
+    let mut kept = Vec::new(env);
+    let mut removed = false;
+    for existing in codes.iter() {
+        if existing == code {
+            removed = true;
+        } else {
+            kept.push_back(existing);
+        }
+    }
+    if removed {
+        write_service_codes(env, addr, &kept);
+    }
+}
+
+/// Removes a provider's declared capacity after it moved to a new owner.
+pub(crate) fn remove_capacity(env: &Env, addr: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Capacity(addr.clone()));
+}
+
+/// Registration deposit terms held for `addr`, if any.
+pub(crate) fn read_registration_deposit(
+    env: &Env,
+    addr: &Address,
+) -> Option<RegistrationDepositConfig> {
+    let key = DataKey::RegistrationDeposit(addr.clone());
+    match env
+        .storage()
+        .persistent()
+        .get::<_, RegistrationDepositConfig>(&key)
+    {
+        Some(deposit) => {
+            common::extend_persistent(env, &key);
+            Some(deposit)
+        }
+        None => None,
+    }
+}
+
+pub(crate) fn write_registration_deposit(
+    env: &Env,
+    addr: &Address,
+    deposit: &RegistrationDepositConfig,
+) {
+    let key = DataKey::RegistrationDeposit(addr.clone());
+    env.storage().persistent().set(&key, deposit);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_registration_deposit(env: &Env, addr: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::RegistrationDeposit(addr.clone()));
+}
+
+/// Replaces `old` with `new` in the registration index, so `list_providers`
+/// returns the current owner after a transfer.
+pub(crate) fn replace_provider_at(env: &Env, old: &Address, new: &Address) {
+    let total = read_provider_count(env);
+    for index in 0..total {
+        if read_provider_at(env, index).as_ref() == Some(old) {
+            write_provider_at(env, index, new);
+            return;
+        }
+    }
+}
+
+/// Replaces `old` with `new` in a country index, so `providers_in` returns
+/// the current owner after a transfer.
+pub(crate) fn replace_country_at(env: &Env, country: &String, old: &Address, new: &Address) {
+    let total = read_country_count(env, country);
+    for index in 0..total {
+        if read_country_at(env, country, index).as_ref() == Some(old) {
+            write_country_at(env, country, index, new);
+            return;
+        }
+    }
 }

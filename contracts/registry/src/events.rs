@@ -189,3 +189,29 @@ pub struct VerifierRemoved {
     #[topic]
     pub verifier: Address,
 }
+
+/// A clinic's current owner nominated a new address to own the provider
+/// record and all its services. Nothing moves until the nominee signs
+/// `accept_owner`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnerProposed {
+    /// The current owner, who must sign `propose_owner`.
+    #[topic]
+    pub owner: Address,
+    /// The nominated address, which must sign `accept_owner`.
+    pub new_owner: Address,
+}
+
+/// The nominee accepted: the provider record, its services, its capacity and
+/// its verification data now live under `new_owner`. `owner` keeps resolving
+/// to `new_owner` through the permanent provider alias.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnerChanged {
+    /// The previous owner address.
+    #[topic]
+    pub owner: Address,
+    /// The address that now owns the provider.
+    pub new_owner: Address,
+}

@@ -104,6 +104,9 @@ pub struct ServiceItem {
 | `initialize` | `admin: Address` | `()` | once | `AlreadyInitialized` |
 | `register_provider` | `owner, name, country` | `()` | `owner` | `EmptyName`, `InvalidCountry`, `ProviderExists` |
 | `set_provider_status` | `caller, provider_addr, status` | `()` | `caller` | `NotAuthorized`, `ProviderNotFound` |
+| `propose_owner` | `owner, new_owner` | `()` | `owner` | `ProviderNotFound`, `InvalidNewOwner`, `ProviderExists`, `InvalidTransition` |
+| `accept_owner` | `new_owner` | `()` | `new_owner` | `NoPendingOwner`, `ProviderExists`, `InvalidTransition` |
+| `resolve_provider` | `addr` | `Address` | view | — |
 | `upsert_service` | `provider_addr, code, label, price` | `()` | `provider_addr` | `InvalidPrice`, `EmptyName`, `ProviderNotActive`, `PriceIncreaseNeedsNotice` |
 | `schedule_service_price` | `provider_addr, code, price, effective_at` | `()` | `provider_addr` | `InvalidPrice`, `ProviderNotActive`, `ServiceNotFound`, `PriceNoticeTooShort` |
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
@@ -214,6 +217,30 @@ Every change carries a `reason_code: u32` — stored on the provider as its last
 
 **Retirement** is the one status the admin cannot assign. A clinic that closes calls `retire(owner, reason_code)` — its own signature only — which sets the terminal `Retired` status. A retired clinic is not an active provider, so `voucher` refuses to fund it any new vouchers; vouchers already funded against it refund as they always could (immediately, before expiry), and a voucher claimed while the clinic was active still attests and settles as care delivered. Nothing can move a retired clinic back — not the admin, not the owner — so the way back is to register again; retiring an already-retired clinic is refused with `InvalidTransition`.
 
+**Ownership transfer** moves a clinic to a new address without touching its verification. The current owner calls `propose_owner(owner, new_owner)`; the nominee then calls `accept_owner(new_owner)` and signs for it. Nothing moves on the proposal: a nomination to a different address replaces the pending one, and only the latest nominee can complete it. `accept_owner` refuses an address that already has a provider or was itself a provider that has since been transferred (`ProviderExists`), and refuses a retired clinic (`InvalidTransition`).
+
+On acceptance the registry moves the provider record, every service entry, the capacity, the registration deposit (if one is held), and the country index entry from the old address to the new one, then deletes the old entries. `status`, `registered_at`, `reason_code`, `category` and `verification_evidence` move with the record, so a verified clinic stays verified; nothing is re-checked. An owner-to-be must register from scratch only if the new address was never associated with the clinic.
+
+```text
+propose_owner(old, new)     accept_owner(new)
+        │                          │
+        ▼                          ▼
+  pending_owner[old] = new   provider[new]  = provider[old] (owner = new)
+  pending_owner_of[new] = old services[new] = services[old]
+                             capacity[new] = capacity[old]
+                             provider[old] removed, services[old] removed
+                             alias[old] = new   ← permanent
+```
+
+The alias is the compatibility guarantee. `resolve_provider(addr)` returns `addr` when it is a current provider or was never a provider, and follows aliases otherwise, so an old address keeps resolving to whoever owns the clinic now. Chains are followed, so after two transfers the original address resolves to the latest owner. The voucher contract calls it before claiming, declining, releasing, responding and paying out, and stores the resolved owner when a voucher is funded through an old address. The practical consequences:
+
+- The **new owner** can claim, decline, release and respond for vouchers funded before the transfer, and settlement pays the new address. Vouchers funded to the old address after the transfer record the new owner immediately.
+- The **old owner** cannot. Claims compare the caller against the resolved owner, not the stored address, so handing over the clinic hands over its open vouchers too. This is deliberate: the clinic's staff and its address change together.
+- Receipts minted after a transfer name the new owner, since the receipt records who was paid.
+- **Capacity and escrow-cap accounting stay per stored address.** A voucher funded before the transfer keeps counting against the old address's exposure, because that is where its escrow was recorded; vouchers funded afterwards count against the new address. The two totals are not merged, so a clinic that transfers while it has open vouchers can hold up to twice its configured cap until those vouchers settle or refund. Alias chains are followed up to `MAX_ALIAS_HOPS` (8) links, far more transfers than a clinic needs.
+
+There is no admin-forced transfer: only the current owner can propose and only the nominee can accept. Losing the owner key is handled like any other lost key — the admin can suspend or retire the provider, but cannot move it.
+
 ### Authorisation matrix
 
 Every public function, with the exact signer it demands — no signature that is missing, and none that is extra. The table is rendered from the `AUTH_MATRIX` list in `contracts/registry/src/test.rs`; `authorisation_matrix_matches_every_public_function` calls each row and asserts `env.auths()` holds precisely that address, and `authorisation_table_in_the_docs_matches_the_matrix` fails if this table and that list disagree.
@@ -229,6 +256,9 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_verification_evidence` | `admin` |
 | `update_provider_category` | `provider_addr` |
 | `retire` | `owner` |
+| `propose_owner` | `owner` |
+| `accept_owner` | `new_owner` |
+| `resolve_provider` | none (view) |
 | `upsert_service` | `provider_addr` |
 | `remove_service` | `provider_addr` |
 | `schedule_service_price` | `provider_addr` |
@@ -325,6 +355,8 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `dispute_upheld_recorded` | `attester` | `voucher_id`, `disputes_upheld` |
 | `verifier_added` | `verifier` | — |
 | `verifier_removed` | `verifier` | — |
+| `owner_proposed` | `owner` | `new_owner` |
+| `owner_changed` | `owner` | `new_owner` |
 
 `admin_proposed` and `admin_changed` are defined once in `sci-common` and emitted by every contract that uses the two-step admin handover. See the [shared events](#shared-events-sci-common) table below.
 
@@ -363,6 +395,10 @@ pub struct Voucher {
     pub attester: Option<Address>,     // set by `attest`, paid at settlement
     pub updated_ledger: u32,           // ledger of the last write, 0 if pre-field
     pub response_code: u32,            // clinic's dispute response; 0 = none
+    pub outcome_code: u32,             // attester's outcome; 0 = unspecified
+    pub co_funder: Option<Address>,    // second funder, set while Funded
+    pub co_funder_share: i128,         // the co-funder's part of `amount`
+    pub fee_bps: u32,                  // fee snapshotted at funding; UNKNOWN_FEE_BPS if pre-field
 }
 
 pub struct Config {
@@ -375,6 +411,13 @@ pub struct Config {
     pub fee_bps: u32,
     pub attester_share_bps: u32,       // part of fee_bps, never more
     pub fee_account: Address,
+}
+
+pub struct PendingConfig {
+    pub fee_bps: u32,
+    pub dispute_window: u64,
+    pub fee_account: Address,
+    pub effective_at: u64,            // earliest `apply_config` time
 }
 
 pub struct VoucherOptions {                       // create_voucher_with_options
@@ -398,6 +441,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `create_voucher` | `funder, beneficiary_ref, provider, service_code, amount, expires_at` | `u64` | `funder` |
 | `create_voucher_with_options` | `funder, beneficiary_ref, provider, service_code, amount, expires_at, options: VoucherOptions` | `u64` | `funder` |
 | `create_voucher_at_price` | `funder, beneficiary_ref, provider, service_code, amount, expires_at, expected_price` | `u64` | `funder` |
+| `add_co_funder` | `co_funder, voucher_id, amount` | `()` | `co_funder` |
 | `reduce_amount` | `funder, voucher_id, new_amount` | `()` | `funder` |
 | `redirect` | `funder, voucher_id, new_provider` | `()` | `funder` |
 | `reassign` | `funder, voucher_id, new_ref` | `()` | `funder` |
@@ -409,7 +453,9 @@ pub struct Exposure {            // a clinic's open vouchers
 | `respond_to_dispute` | `provider, voucher_id, response_code` | `()` | `provider` |
 | `release_claim` | `provider, voucher_id` | `()` | `provider` |
 | `settle` | `voucher_id` | `()` | **none** |
+| `settle_batch` | `voucher_ids: Vec<u64>` | `Vec<u64>` | **none** |
 | `refund` | `voucher_id` | `()` | **none** |
+| `cancel` | `funder, voucher_id` | `()` | `funder` |
 | `resolve_dispute` | `admin, voucher_id, refund_funder: bool` | `()` | `admin` |
 | `resolve_split` | `admin, voucher_id, to_provider: i128` | `()` | `admin` |
 | `set_attestation_cap` | `admin, cap: u32` | `()` | `admin` |
@@ -421,6 +467,8 @@ pub struct Exposure {            // a clinic's open vouchers
 | `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
+| `propose_config` | `admin, fee_bps, dispute_window, fee_account` | `()` | `admin` |
+| `apply_config` | `admin` | `()` | `admin` |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
 | `accept_admin` | `new_admin` | `()` | `new_admin` |
 | `get_voucher` | `voucher_id` | `Voucher` | view |
@@ -437,6 +485,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `attestations_left` | `attester` | `u32` | view |
 | `get_pending_admin` | — | `Option<Address>` | view |
 | `get_pending_max_amount` | — | `Option<(i128, u64)>` | view |
+| `get_pending_config` | — | `Option<PendingConfig>` | view |
 | `get_config` | — | `Config` | view |
 | `next_voucher_id` | — | `u64` | view |
 | `quote` | `amount` | `(i128, i128)` | view |
@@ -445,9 +494,11 @@ pub struct Exposure {            // a clinic's open vouchers
 
 `max_amount` is the positive maximum amount for one voucher in the settlement token's smallest unit. The deployment default is 1,000,000,000 stroops (100 USDC at seven decimals). `create_voucher` accepts the cap itself and rejects larger amounts (`AmountExceedsMax`, #37). To change it, an admin calls `schedule_max_amount` with an `effective_at` at least 24 hours in the future; scheduling another value replaces the pending change and restarts the notice period. `activate_max_amount` is permissionless but succeeds only at or after that time. Until activation, the existing cap remains active. `get_pending_max_amount` returns the scheduled `(amount, effective_at)`, or `None`.
 
-`fee_bps` is capped at 1000 (10%) at initialisation. `attester_share_bps` is the part of the voucher amount paid to the attester who confirmed delivery, and must be **no greater than `fee_bps`** (`InvalidAttesterShare`, #21). It is carved out of the fee, so the clinic's net is unchanged and the payouts sum exactly to the voucher amount. Zero keeps the pre-attester-share behaviour: the fee account receives the whole fee.
+`fee_bps` is capped at 1000 (10%). `attester_share_bps` is the part of the voucher amount paid to the attester who confirmed delivery, and must be **no greater than `fee_bps`** (`InvalidAttesterShare`, #21). It is carved out of the fee, so the clinic's net is unchanged and the payouts sum exactly to the voucher amount. Zero keeps the pre-attester-share behaviour: the fee account receives the whole fee.
 
-`settle` and `refund` take no authorisation deliberately: a clinic that has delivered attested care must never depend on the funder or an operator to be paid. [Running a settlement keeper](keepers.md) explains how to call them for everyone.
+**The fee is set when a voucher is funded.** `Voucher.fee_bps` copies `Config.fee_bps` at `create_voucher`, and `settle` uses that stored value, so a later configuration change cannot alter the terms a funder was quoted. `quote` still reads the live configuration, because it prices new vouchers. Changing the fee, the default dispute window or the fee account is a two-step, delayed operation: `propose_config` announces it and `apply_config` activates it after `CONFIG_CHANGE_DELAY_SECS` (72 hours). The proposal and the activation each emit an event, so the change is visible to funders before it can affect them. Existing vouchers keep their snapshotted fee either way; see [Economics](../protocol/economics.md#fee-snapshots-and-delayed-configuration). A voucher written before the field existed decodes with `UNKNOWN_FEE_BPS` and settles at the fee in force at settlement, exactly as it did before.
+
+`settle` and `refund` take no authorisation deliberately: a clinic that has delivered attested care must never depend on the funder or an operator to be paid. `settle_batch` is permissionless for the same reason and settles up to `MAX_SETTLE_BATCH` eligible vouchers in one call. [Running a settlement keeper](keepers.md) explains how to call them for everyone.
 
 **Dispute bond.** `set_dispute_bond_bps(admin, bps)` makes a funder post a refundable bond with `dispute`: `bps` of the voucher amount, rounded down. It is `0` (off) by default and at most `MAX_DISPUTE_BOND_BPS` (1,000, or 10%); more fails with `InvalidDisputeBond`. `get_dispute_bond(voucher_id)` is the bond held now, and `escrow_summary` counts it as open escrow. Who gets it back is in [economics](../protocol/economics.md#the-dispute-bond).
 
@@ -472,7 +523,9 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `dispute` | `funder` |
 | `respond_to_dispute` | `provider` |
 | `settle` | none (permissionless) |
+| `settle_batch` | none (permissionless) |
 | `refund` | none (permissionless) |
+| `cancel` | `funder` |
 | `resolve_dispute` | `admin` |
 | `resolve_split` | `admin` |
 | `set_attestation_cap` | `admin` |
@@ -485,7 +538,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_presence_threshold` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
-| `get_pending_max_amount` | none (view) |
+| `propose_config` | `admin` |
+| `apply_config` | `admin` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `get_dispute_window_bounds` | none (view) |
@@ -498,6 +552,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_attestation_cap` | none (view) |
 | `attestations_left` | none (view) |
 | `get_pending_admin` | none (view) |
+| `get_pending_max_amount` | none (view) |
+| `get_pending_config` | none (view) |
 | `refundable_at` | none (view) |
 | `get_voucher` | none (view) |
 | `statuses` | none (view) |
@@ -550,6 +606,12 @@ rejects the voucher's own provider even if it holds that role.
 **`dispute`** — caller is the funder; status is `Claimed`, or `Attested` and before the deadline.
 
 **`settle`** — status is `Attested`; now ≥ `dispute_deadline`; the contract still holds the voucher's amount (`EscrowShortfall` if the token issuer clawed escrow back); the token accepts the transfers (`TokenTransferFailed` if the issuer froze the escrow, the clinic or the attester). Pays the clinic `amount - fee`, the attester its share (`amount * attester_share_bps / 10_000`), and the fee account the remaining fee, then mints a receipt. The three payouts sum to `amount` exactly. If no attester is recorded — a dispute resolved for the provider without an attestation — the fee account receives the whole fee.
+
+**`settle_batch`** — permissionless, and each id goes through the same eligibility check as `settle`. Unknown, already settled or refunded, still-claimed, and still-inside-the-window vouchers are skipped; the call returns only the ids it settled, in the order given. Each settlement keeps its own receipt and `voucher_settled` event, and transfers are not grouped across vouchers. More than `MAX_SETTLE_BATCH` (10) ids fail the whole call with `BatchTooLarge`. The limit is measured, not guessed: a full batch of ten settles at about 20.3M instructions, 45 ledger reads and 40 writes in the test environment, well inside the network's 100M instruction, 400-entry and 200-write caps; `a_batch_at_the_limit_settles_and_measures_resources` asserts those numbers.
+
+**`cancel`** — caller is the voucher's funder (`NotAuthorized`); status is `Funded` (`InvalidStatus`). Returns the full amount to the funder through the same path as `refund` — no fee, escrow total and clinic exposure adjusted, TTL extended — and leaves the voucher `Refunded`. It is refused once the clinic has claimed the voucher, because a claim means care may already have happened; `decline`, `release_claim` and `refund` cover those cases. Cancelling twice is refused by the same status check. Emits `voucher_refunded` and then `voucher_cancelled` (topic `funder`; data `voucher_id`, `amount`), so an indexer that only understands refunds still sees the voucher close.
+
+**`propose_config` / `apply_config`** — only the admin may propose or apply. A proposal carries a new `fee_bps`, `dispute_window` and `fee_account` and becomes usable only after `CONFIG_CHANGE_DELAY_SECS` (72 hours). The fee must be at most 1000 bps (`InvalidFee`) and at least `attester_share_bps` (`InvalidAttesterShare`); the dispute window must lie within `get_dispute_window_bounds()` (`InvalidDisputeWindow`). Proposing again replaces the pending change and restarts the delay. Applying before `effective_at` fails with `ConfigChangeNotReady`, and applying with nothing pending fails with `NoPendingConfig`. The token, registry, receipt book, maximum amount, attester share and admin are not part of a configuration change.
 
 **`refund`** — status is `Funded` and either now ≥ `expires_at` or the provider is no longer active in the registry (so a suspended clinic's voucher is refundable immediately, before expiry), status is `Claimed` and now ≥ `expires_at + CLAIM_GRACE_SECS` (7 days), or status is `Disputed` and now ≥ `disputed_at + DISPUTE_RESOLUTION_SECS` (30 days). Suspension does not shorten the claim grace: care may already have been given. A stale dispute returns the full amount to the funder; no fee is taken. `refundable_at` returns the exact time, which is the current ledger time when a funded voucher's provider is inactive. It has the same `EscrowShortfall` and `TokenTransferFailed` checks as `settle`, and so do `resolve_dispute`, `resolve_split` and the refund in `reduce_amount`, which pay through the same paths. Either error reverts the whole call, so the voucher keeps its status; see [the settlement token's issuer](../protocol/trust.md#the-settlement-tokens-issuer).
 
@@ -632,6 +694,9 @@ rejects the voucher's own provider even if it holds that role.
 | `dispute_responded` | `provider` | `voucher_id`, `response_code` |
 | `voucher_settled` | `provider` | `voucher_id`, `net`, `fee`, `service_code`, `amount`, `attester_share` |
 | `voucher_refunded` | `funder` | `voucher_id`, `amount`, `service_code` |
+| `voucher_cancelled` | `funder` | `voucher_id`, `amount` |
+| `voucher_co_funded` | `co_funder` | `voucher_id`, `amount`, `total_amount` |
+| `co_funder_refunded` | `co_funder` | `voucher_id`, `amount` |
 | `voucher_amount_reduced` | `funder` | `voucher_id`, `service_code`, `previous_amount`, `amount`, `refunded` |
 | `voucher_redirected` | `funder`, `new_provider` | `voucher_id`, `previous_provider`, `service_code` |
 | `voucher_reassigned` | `funder` | `voucher_id`, `old_ref`, `new_ref` |
@@ -639,6 +704,8 @@ rejects the voucher's own provider even if it holds that role.
 | `attestation_cap_changed` | `admin` | `cap` |
 | `dispute_window_bounds_changed` | `admin` | `min`, `max` |
 | `escrow_cap_changed` | `admin` | `max` |
+| `config_proposed` | `admin` | `fee_bps`, `dispute_window`, `fee_account`, `effective_at` |
+| `config_changed` | `admin` | `fee_bps`, `dispute_window`, `fee_account` |
 | `claim_released` | `provider` | `voucher_id` |
 | `dispute_bond_changed` | `admin` | `bps` |
 | `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |

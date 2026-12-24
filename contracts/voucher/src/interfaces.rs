@@ -16,6 +16,10 @@ pub trait RegistryInterface {
     fn get_service_price(env: Env, provider_addr: Address, code: u32) -> i128;
     fn is_service_available(env: Env, provider_addr: Address, code: u32) -> bool;
     fn get_capacity(env: Env, provider_addr: Address) -> u32;
+    /// The clinic that owns a provider today, following the registry's
+    /// ownership aliases. Vouchers funded before a clinic changed owner store
+    /// the old address and resolve it through this call before paying it.
+    fn resolve_provider(env: Env, addr: Address) -> Address;
     fn record_attestation(env: Env, voucher: Address, attester: Address, voucher_id: u64);
     fn record_dispute_upheld(env: Env, voucher: Address, attester: Address, voucher_id: u64);
 }

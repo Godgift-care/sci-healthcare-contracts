@@ -80,6 +80,18 @@ pub struct Voucher {
     /// `funder`; on settlement the clinic is paid against the combined
     /// `amount` as always.
     pub co_funder_share: i128,
+    /// Protocol fee in basis points, snapshotted from `Config.fee_bps` when
+    /// this voucher was funded.
+    ///
+    /// Settlement uses this stored value, not the current global `fee_bps`,
+    /// so a later configuration change cannot alter the terms a funder was
+    /// quoted. `quote` still uses the current configuration because it prices
+    /// new vouchers.
+    ///
+    /// A voucher written before this field existed decodes with
+    /// `UNKNOWN_FEE_BPS` and settles at the fee in force at settlement time,
+    /// exactly as it did before the snapshot existed.
+    pub fee_bps: u32,
 }
 
 /// Optional terms a funder can attach to a voucher with
@@ -125,6 +137,27 @@ pub struct Config {
     pub fee_account: Address,
 }
 
+/// A fee and dispute-window change the admin has proposed, waiting out the
+/// delay before `apply_config` can activate it.
+///
+/// Only `fee_bps`, `dispute_window` and `fee_account` can change; the token,
+/// registry, receipt book, maximum amount, attester share and admin are not
+/// part of a configuration proposal.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingConfig {
+    pub fee_bps: u32,
+    pub dispute_window: u64,
+    pub fee_account: Address,
+    /// Earliest ledger time at which `apply_config` may activate this change.
+    pub effective_at: u64,
+}
+
+/// `Voucher.fee_bps` value used by vouchers written before the fee was
+/// snapshotted. Such a voucher settles at the current `Config.fee_bps`, which
+/// is exactly the pre-snapshot behaviour.
+pub const UNKNOWN_FEE_BPS: u32 = u32::MAX;
+
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
@@ -161,6 +194,8 @@ pub enum DataKey {
     PresenceThreshold,
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// A proposed fee and dispute-window change awaiting `apply_config`.
+    PendingConfig,
     /// Bond a funder posts to dispute, in basis points of the voucher
     /// amount. Unset or 0 means disputing is free.
     DisputeBondBps,
@@ -290,6 +325,12 @@ pub enum VoucherError {
     InvalidDisputeBond = 53,
     /// An expiry warning interval was zero.
     InvalidExpiryWarningInterval = 54,
+    /// `apply_config` ran with no configuration change proposed.
+    NoPendingConfig = 55,
+    /// A proposed configuration change has not reached its effective time.
+    ConfigChangeNotReady = 56,
+    /// `settle_batch` was given more vouchers than `MAX_SETTLE_BATCH`.
+    BatchTooLarge = 57,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

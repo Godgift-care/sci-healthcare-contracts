@@ -139,6 +139,8 @@ admin or provider calls.
 | `service_availability_changed` | `provider: Address`, `code: u32` | `available: bool` | `set_service_available` |
 | `attester_added` | `attester: Address` | — (empty map) | `add_attester` |
 | `attester_removed` | `attester: Address` | — (empty map) | `remove_attester` |
+| `owner_proposed` | `owner: Address` | `new_owner: Address` | `propose_owner` |
+| `owner_changed` | `owner: Address` (the previous owner) | `new_owner: Address` | `accept_owner` |
 | `voucher_contract_set` | `admin: Address` | `voucher: Address` | `set_voucher_contract` |
 | `attestation_recorded` | `attester: Address` | `voucher_id: u64`, `attestations: u32` (new total) | the voucher contract's `attest` |
 | `dispute_upheld_recorded` | `attester: Address` | `voucher_id: u64`, `disputes_upheld: u32` (new total) | `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |
@@ -147,6 +149,7 @@ admin or provider calls.
 
 Notes:
 
+- `owner_proposed` is a pending state only. The provider record and its services move when the nominee calls `accept_owner`; `owner_changed` is the event to trust. The previous owner address keeps resolving to the new one through `resolve_provider`.
 - `service_upserted` publishes the price that was written. A raise cannot be
   applied here; it is scheduled and later appears as
   `service_price_scheduled`, then takes effect on reads at `effective_at`.
@@ -165,7 +168,9 @@ Notes:
 | `voucher_attested` | `attester: Address` | `voucher_id: u64`, `attested_at: u64`, `dispute_deadline: u64`, `service_code: u32`, `amount: i128`, `remaining_today: u32` | `attest` |
 | `voucher_disputed` | `funder: Address` | `voucher_id: u64`, `reason_code: u32`, `service_code: u32`, `amount: i128` | `dispute` |
 | `voucher_settled` | `provider: Address` | `voucher_id: u64`, `net: i128`, `fee: i128`, `service_code: u32`, `amount: i128`, `attester_share: i128` | `settle`, `resolve_dispute` (provider wins), `resolve_split` with `to_provider > 0` |
-| `voucher_refunded` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `service_code: u32` | `refund`, `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |
+| `voucher_refunded` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `service_code: u32` | `refund`, `cancel`, `decline`, `release_claim`, `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |
+| `voucher_cancelled` | `funder: Address` | `voucher_id: u64`, `amount: i128` | `cancel` |
+| `co_funder_refunded` | `co_funder: Address` | `voucher_id: u64`, `amount: i128` | `refund` (and the other refund paths) when the voucher has a co-funder |
 | `voucher_amount_reduced` | `funder: Address` | `voucher_id: u64`, `service_code: u32`, `previous_amount: i128`, `amount: i128`, `refunded: i128` | `reduce_amount` |
 | `dispute_resolved` | `admin: Address` | `voucher_id: u64`, `refunded_funder: bool`, `to_provider: i128`, `fee: i128`, `to_funder: i128` | `resolve_dispute`, `resolve_split` |
 | `claim_released` | `provider: Address` | `voucher_id: u64` | `release_claim` |
@@ -174,6 +179,8 @@ Notes:
 | `dispute_bond_released` | `funder: Address`, `provider: Address` | `voucher_id: u64`, `returned: i128`, `forfeited: i128` | `resolve_dispute`, `resolve_split`, `refund`, when a bond was posted |
 | `voucher_expiring_soon` | `funder: Address` | `voucher_id: u64`, `provider: Address`, `service_code: u32`, `amount: i128`, `expires_at: u64`, `interval_secs: u64`, `now: u64` | `check_voucher_expiry` |
 | `attestation_cap_changed` | `admin: Address` | `cap: u32` | `set_attestation_cap` |
+| `config_proposed` | `admin: Address` | `fee_bps: u32`, `dispute_window: u64`, `fee_account: Address`, `effective_at: u64` | `propose_config` |
+| `config_changed` | `admin: Address` | `fee_bps: u32`, `dispute_window: u64`, `fee_account: Address` | `apply_config` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
 
@@ -191,6 +198,13 @@ Notes:
 - `voucher_created` and `voucher_claimed`/`voucher_attested`/`voucher_disputed`/
   `voucher_settled`/`voucher_refunded` all carry `service_code` and `amount`, so
   a lifecycle feed does not need a storage read per voucher.
+- `voucher_cancelled` follows the `voucher_refunded` event for the same cancellation,
+  so an indexer that only understands refunds still closes the voucher. Treat
+  `voucher_cancelled` as the reason and `voucher_refunded` as the money movement.
+- `config_proposed` is a pending announcement only. Nothing changes until
+  `apply_config` emits `config_changed`; `get_pending_config` reads the proposal
+  and its `effective_at`. Vouchers already funded keep the `fee_bps` they
+  snapshotted at funding.
 - `voucher_settled.attester_share` is the part of `fee` paid to the attester;
   the fee account receives `fee - attester_share`. The attester share is carved
   out of the fee, so `net + fee == amount` still holds.

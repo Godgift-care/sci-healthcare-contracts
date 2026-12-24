@@ -188,13 +188,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_dispute_bond_bps",
+              "function_name": "set_dispute_window_bounds",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "u32": 500
+                  "u64": "60"
+                },
+                {
+                  "u64": "3600"
                 }
               ]
             }
@@ -784,6 +787,37 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "ServiceCodes"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u32": 101
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "StatusCount"
                   },
                   {
@@ -980,12 +1014,19 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "DisputeBondBps"
+                            "symbol": "DisputeWindowBounds"
                           }
                         ]
                       },
                       "val": {
-                        "u32": 500
+                        "vec": [
+                          {
+                            "u64": "60"
+                          },
+                          {
+                            "u64": "3600"
+                          }
+                        ]
                       }
                     }
                   ]
@@ -1254,7 +1295,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "dispute_bond_changed"
+                "symbol": "dispute_window_bounds_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1264,10 +1305,18 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "bps"
+                    "symbol": "max"
                   },
                   "val": {
-                    "u32": 500
+                    "u64": "3600"
+                  }
+                },
+                {
+                  "key": {
+                    "symbol": "min"
+                  },
+                  "val": {
+                    "u64": "60"
                   }
                 }
               ]

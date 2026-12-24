@@ -27,11 +27,11 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
-    CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
-    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
-    VerificationExpiringSoon, VerificationExpirySet, VerifierAdded, VerifierRemoved,
-    VoucherContractSet,
+    CapacityChanged, DisputeUpheldRecorded, Initialized, OwnerChanged, OwnerProposed,
+    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
     AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
@@ -39,10 +39,17 @@ pub use types::{
 };
 
 use storage::{
-    extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
-    read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
-    read_verifier, remove_service as storage_remove_service, write_admin, write_attester,
-    write_capacity, write_expiry_warning_window, write_provider, write_service, write_verifier,
+    add_service_code, extend_instance, has_admin, has_provider, has_provider_alias,
+    list_providers_by_country, read_admin, read_attester, read_capacity,
+    read_expiry_warning_window, read_pending_admin, read_pending_owner, read_pending_owner_of,
+    read_provider, read_provider_resolved, read_registration_deposit, read_service,
+    read_service_codes, read_service_resolved, read_verifier, remove_capacity,
+    remove_pending_owner, remove_pending_owner_of, remove_provider, remove_registration_deposit,
+    remove_service as storage_remove_service, remove_service_code, remove_service_codes,
+    replace_country_at, replace_provider_at, resolve_provider_alias, write_admin, write_attester,
+    write_capacity, write_expiry_warning_window, write_pending_owner, write_pending_owner_of,
+    write_provider, write_provider_alias, write_registration_deposit, write_service,
+    write_service_codes, write_verifier,
 };
 
 /// Least notice a clinic must give before a scheduled price takes effect.
@@ -154,7 +161,7 @@ impl Registry {
         if country_bytes.len() != 2 || !country_bytes.iter().all(|byte| byte.is_ascii_uppercase()) {
             return Err(RegistryError::InvalidCountry);
         }
-        if has_provider(&env, &owner) {
+        if has_provider(&env, &owner) || has_provider_alias(&env, &owner) {
             return Err(RegistryError::ProviderExists);
         }
 
@@ -294,6 +301,130 @@ impl Registry {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Nominates a new owner address for a provider. The current owner signs.
+    ///
+    /// Nothing moves until the nominee signs `accept_owner`: a typo cannot
+    /// hand a clinic's destinations to an address nobody controls. Proposing
+    /// again replaces the earlier nominee, which also cancels the earlier
+    /// nomination so that nominee can no longer accept.
+    ///
+    /// `new_owner` must not already own a provider, and must not be an address
+    /// that transferred a provider away earlier. A retired provider cannot be
+    /// transferred (`InvalidTransition`).
+    pub fn propose_owner(
+        env: Env,
+        owner: Address,
+        new_owner: Address,
+    ) -> Result<(), RegistryError> {
+        owner.require_auth();
+
+        let provider = read_provider(&env, &owner)?;
+        if provider.status == ProviderStatus::Retired {
+            return Err(RegistryError::InvalidTransition);
+        }
+        if new_owner == owner {
+            return Err(RegistryError::InvalidNewOwner);
+        }
+        if has_provider(&env, &new_owner) || has_provider_alias(&env, &new_owner) {
+            return Err(RegistryError::ProviderExists);
+        }
+
+        if let Some(previous) = read_pending_owner(&env, &owner) {
+            if previous != new_owner {
+                remove_pending_owner_of(&env, &previous);
+            }
+        }
+        write_pending_owner(&env, &owner, &new_owner);
+        write_pending_owner_of(&env, &new_owner, &owner);
+        extend_instance(&env);
+
+        OwnerProposed { owner, new_owner }.publish(&env);
+        Ok(())
+    }
+
+    /// The nominated address accepts ownership of a provider, signing for it.
+    ///
+    /// Moves the provider record and every associated service entry to
+    /// `new_owner`, keeps the verification status and other provider data, and
+    /// removes the old provider and service entries. An alias from the old
+    /// address to the new one is written so vouchers already funded to the old
+    /// owner keep resolving their clinic (see `resolve_provider`).
+    pub fn accept_owner(env: Env, new_owner: Address) -> Result<(), RegistryError> {
+        new_owner.require_auth();
+
+        let old_owner =
+            read_pending_owner_of(&env, &new_owner).ok_or(RegistryError::NoPendingOwner)?;
+        // The reverse entry alone is not enough: a later proposal to someone
+        // else removes it, and a stale entry must not complete a transfer.
+        if read_pending_owner(&env, &old_owner).as_ref() != Some(&new_owner) {
+            return Err(RegistryError::NoPendingOwner);
+        }
+        if has_provider(&env, &new_owner) || has_provider_alias(&env, &new_owner) {
+            return Err(RegistryError::ProviderExists);
+        }
+        let mut provider = read_provider(&env, &old_owner)?;
+        if provider.status == ProviderStatus::Retired {
+            return Err(RegistryError::InvalidTransition);
+        }
+
+        // Services: move each entry, then drop the old one. The code index is
+        // what makes this a complete move rather than a best-effort copy.
+        let codes = read_service_codes(&env, &old_owner);
+        for code in codes.iter() {
+            if let Ok(item) = read_service(&env, &old_owner, code) {
+                write_service(&env, &new_owner, code, &item);
+                storage_remove_service(&env, &old_owner, code);
+            }
+        }
+        if !codes.is_empty() {
+            write_service_codes(&env, &new_owner, &codes);
+            remove_service_codes(&env, &old_owner);
+        }
+
+        let capacity = read_capacity(&env, &old_owner);
+        if capacity > 0 {
+            write_capacity(&env, &new_owner, capacity);
+            remove_capacity(&env, &old_owner);
+        }
+        if let Some(deposit) = read_registration_deposit(&env, &old_owner) {
+            write_registration_deposit(&env, &new_owner, &deposit);
+            remove_registration_deposit(&env, &old_owner);
+        }
+
+        provider.owner = new_owner.clone();
+        write_provider(&env, &new_owner, &provider);
+        remove_provider(&env, &old_owner);
+
+        write_provider_alias(&env, &old_owner, &new_owner);
+        replace_provider_at(&env, &old_owner, &new_owner);
+        if provider.status == ProviderStatus::Active {
+            replace_country_at(&env, &provider.country, &old_owner, &new_owner);
+        }
+
+        remove_pending_owner(&env, &old_owner);
+        remove_pending_owner_of(&env, &new_owner);
+        extend_instance(&env);
+
+        OwnerChanged {
+            owner: old_owner,
+            new_owner,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The address that owns a provider today, following ownership aliases.
+    ///
+    /// Returns `addr` itself when it is a current owner or was never a
+    /// provider. Vouchers funded before an ownership transfer store the old
+    /// address; they resolve it through this view before paying or claiming.
+    pub fn resolve_provider(env: Env, addr: Address) -> Address {
+        if has_provider(&env, &addr) {
+            return addr;
+        }
+        resolve_provider_alias(&env, &addr)
     }
 
     /// Moves a provider between lifecycle states. Admin or verifier.
@@ -543,6 +674,12 @@ impl Registry {
         if provider.status == ProviderStatus::Retired {
             return Err(RegistryError::InvalidTransition);
         }
+        // A retired clinic has nothing left to transfer, so any outstanding
+        // ownership nomination is cleared rather than left to fail later.
+        if let Some(pending) = read_pending_owner(&env, &owner) {
+            remove_pending_owner_of(&env, &pending);
+            remove_pending_owner(&env, &owner);
+        }
         let prev_status = provider.status;
         if prev_status == ProviderStatus::Pending {
             Self::release_registration_deposit(&env, &owner, false)?;
@@ -615,6 +752,9 @@ impl Registry {
 
             Err(_) => {
                 Self::check_category(&env, code)?;
+                // Remember the code so `accept_owner` can move every service
+                // entry to a new owner without scanning storage.
+                add_service_code(&env, &provider_addr, code);
                 ServiceItem {
                     code,
                     label: label.clone(),
@@ -717,6 +857,7 @@ impl Registry {
         // Confirms the service exists before removing it.
         read_service(&env, &provider_addr, code)?;
         storage_remove_service(&env, &provider_addr, code);
+        remove_service_code(&env, &provider_addr, code);
         extend_instance(&env);
 
         ServiceRemoved {
@@ -1007,7 +1148,7 @@ impl Registry {
     }
 
     pub fn get_provider(env: Env, provider_addr: Address) -> Result<Provider, RegistryError> {
-        read_provider(&env, &provider_addr)
+        read_provider_resolved(&env, &provider_addr)
     }
 
     /// Providers in registration order, paged by `start` and `limit`.
@@ -1033,7 +1174,7 @@ impl Registry {
 
     /// The check `voucher` relies on before escrowing any funds.
     pub fn is_active_provider(env: Env, provider_addr: Address) -> bool {
-        match read_provider(&env, &provider_addr) {
+        match read_provider_resolved(&env, &provider_addr) {
             Ok(p) => p.status == ProviderStatus::Active,
             Err(_) => false,
         }
@@ -1046,7 +1187,7 @@ impl Registry {
     /// in one of its countries. Declared over primitives so the two
     /// contracts share no types.
     pub fn get_provider_country(env: Env, provider_addr: Address) -> String {
-        match read_provider(&env, &provider_addr) {
+        match read_provider_resolved(&env, &provider_addr) {
             Ok(p) => p.country,
             Err(_) => String::from_str(&env, ""),
         }
@@ -1057,7 +1198,7 @@ impl Registry {
         provider_addr: Address,
         code: u32,
     ) -> Result<ServiceItem, RegistryError> {
-        read_service(&env, &provider_addr, code)
+        read_service_resolved(&env, &provider_addr, code)
     }
 
     /// Returns the subset of `codes` that this provider actively bills for.
@@ -1067,7 +1208,7 @@ impl Registry {
     pub fn get_services(env: Env, provider_addr: Address, codes: Vec<u32>) -> Vec<ServiceItem> {
         let mut out = Vec::new(&env);
         for code in codes.iter() {
-            if let Ok(item) = read_service(&env, &provider_addr, code) {
+            if let Ok(item) = read_service_resolved(&env, &provider_addr, code) {
                 if item.active {
                     out.push_back(item);
                 }
@@ -1087,7 +1228,7 @@ impl Registry {
     /// validate pricing over a cross-contract interface without having to
     /// redeclare this contract's types.
     pub fn get_service_price(env: Env, provider_addr: Address, code: u32) -> i128 {
-        match read_service(&env, &provider_addr, code) {
+        match read_service_resolved(&env, &provider_addr, code) {
             Ok(item) if item.active => item.price,
             _ => 0,
         }
@@ -1100,14 +1241,14 @@ impl Registry {
         provider_addr: Address,
         code: u32,
     ) -> Result<(i128, u64), RegistryError> {
-        let item = read_service(&env, &provider_addr, code)?;
+        let item = read_service_resolved(&env, &provider_addr, code)?;
         Ok((item.pending_price, item.effective_at))
     }
 
     /// Whether the service is listed, active and not paused — the second
     /// check `voucher` makes before escrowing, after the price.
     pub fn is_service_available(env: Env, provider_addr: Address, code: u32) -> bool {
-        match read_service(&env, &provider_addr, code) {
+        match read_service_resolved(&env, &provider_addr, code) {
             Ok(item) => item.active && item.available,
             Err(_) => false,
         }

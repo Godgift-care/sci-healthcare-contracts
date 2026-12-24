@@ -163,6 +163,20 @@ pub enum DataKey {
     /// `check_verification_expiry` warns. Absent means
     /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
     ExpiryWarningWindow,
+    /// The address this provider's current owner nominated in `propose_owner`,
+    /// keyed by the current owner.
+    PendingOwner(Address),
+    /// Reverse of `PendingOwner`: the current owner that nominated this
+    /// address, keyed by the nominee. `accept_owner(new_owner)` looks up this
+    /// key because the nominee's signature is the only one it has.
+    PendingOwnerOf(Address),
+    /// Permanent old-address-to-new-address alias written when a provider
+    /// changes owner. Provider and service reads follow it so a voucher
+    /// funded to the old address still resolves the clinic that owns it now.
+    ProviderAlias(Address),
+    /// The service codes a provider currently lists, kept so `accept_owner`
+    /// can move every service entry to the new owner without a storage scan.
+    ServiceCodes(Address),
     /// The voucher contract allowed to record attester outcomes.
     VoucherContract,
     /// An attester's `AttesterStats`.
@@ -249,6 +263,11 @@ pub enum RegistryError {
     TokenAmountMismatch = 19,
     /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
+    /// `propose_owner` was called with the provider's own address as the
+    /// nominee, which would transfer nothing.
+    InvalidNewOwner = 21,
+    /// `accept_owner` ran with no nomination waiting for that address.
+    NoPendingOwner = 22,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,

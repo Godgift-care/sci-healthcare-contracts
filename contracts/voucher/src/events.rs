@@ -289,6 +289,49 @@ pub struct PresenceThresholdChanged {
     pub threshold: i128,
 }
 
+/// The funder cancelled a voucher before the clinic claimed it and was
+/// refunded the full amount, with no fee.
+///
+/// Emitted after the `VoucherRefunded` event that records the money movement,
+/// so an indexer that only understands refunds still sees the voucher close.
+/// `amount` is the whole voucher amount returned to the funder; with a
+/// co-funder, the `VoucherRefunded` and `CoFunderRefunded` pair carries the
+/// split.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherCancelled {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub amount: i128,
+}
+
+/// The admin proposed a fee, default dispute window and fee account, which
+/// becomes active only through `apply_config` after the delay.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigProposed {
+    #[topic]
+    pub admin: Address,
+    pub fee_bps: u32,
+    pub dispute_window: u64,
+    pub fee_account: Address,
+    /// Earliest ledger time at which `apply_config` may activate it.
+    pub effective_at: u64,
+}
+
+/// A proposed configuration change was activated. Vouchers already funded
+/// keep the fee they snapshotted; new vouchers use this one.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigChanged {
+    #[topic]
+    pub admin: Address,
+    pub fee_bps: u32,
+    pub dispute_window: u64,
+    pub fee_account: Address,
+}
+
 /// Fired by `check_voucher_expiry` once per configured interval before a
 /// live voucher expires, so the indexer can trigger a reminder.
 #[contractevent]

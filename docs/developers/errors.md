@@ -47,6 +47,8 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
 | 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 21 | `InvalidNewOwner` | `propose_owner` named the current owner as the new owner. | Nominate a different address. |
+| 22 | `NoPendingOwner` | `accept_owner` was called with no ownership nomination waiting. | Have the current owner call `propose_owner` first. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
@@ -109,6 +111,9 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
+| 55 | `NoPendingConfig` | `apply_config` was called with no fee or dispute-window proposal waiting. | Have the admin call `propose_config` first. |
+| 56 | `ConfigChangeNotReady` | A configuration proposal has not reached its effective time. | Wait `CONFIG_CHANGE_DELAY_SECS` (72 hours) from the proposal. |
+| 57 | `BatchTooLarge` | `settle_batch` was given more ids than `MAX_SETTLE_BATCH`. | Split the voucher ids into batches of at most ten. |
 
 ## receipt
 
