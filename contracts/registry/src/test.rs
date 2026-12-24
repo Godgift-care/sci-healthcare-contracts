@@ -3,15 +3,13 @@
 use std::string::ToString;
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype,
-    testutils::{Address as _, IssuerFlags, Ledger as _},
-    token::{self},
-    Address, BytesN, Env, String, Vec,
+    testutils::{Address as _, Ledger as _},
+    token, Address, BytesN, Env, String, Vec,
 };
 
 use crate::{
-    Provider, ProviderCategory, ProviderStatus, Registry, RegistryClient, RegistryError,
-    ServiceItem, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
+    ProviderCategory, ProviderStatus, Registry, RegistryClient, RegistryError, MAX_PRICE_JUMP,
+    MAX_PROVIDERS_PAGE, MIN_PRICE_NOTICE_SECS,
 };
 
 mod admin;
@@ -28,6 +26,35 @@ const REASON_VERIFIED: u32 = 1;
 /// A different code, so the event snapshot proves `reason_code` is what the
 /// caller passed rather than a constant. `3` is "complaint under review".
 const REASON_SUSPENDED_WHILE_TESTING: u32 = 3;
+/// A provider that is registered in `from` and awaiting activation.
+fn provider_in(f: &Fixture, from: ProviderStatus) -> Address {
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Pending Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    if from == ProviderStatus::Pending {
+        return provider;
+    }
+    f.client
+        .set_provider_status(&f.admin, &provider, &from, &REASON_VERIFIED);
+    provider
+}
+
+/// Asserts the transition `from → to` is one the contract allows.
+fn assert_allowed(from: ProviderStatus, to: ProviderStatus) {
+    assert!(ProviderStatus::is_transition_allowed(from, to));
+}
+/// Asserts the transition `from → to` is refused by the contract.
+fn assert_rejected(from: ProviderStatus, to: ProviderStatus) {
+    assert!(!ProviderStatus::is_transition_allowed(from, to));
+}
+/// Reason code for a clinic that retired itself, see the trust table.
+const REASON_CLOSED: u32 = 5;
+/// Reason code given when the registry voids a provider's record.
+const REASON_FRAUD: u32 = 6;
 
 struct Fixture {
     env: Env,
@@ -47,8 +74,37 @@ fn setup() -> Fixture {
     Fixture { env, client, admin }
 }
 
+/// A provider that is registered and suspended, used where a test needs an
+/// inactive but existing clinic.
+fn suspended_provider(f: &Fixture) -> Address {
+    let provider = Address::generate(&f.env);
+    f.client.register_provider(
+        &provider,
+        &String::from_str(&f.env, "Suspended Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.client.set_provider_status(
+        &f.admin,
+        &provider,
+        &ProviderStatus::Suspended,
+        &REASON_FRAUD,
+    );
+    provider
+}
+
 /// Registers `provider` and activates it, so a call that needs an active
 /// provider fails for authorisation reasons only.
+/// Sets the registration deposit to `amount` for `owner`.
+/// Sets the registration deposit to `amount` for `owner` (5 tests).
+fn configure_deposit(f: &Fixture, owner: &Address, amount: i128) {
+    let sac = f.env.register_stellar_asset_contract_v2(f.admin.clone());
+    let token_addr = sac.address();
+    token::StellarAssetClient::new(&f.env, &token_addr).mint(owner, &amount);
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &amount, &f.admin);
+}
+
 fn activate(f: &Fixture, provider: &Address) {
     f.client.register_provider(
         provider,
@@ -93,6 +149,50 @@ fn initialize_is_single_shot() {
     assert_eq!(err, RegistryError::AlreadyInitialized);
 }
 
+/// Suspends `provider` and returns it.
+#[allow(dead_code)]
+fn suspend(f: &Fixture, provider: &Address) -> Address {
+    f.client.set_provider_status(
+        &f.admin,
+        provider,
+        &ProviderStatus::Suspended,
+        &REASON_SUSPENDED_WHILE_TESTING,
+    );
+    provider.clone()
+}
+
+/// Attempts `set_provider_status` to `to` and unwraps the typed error.
+fn try_transition(f: &Fixture, provider: &Address, to: &ProviderStatus) -> RegistryError {
+    f.client
+        .try_set_provider_status(&f.admin, provider, to, &REASON_VERIFIED)
+        .err()
+        .unwrap()
+        .unwrap()
+}
+
+/// Attempts to reinstate `target` as `to` and unwraps the typed error.
+fn try_reinstate_as(
+    f: &Fixture,
+    from: &Address,
+    target: &Address,
+    to: &ProviderStatus,
+) -> RegistryError {
+    f.client
+        .try_set_provider_status(from, target, to, &REASON_VERIFIED)
+        .err()
+        .unwrap()
+        .unwrap()
+}
+
+/// Asserts `provider` is still `Suspended` after the operations that should
+/// not have changed it.
+fn assert_still_suspended(f: &Fixture, provider: &Address) {
+    assert_eq!(
+        f.client.get_provider(provider).status,
+        ProviderStatus::Suspended
+    );
+}
+
 /// Lists one service at `PRICE` at a provider and starts the clock at
 /// `START`, so schedules can be expressed relative to it.
 fn priced_service(f: &Fixture) -> Address {
@@ -116,7 +216,7 @@ fn scheduled_price_applies_at_the_effective_time() {
     let effective_at = START + MIN_PRICE_NOTICE_SECS;
 
     f.client
-        .schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &effective_at);
+        .schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &effective_at, &false);
 
     // Before: the current price stands and the upcoming one is visible.
     assert_eq!(f.client.get_service_price(&provider, &CONSULT), PRICE);
@@ -152,7 +252,7 @@ fn scheduled_price_needs_the_minimum_notice() {
     for effective_at in [START, START + MIN_PRICE_NOTICE_SECS - 1] {
         let err = f
             .client
-            .try_schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &effective_at)
+            .try_schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &effective_at, &false)
             .err()
             .unwrap()
             .unwrap();
@@ -169,10 +269,10 @@ fn rescheduling_replaces_the_earlier_schedule() {
     let second = START + 2 * MIN_PRICE_NOTICE_SECS;
 
     f.client
-        .schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &first);
+        .schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &first, &false);
     // Scheduling the current price is how a clinic calls a change off.
     f.client
-        .schedule_service_price(&provider, &CONSULT, &PRICE, &second);
+        .schedule_service_price(&provider, &CONSULT, &PRICE, &second, &false);
 
     f.env.ledger().with_mut(|li| li.timestamp = first);
     assert_eq!(f.client.get_service_price(&provider, &CONSULT), PRICE);
@@ -188,7 +288,7 @@ fn upsert_keeps_a_scheduled_price() {
     let provider = priced_service(&f);
     let effective_at = START + MIN_PRICE_NOTICE_SECS;
     f.client
-        .schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &effective_at);
+        .schedule_service_price(&provider, &CONSULT, &(PRICE * 2), &effective_at, &false);
 
     f.client.upsert_service(
         &provider,
@@ -211,7 +311,7 @@ fn schedule_rejects_bad_input() {
 
     let err = f
         .client
-        .try_schedule_service_price(&provider, &CONSULT, &0i128, &effective_at)
+        .try_schedule_service_price(&provider, &CONSULT, &0i128, &effective_at, &false)
         .err()
         .unwrap()
         .unwrap();
@@ -219,7 +319,7 @@ fn schedule_rejects_bad_input() {
 
     let err = f
         .client
-        .try_schedule_service_price(&provider, &999u32, &PRICE, &effective_at)
+        .try_schedule_service_price(&provider, &999u32, &PRICE, &effective_at, &false)
         .err()
         .unwrap()
         .unwrap();
@@ -233,11 +333,15 @@ fn schedule_rejects_bad_input() {
         .unwrap();
     assert_eq!(err, RegistryError::ServiceNotFound);
 
-    f.client
-        .set_provider_status(&f.admin, &provider, &ProviderStatus::Suspended);
+    f.client.set_provider_status(
+        &f.admin,
+        &provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
     let err = f
         .client
-        .try_schedule_service_price(&provider, &CONSULT, &PRICE, &effective_at)
+        .try_schedule_service_price(&provider, &CONSULT, &PRICE, &effective_at, &false)
         .err()
         .unwrap()
         .unwrap();
@@ -252,6 +356,7 @@ fn pending_provider_cannot_add_services() {
         &provider,
         &String::from_str(&f.env, "Unverified Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
 
     let err = f
@@ -278,8 +383,12 @@ fn suspended_provider_cannot_reprice() {
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
     );
-    f.client
-        .set_provider_status(&f.admin, &provider, &ProviderStatus::Suspended);
+    f.client.set_provider_status(
+        &f.admin,
+        &provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
 
     let err = f
         .client
@@ -454,16 +563,19 @@ fn list_providers_in_registration_order() {
         &a,
         &String::from_str(&f.env, "A Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
     f.client.register_provider(
         &b,
         &String::from_str(&f.env, "B Clinic"),
         &String::from_str(&f.env, "KE"),
+        &ProviderCategory::Clinic,
     );
     f.client.register_provider(
         &c,
         &String::from_str(&f.env, "C Clinic"),
         &String::from_str(&f.env, "GH"),
+        &ProviderCategory::Clinic,
     );
 
     let first = f.client.list_providers(&0u32, &2u32);
@@ -503,6 +615,7 @@ fn list_providers_start_beyond_end_is_empty() {
         &provider,
         &String::from_str(&f.env, "A Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
 
     assert_eq!(f.client.list_providers(&1u32, &10u32).len(), 0);
@@ -520,6 +633,7 @@ fn list_providers_limit_is_capped() {
             &provider,
             &String::from_str(&f.env, "Clinic"),
             &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
         );
     }
 
@@ -552,21 +666,24 @@ fn providers_in_tracks_active_status() {
         &a,
         &String::from_str(&f.env, "A Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
     f.client.register_provider(
         &b,
         &String::from_str(&f.env, "B Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
     f.client.register_provider(
         &c,
         &String::from_str(&f.env, "C Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
     f.client
-        .set_provider_status(&f.admin, &a, &ProviderStatus::Active);
+        .set_provider_status(&f.admin, &a, &ProviderStatus::Active, &REASON_VERIFIED);
     f.client
-        .set_provider_status(&f.admin, &b, &ProviderStatus::Active);
+        .set_provider_status(&f.admin, &b, &ProviderStatus::Active, &REASON_VERIFIED);
     // c stays Pending.
 
     let ng = f
@@ -578,7 +695,7 @@ fn providers_in_tracks_active_status() {
 
     // Suspending b removes it; only a remains.
     f.client
-        .set_provider_status(&f.admin, &b, &ProviderStatus::Suspended);
+        .set_provider_status(&f.admin, &b, &ProviderStatus::Suspended, &REASON_VERIFIED);
     let ng = f
         .client
         .providers_in(&String::from_str(&f.env, "NG"), &0u32, &10u32);
@@ -587,7 +704,7 @@ fn providers_in_tracks_active_status() {
 
     // Reactivating b re-adds it once.
     f.client
-        .set_provider_status(&f.admin, &b, &ProviderStatus::Active);
+        .set_provider_status(&f.admin, &b, &ProviderStatus::Active, &REASON_VERIFIED);
     let ng = f
         .client
         .providers_in(&String::from_str(&f.env, "NG"), &0u32, &10u32);
@@ -617,9 +734,14 @@ fn providers_in_pages() {
             &provider,
             &String::from_str(&f.env, "Clinic"),
             &String::from_str(&f.env, "NG"),
+            &ProviderCategory::Clinic,
         );
-        f.client
-            .set_provider_status(&f.admin, &provider, &ProviderStatus::Active);
+        f.client.set_provider_status(
+            &f.admin,
+            &provider,
+            &ProviderStatus::Active,
+            &REASON_VERIFIED,
+        );
         providers.push_back(provider);
     }
 
@@ -665,11 +787,13 @@ fn list_providers_extends_index_ttl() {
         &a,
         &String::from_str(&f.env, "A Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
     f.client.register_provider(
         &b,
         &String::from_str(&f.env, "B Clinic"),
         &String::from_str(&f.env, "KE"),
+        &ProviderCategory::Clinic,
     );
 
     // Jump far enough that the 90-day TTL would lapse on every entry.
@@ -775,16 +899,25 @@ fn verifier_can_change_provider_status_and_role_boundaries() {
         &provider,
         &String::from_str(&f.env, "Verifier Clinic"),
         &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
     );
 
     // Verifier activates provider
-    f.client
-        .set_provider_status(&verifier, &provider, &ProviderStatus::Active);
+    f.client.set_provider_status(
+        &verifier,
+        &provider,
+        &ProviderStatus::Active,
+        &REASON_VERIFIED,
+    );
     assert!(f.client.is_active_provider(&provider));
 
     // Verifier suspends provider
-    f.client
-        .set_provider_status(&verifier, &provider, &ProviderStatus::Suspended);
+    f.client.set_provider_status(
+        &verifier,
+        &provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
     assert!(!f.client.is_active_provider(&provider));
 
     // Verifier cannot add or remove attesters
@@ -833,7 +966,12 @@ fn verifier_can_change_provider_status_and_role_boundaries() {
     f.client.remove_verifier(&f.admin, &verifier);
     let err = f
         .client
-        .try_set_provider_status(&verifier, &provider, &ProviderStatus::Active)
+        .try_set_provider_status(
+            &verifier,
+            &provider,
+            &ProviderStatus::Active,
+            &REASON_VERIFIED,
+        )
         .err()
         .unwrap()
         .unwrap();
@@ -1391,6 +1529,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "is_attester" => {
             client.is_attester(&f.provider);
+        }
+        "list_attesters" => {
+            client.list_attesters(&0u32, &10u32);
         }
         "is_verifier" => {
             client.is_verifier(&f.provider);
@@ -2058,7 +2199,6 @@ fn capacity_changed_event_snapshot() {
     assert_eq!(field_u32(&e, "max_outstanding"), 12);
 }
 
-
 // ----- service categories -----
 
 #[test]
@@ -2182,9 +2322,6 @@ fn non_admin_cannot_manage_categories() {
     let f = setup();
     let stranger = Address::generate(&f.env);
     let label = String::from_str(&f.env, "Consultation");
-    assert!(f
-        .client
-        .try_add_category(&stranger, &1u32, &label)
-        .is_err());
+    assert!(f.client.try_add_category(&stranger, &1u32, &label).is_err());
     assert!(f.client.try_set_category_gate(&stranger, &true).is_err());
 }

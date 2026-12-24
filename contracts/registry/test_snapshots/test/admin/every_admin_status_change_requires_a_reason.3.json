@@ -20,7 +20,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "string": "Clinic"
+                  "string": "Pending Clinic"
                 },
                 {
                   "string": "NG"
@@ -175,7 +175,7 @@
                       "symbol": "name"
                     },
                     "val": {
-                      "string": "Clinic"
+                      "string": "Pending Clinic"
                     }
                   },
                   {
@@ -215,6 +215,22 @@
                       "symbol": "verification_evidence"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_expires_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_warned_for"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }

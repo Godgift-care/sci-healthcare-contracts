@@ -3,9 +3,17 @@
 //! Field names here are part of the protocol's public interface: the
 //! indexer decodes these by name. Renaming a field is a breaking change.
 
-pub use sci_common::AdminChanged;
-pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common::{AdminChanged, AdminProposed, Upgraded};
+
+/// Emitted when a provider releases a claim on a voucher, sending it back
+/// to `Funded` without paying for care that did not happen.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimReleased {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+}
 use soroban_sdk::{contractevent, Address, BytesN};
 
 #[contractevent]

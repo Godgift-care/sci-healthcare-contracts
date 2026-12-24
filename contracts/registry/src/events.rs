@@ -3,9 +3,10 @@
 //! Field names here are part of the protocol's public interface: the
 //! indexer decodes these by name. Renaming a field is a breaking change.
 
-pub use sci_common::AdminChanged;
-pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+/// Emitted when an admin nominates a successor. The nominee must call
+/// `accept_admin` to complete the handover. Shared with the other contracts so
+/// every indexer sees the same event shape.
+pub use sci_common::{AdminChanged, AdminProposed};
 use soroban_sdk::{contractevent, Address, BytesN, String};
 
 use crate::types::{ProviderCategory, ProviderStatus};
@@ -140,16 +141,24 @@ pub struct VerifierRemoved {
     pub verifier: Address,
 }
 
+/// Emitted when an admin sets, or clears with `0`, when a provider's
+/// verification lapses.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdminProposed {
+pub struct VerificationExpirySet {
     #[topic]
-    pub admin: Address,
-    pub pending_admin: Address,
+    pub provider: Address,
+    /// Zero means the expiry was cleared.
+    pub expires_at: u64,
 }
 
+/// Emitted by `check_verification_expiry` when a provider's verification
+/// lapses inside the configured warning window. Fires once per expiry cycle.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdminChanged {
-    pub new_admin: Address,
+pub struct VerificationExpiringSoon {
+    #[topic]
+    pub provider: Address,
+    pub expires_at: u64,
+    pub now: u64,
 }

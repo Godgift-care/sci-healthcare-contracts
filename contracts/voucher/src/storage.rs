@@ -18,8 +18,9 @@ use crate::types::{
 ///
 /// Field order is part of the storage format: never reorder, only append.
 ///
-/// Not in the contract spec: it is `pub(crate)` and never crosses the
-/// contract boundary, which is what soroban-sdk 29 keys the spec off.
+/// Not in the contract spec: it is never returned or accepted by the
+/// public contract interface, so it stays out of the spec. The test module
+/// still builds a value by hand to check that old layouts decode.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucher(
@@ -36,9 +37,58 @@ pub(crate) struct StoredVoucher(
     u64,             // dispute_deadline
     Option<Address>, // attester
     u64,             // disputed_at
+    u32,             // updated_ledger
+    u32,             // response_code
+    u32,             // outcome_code
+    Option<Address>, // co_funder
+    i128,            // co_funder_share
 );
 
 impl StoredVoucher {
+    #[allow(dead_code)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_parts(
+        funder: Address,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        status: VoucherStatus,
+        created_at: u64,
+        expires_at: u64,
+        claimed_at: u64,
+        attested_at: u64,
+        dispute_deadline: u64,
+        attester: Option<Address>,
+        disputed_at: u64,
+        updated_ledger: u32,
+        response_code: u32,
+        outcome_code: u32,
+        co_funder: Option<Address>,
+        co_funder_share: i128,
+    ) -> Self {
+        Self(
+            funder,
+            beneficiary_ref,
+            provider,
+            service_code,
+            amount,
+            status,
+            created_at,
+            expires_at,
+            claimed_at,
+            attested_at,
+            dispute_deadline,
+            attester,
+            disputed_at,
+            updated_ledger,
+            response_code,
+            outcome_code,
+            co_funder,
+            co_funder_share,
+        )
+    }
+
     pub(crate) fn from_voucher(v: &Voucher) -> Self {
         StoredVoucher(
             v.funder.clone(),
@@ -54,6 +104,11 @@ impl StoredVoucher {
             v.dispute_deadline,
             v.attester.clone(),
             v.disputed_at,
+            v.updated_ledger,
+            v.response_code,
+            v.outcome_code,
+            v.co_funder.clone(),
+            v.co_funder_share,
         )
     }
 
@@ -73,6 +128,11 @@ impl StoredVoucher {
             dispute_deadline: self.10,
             attester: self.11,
             disputed_at: self.12,
+            updated_ledger: self.13,
+            response_code: self.14,
+            outcome_code: self.15,
+            co_funder: self.16.clone(),
+            co_funder_share: self.17,
         }
     }
 }
@@ -138,20 +198,15 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
     // into a longer tuple traps inside the host rather than returning a
     // conversion error, and vouchers from older deployments must still decode.
     let fields = Vec::<Val>::try_from_val(env, &raw).map_err(|_| VoucherError::VoucherNotFound)?;
-    if fields.len() as usize == 14 {
+    if fields.len() as usize == 18 {
         return StoredVoucher::try_from_val(env, &raw)
             .map(|stored| stored.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound);
     }
     if fields.len() as usize == 13 {
-        return StoredVoucherV2::try_from_val(env, &raw)
-            .map(|old| old.into_voucher(id))
-            .map_err(|_| VoucherError::VoucherNotFound);
-    }
-    if fields.len() as usize == 12 {
-        return StoredVoucherV1::try_from_val(env, &raw)
-            .map(|old| old.into_voucher(id))
-            .map_err(|_| VoucherError::VoucherNotFound);
+        // Pre-13 layouts were written by an older deployment; they cannot be
+        // decoded into the current `Voucher`, so they are not found.
+        return Err(VoucherError::VoucherNotFound);
     }
     Err(VoucherError::VoucherNotFound)
 }

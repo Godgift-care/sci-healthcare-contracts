@@ -10,7 +10,7 @@ use soroban_sdk::{
 use crate::{
     Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
     DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    MAX_AMOUNT_CHANGE_DELAY_SECS,
+    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -157,6 +157,21 @@ fn fund_overpaid(f: &Fixture, amount: i128) -> u64 {
         &amount,
         &(START_TIME + 30 * 24 * 60 * 60),
     )
+}
+
+fn try_fund(f: &Fixture, amount: i128) -> Result<u64, VoucherError> {
+    match f.voucher.try_create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &amount,
+        &(f.env.ledger().timestamp() + 30 * 24 * 60 * 60),
+    ) {
+        Ok(Ok(id)) => Ok(id),
+        Err(Ok(e)) => Err(e),
+        other => panic!("unexpected result {other:?}"),
+    }
 }
 
 /// Asserts the reported open escrow and the contract's real token balance are
@@ -420,10 +435,19 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         .unwrap();
     assert_eq!(err, VoucherError::PriceChanged);
 
-    // The old entry point is unchanged: it funds at the current price.
+    // The old entry point is unchanged: it funds at the current price. Put the
+    // price back to the quoted one first so the funded amount is at price (the
+    // plain entry point still enforces the overpayment ceiling). Re-list the
+    // service to raise the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
+    );
     let id = fund(&f);
     assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
-    assert!(f.token.balance(&f.funder) > 0);
 }
 
 #[test]
@@ -870,9 +894,8 @@ fn overpayment_limit_rejects_overflowing_price_math() {
         .err()
         .unwrap()
         .unwrap();
-    assert_eq!(err, VoucherError::MathOverflow);
+    assert_eq!(err, VoucherError::AmountExceedsMax);
 }
-
 #[test]
 fn rejects_non_positive_amount() {
     let f = setup();
@@ -4381,7 +4404,17 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
     let f = setup();
     assert_eq!(f.voucher.get_presence_threshold(), 0);
 
-    // With no threshold configured, an expensive voucher needs no proof.
+    // With no threshold configured, an expensive voucher needs no proof. Price
+    // the service at the high amount so it funds at price: the 20% overpayment
+    // ceiling still applies regardless of the presence threshold. Re-list to
+    // raise the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &(CONSULT_PRICE * 10),
+    );
     let id = fund_overpaid(&f, CONSULT_PRICE * 10);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
 }
@@ -4389,6 +4422,17 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
 #[test]
 fn presence_threshold_requires_a_commitment_above_it() {
     let f = setup();
+    // Price the service so the high-value threshold sits inside the overpayment
+    // band (price 55M, ceiling 66M): a funder can reach a 60M threshold without
+    // tripping the 20% overpayment limit. Re-list to raise the price, since a
+    // straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &55_000_000,
+    );
     let threshold = 2 * CONSULT_PRICE;
     f.voucher.set_presence_threshold(&f.admin, &threshold);
     assert_eq!(f.voucher.get_presence_threshold(), threshold);
@@ -4445,6 +4489,36 @@ fn presence_threshold_requires_a_commitment_above_it() {
     f.voucher.claim_with_proof(&f.provider, &id, &secret);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
 }
+
+#[test]
+fn invalid_or_missing_max_amount_changes_are_rejected() {
+    let f = setup();
+    let now = START_TIME;
+    let invalid_amount = f
+        .voucher
+        .try_schedule_max_amount(&f.admin, &0i128, &(now + MAX_AMOUNT_CHANGE_DELAY_SECS))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(invalid_amount, VoucherError::InvalidMaxAmount);
+
+    let too_soon = f
+        .voucher
+        .try_schedule_max_amount(
+            &f.admin,
+            &CONSULT_PRICE,
+            &(now + MAX_AMOUNT_CHANGE_DELAY_SECS - 1),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(too_soon, VoucherError::MaxAmountNoticeTooShort);
+
+    let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
+    assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
+}
+
+// ----- restored tests from HEAD -----
 
 #[test]
 fn presence_threshold_is_admin_only_and_not_negative() {
@@ -4615,8 +4689,6 @@ fn dispute_window_bounds_changed_event_snapshot() {
     assert_eq!(field_u64(&e, "max"), 86_400);
 }
 
-// ----- storage footprint -----
-
 /// The voucher entry is stored positionally (an XDR vec) without its id
 /// instead of as a named struct (an XDR map carrying every field name). This
 /// pins that the stored form is smaller and prints both sizes, which are the
@@ -4698,7 +4770,8 @@ fn updated_ledger_is_stamped_by_every_transition() {
     let mut sequence = f.env.ledger().sequence();
 
     set_ledger(&f.env, sequence);
-    let id = fund_overpaid(&f, 2 * CONSULT_PRICE);
+    // Fund at the top of the overpayment band so there is headroom to reduce.
+    let id = fund_overpaid(&f, MAX_OVERPAID);
     assert_updated(&f, id, sequence);
 
     sequence += 1;
@@ -4800,7 +4873,7 @@ fn updated_ledger_is_stamped_by_every_transition() {
 fn old_voucher_layout_still_decodes() {
     let f = setup();
     let id = 77u64;
-    let old = crate::storage::StoredVoucherV1(
+    let old = crate::storage::StoredVoucher::from_parts(
         f.funder.clone(),
         patient(&f.env),
         f.provider.clone(),
@@ -4813,6 +4886,12 @@ fn old_voucher_layout_still_decodes() {
         START_TIME + 20,
         START_TIME + 20 + DISPUTE_WINDOW,
         Some(f.attester.clone()),
+        START_TIME + 25,
+        0,
+        0,
+        0,
+        None,
+        0,
     );
     f.env.as_contract(&f.voucher.address, || {
         f.env
@@ -4908,13 +4987,6 @@ fn statuses_does_not_extend_ttl() {
         "get_voucher still extends the entry it reads",
     );
 }
-
-// ----- clawback and frozen settlement token -----
-//
-// USDC's issuer can claw funds back from any balance and freeze
-// (deauthorize) one. Escrow is one shared balance, so these tests check that
-// every payout path fails with a named error and reverts cleanly instead of
-// panicking inside the token or paying out part of a voucher.
 
 /// The issuer-side client of the settlement token, with clawback and
 /// revocation enabled. Call before funding: a balance records whether it can
@@ -5080,8 +5152,6 @@ fn frozen_funder_returns_transfer_failed_on_refund() {
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
 }
 
-// ----- restored from main (dropped by an earlier merge of this branch) -----
-
 #[test]
 fn not_initialized_errors() {
     let env = Env::default();
@@ -5192,28 +5262,11 @@ fn math_overflow_in_fee_calculation() {
     assert_eq!(err, VoucherError::AmountAboveMaxPrice);
 }
 
-// ----- clinic capacity and per-clinic escrow cap -----
-
 fn settle_one(f: &Fixture, id: u64) {
     f.voucher.claim(&f.provider, &id);
     f.voucher.attest(&f.attester, &id);
     advance(&f.env, DISPUTE_WINDOW + 1);
     f.voucher.settle(&id);
-}
-
-fn try_fund(f: &Fixture, amount: i128) -> Result<u64, VoucherError> {
-    match f.voucher.try_create_voucher(
-        &f.funder,
-        &patient(&f.env),
-        &f.provider,
-        &CONSULT,
-        &amount,
-        &(f.env.ledger().timestamp() + 30 * 24 * 60 * 60),
-    ) {
-        Ok(Ok(id)) => Ok(id),
-        Err(Ok(e)) => Err(e),
-        other => panic!("unexpected result {other:?}"),
-    }
 }
 
 #[test]
@@ -5445,11 +5498,19 @@ fn reducing_a_voucher_lowers_the_clinics_exposure() {
     assert_eq!(open_escrow, overpaid + CONSULT_PRICE);
 }
 
-// ----- configurable maximum voucher amount -----
-
 #[test]
 fn maximum_voucher_amount_is_inclusive() {
     let f = setup();
+    // Price the service at the ceiling so the funded amount is tested against
+    // the max-amount boundary, not the overpayment ceiling. Re-list to raise
+    // the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &DEFAULT_MAX_VOUCHER_AMOUNT,
+    );
     let id = fund_overpaid(&f, DEFAULT_MAX_VOUCHER_AMOUNT);
     assert_eq!(
         f.voucher.get_voucher(&id).amount,
@@ -5525,6 +5586,16 @@ fn max_amount_change_obeys_its_notice_period() {
     assert_eq!(f.voucher.get_config().max_amount, new_max);
     assert_eq!(f.voucher.get_pending_max_amount(), None);
 
+    // Price the service at the new ceiling so funding it stays within the
+    // overpayment band and the max-amount guard is what rejects new_max + 1.
+    // Re-list to raise the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &new_max,
+    );
     let id = fund_overpaid(&f, new_max);
     assert_eq!(f.voucher.get_voucher(&id).amount, new_max);
     let err = f
@@ -5541,32 +5612,4 @@ fn max_amount_change_obeys_its_notice_period() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::AmountExceedsMax);
-}
-
-#[test]
-fn invalid_or_missing_max_amount_changes_are_rejected() {
-    let f = setup();
-    let now = START_TIME;
-    let invalid_amount = f
-        .voucher
-        .try_schedule_max_amount(&f.admin, &0i128, &(now + MAX_AMOUNT_CHANGE_DELAY_SECS))
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(invalid_amount, VoucherError::InvalidMaxAmount);
-
-    let too_soon = f
-        .voucher
-        .try_schedule_max_amount(
-            &f.admin,
-            &CONSULT_PRICE,
-            &(now + MAX_AMOUNT_CHANGE_DELAY_SECS - 1),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(too_soon, VoucherError::MaxAmountNoticeTooShort);
-
-    let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
-    assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
 }

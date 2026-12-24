@@ -52,21 +52,26 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCreated, VoucherDeclined,
-    VoucherDisputed, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
+    AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, DisputeResolved,
+    DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
+    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
+    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
-pub use types::{Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus};
+pub use types::{
+    is_valid_outcome_code, Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions,
+    VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED, OUTCOME_TREATED, OUTCOME_UNSPECIFIED,
+};
 
 use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_window_bounds,
     read_escrow_cap, read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_voucher, write_attestation_cap, write_attestations, write_config,
-    write_dispute_window_bounds, write_escrow_cap, write_exposure, write_options,
-    write_pending_max_amount, write_voucher,
+    read_presence_threshold, read_voucher, read_voucher_without_extend, write_attestation_cap,
+    write_attestations, write_config, write_dispute_window_bounds, write_escrow_cap,
+    write_exposure, write_options, write_pending_max_amount, write_presence_threshold,
+    write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -512,6 +517,57 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Returns a claimed voucher to `Funded` so the provider can release
+    /// their claim without paying for care that did not happen.
+    ///
+    /// The provider must be the owner of the voucher and the voucher must
+    /// still be in `Claimed`. It goes back to `Funded`, the claim timestamp
+    /// is cleared, and a `ClaimReleased` event is published.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        provider.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        write_voucher(&env, &mut voucher);
+
+        ClaimReleased {
+            provider,
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets the value above which a voucher must carry a presence commitment.
+    ///
+    /// `threshold` must not be negative (`InvalidPresenceThreshold`), and `0`
+    /// disables the protocol-level requirement. Vouchers already funded are
+    /// unaffected; the check applies when a voucher is created.
+    pub fn set_presence_threshold(
+        env: Env,
+        admin: Address,
+        threshold: i128,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if threshold < 0 {
+            return Err(VoucherError::InvalidPresenceThreshold);
+        }
+
+        write_presence_threshold(&env, threshold);
+        extend_instance(&env);
+        PresenceThresholdChanged { admin, threshold }.publish(&env);
+        Ok(())
+    }
+
     /// Attests that the service was delivered, opening the dispute window.
     ///
     /// Only a registry attester may call this — deliberately *not* the
@@ -601,7 +657,7 @@ impl VoucherEscrow {
 
         voucher.status = VoucherStatus::Disputed;
         voucher.disputed_at = now;
-        write_voucher(&env, &voucher);
+        write_voucher(&env, &mut voucher);
 
         VoucherDisputed {
             funder,
@@ -1191,6 +1247,8 @@ impl VoucherEscrow {
         if amount < price {
             return Err(VoucherError::AmountBelowPrice);
         }
+        // The cap is `price * (10000 + 2000) / 10000`, so a price above
+        // `i128::MAX / 12000` overflows and is refused.
         let max_amount = price
             .checked_mul(i128::from(MAX_OVERPAY_BPS))
             .and_then(|overpayment| price.checked_add(overpayment / BPS_DENOMINATOR))
@@ -1251,6 +1309,9 @@ impl VoucherEscrow {
             attester: None,
             updated_ledger: env.ledger().sequence(),
             response_code: 0,
+            outcome_code: 0,
+            co_funder: None,
+            co_funder_share: 0,
         };
         write_voucher(env, &mut voucher);
         write_options(env, id, &options);
@@ -1562,6 +1623,33 @@ impl VoucherEscrow {
         if to_provider > 0 {
             Self::mint_receipt(env, config, voucher, to_provider)?;
         }
+        Ok(())
+    }
+
+    /// Mints a receipt for care that was actually paid to the provider.
+    ///
+    /// The receipt records the gross amount, the fee and the net the clinic
+    /// receives, so an audit can add them back up against the funder's
+    /// contributions later. Nothing is minted when a voucher refunds or is
+    /// resolved entirely back to the funder.
+    fn mint_receipt(
+        env: &Env,
+        config: &Config,
+        voucher: &Voucher,
+        amount: i128,
+    ) -> Result<(), VoucherError> {
+        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let net = amount - fee;
+        ReceiptClient::new(env, &config.receipt_book).mint(
+            &env.current_contract_address(),
+            &voucher.id,
+            &voucher.beneficiary_ref,
+            &voucher.provider,
+            &voucher.service_code,
+            &amount,
+            &fee,
+            &net,
+        );
         Ok(())
     }
 
