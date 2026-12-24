@@ -289,14 +289,6 @@ pub struct PresenceThresholdChanged {
     pub threshold: i128,
 }
 
-/// The admin changed the maximum voucher amount at least 24 hours in advance.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MaxAmountChanged {
-    #[topic]
-    pub admin: Address,
-    pub previous_max_amount: i128,
-    pub new_max_amount: i128,
 /// Fired by `check_voucher_expiry` once per configured interval before a
 /// live voucher expires, so the indexer can trigger a reminder.
 #[contractevent]
@@ -312,4 +304,14 @@ pub struct VoucherExpiringSoon {
     /// The configured interval (seconds before expiry) this warning is for.
     pub interval_secs: u64,
     pub now: u64,
+}
+
+/// The admin activated a scheduled change to the maximum voucher amount.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MaxAmountChanged {
+    #[topic]
+    pub admin: Address,
+    pub previous_max_amount: i128,
+    pub new_max_amount: i128,
 }

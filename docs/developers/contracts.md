@@ -639,6 +639,7 @@ rejects the voucher's own provider even if it holds that role.
 | `attestation_cap_changed` | `admin` | `cap` |
 | `dispute_window_bounds_changed` | `admin` | `min`, `max` |
 | `escrow_cap_changed` | `admin` | `max` |
+| `max_amount_changed` | `admin` | `previous_max_amount`, `new_max_amount` |
 | `claim_released` | `provider` | `voucher_id` |
 | `dispute_bond_changed` | `admin` | `bps` |
 | `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |

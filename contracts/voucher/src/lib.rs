@@ -56,16 +56,12 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 
 #[allow(unused_imports)]
 pub use events::{
-    AdminChanged, AdminProposed, AttestationCapChanged, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, MaxAmountChanged,
-    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
-    VoucherRefunded, VoucherSettled,
+    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, MaxAmountChanged,
+    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
+    VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherExpiringSoon,
+    VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -75,10 +71,6 @@ pub use types::{
 
 use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
-    peek_next_id, read_attestation_cap, read_attestations, read_config, read_dispute_window_bounds,
-    read_escrow_cap, read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_presence_threshold, read_voucher, write_attestation_cap, write_attestations,
-    write_config, write_dispute_window_bounds, write_escrow_cap, write_exposure,
     migrate_legacy_vouchers, peek_next_id, read_attestation_cap, read_attestations, read_config,
     read_dispute_bond, read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap,
     read_expiry_warned, read_expiry_warning_intervals, read_exposure, read_open_escrow,
@@ -1202,25 +1194,6 @@ impl VoucherEscrow {
         Ok(())
     }
 
-    /// Sets the value above which a voucher must carry a presence commitment.
-    /// `threshold` is 0 when no protocol-level requirement applies.
-    ///
-    /// Takes effect for new vouchers only; vouchers already funded are
-    /// unaffected.
-    pub fn set_presence_threshold(
-        env: Env,
-        admin: Address,
-        threshold: i128,
-    ) -> Result<(), VoucherError> {
-        let config = read_config(&env)?;
-        common::require_admin(&config.admin, &admin)?;
-        if threshold < 0 {
-            return Err(VoucherError::InvalidPresenceThreshold);
-        }
-
-        write_presence_threshold(&env, threshold);
-        extend_instance(&env);
-        PresenceThresholdChanged { admin, threshold }.publish(&env);
     /// Sets the bond a funder posts to dispute, in basis points of the voucher
     /// amount. `0`, the default, makes disputing free; the most allowed is
     /// `MAX_DISPUTE_BOND_BPS` (`InvalidDisputeBond`).
@@ -1891,7 +1864,7 @@ impl VoucherEscrow {
         decrease_open_escrow(env, voucher.amount)?;
         Self::release_exposure(env, voucher);
 
-        ReceiptClient::new(env, &config.receipt_book).mint(&config.receipt_book.clone(), &voucher.id, &voucher.beneficiary_ref, &voucher.provider, &voucher.service_code, &voucher.amount, &fee, &net);
+        Self::mint_receipt(env, config, voucher, voucher.amount)?;
 
         VoucherSettled {
             provider: voucher.provider.clone(),
@@ -1944,9 +1917,7 @@ impl VoucherEscrow {
         // No care was paid for when the split sends everything back, so no
         // receipt is minted and the beneficiary's episode count stays put.
         if to_provider > 0 {
-            let fee_for = Self::fee_for(to_provider, config.fee_bps)?;
-            let net_for = to_provider - fee_for;
-            ReceiptClient::new(env, &config.receipt_book).mint(&config.receipt_book.clone(), &voucher.id, &voucher.beneficiary_ref, &voucher.provider, &voucher.service_code, &to_provider, &fee_for, &net_for);
+            Self::mint_receipt(env, config, voucher, to_provider)?;
         }
         Ok(())
     }
