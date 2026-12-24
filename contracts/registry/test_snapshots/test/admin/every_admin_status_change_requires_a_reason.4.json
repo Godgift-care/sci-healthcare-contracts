@@ -20,7 +20,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "string": "Pending Clinic"
+                  "string": "Clinic"
                 },
                 {
                   "string": "NG"
@@ -118,7 +118,7 @@
                       "symbol": "name"
                     },
                     "val": {
-                      "string": "Pending Clinic"
+                      "string": "Clinic"
                     }
                   },
                   {

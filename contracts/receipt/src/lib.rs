@@ -53,7 +53,7 @@ pub struct MinterChanged {
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -428,6 +428,28 @@ impl ReceiptBook {
         receipts
     }
 
+    /// Extends the storage lifetime of a batch of receipts without touching
+    /// their fields.
+    ///
+    /// Permissionless maintenance: anyone may pay the ledger cost to keep a
+    /// clinic's receipts alive, so a long-lived track record is never archived
+    /// for want of a signer. Unknown ids are skipped, exactly like
+    /// `get_receipts`. A batch larger than `MAX_RECEIPTS_PER_BUMP` is refused
+    /// with `BatchTooLarge` so one call cannot exceed the host's resource
+    /// limits; split the ids and call again.
+    pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for voucher_id in voucher_ids.iter() {
+            let key = DataKey::Receipt(voucher_id);
+            if env.storage().persistent().has(&key) {
+                common::extend_persistent(&env, &key);
+            }
+        }
+        Ok(())
+    }
+
     /// How many settled care episodes this beneficiary reference has.
     ///
     /// Extends the counter's TTL like every other persistent read: a patient
@@ -472,28 +494,6 @@ impl ReceiptBook {
         };
 
         (count, total)
-    }
-
-    /// Extends the storage lifetime of a batch of receipts without touching
-    /// their fields.
-    ///
-    /// Permissionless maintenance: anyone may pay the ledger cost to keep a
-    /// clinic's receipts alive, so a long-lived track record is never archived
-    /// for want of a signer. Unknown ids are skipped, exactly like
-    /// `get_receipts`. A batch larger than `MAX_RECEIPTS_PER_BUMP` is refused
-    /// with `BatchTooLarge` so one call cannot exceed the host's resource
-    /// limits; split the ids and call again.
-    pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
-        if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
-            return Err(ReceiptError::BatchTooLarge);
-        }
-        for voucher_id in voucher_ids.iter() {
-            let key = DataKey::Receipt(voucher_id);
-            if env.storage().persistent().has(&key) {
-                common::extend_persistent(&env, &key);
-            }
-        }
-        Ok(())
     }
 
     /// Protocol-wide settled receipt count and total amount.

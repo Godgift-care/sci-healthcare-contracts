@@ -18,77 +18,137 @@ use crate::types::{
 ///
 /// Field order is part of the storage format: never reorder, only append.
 ///
-/// Not in the contract spec: it is never returned or accepted by the
-/// public contract interface, so it stays out of the spec. The test module
-/// still builds a value by hand to check that old layouts decode.
+/// Not in the contract spec: it is `pub(crate)` and never crosses the
+/// contract boundary, which is what soroban-sdk 29 keys the spec off.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucher(
-    Address,         // funder
-    BytesN<32>,      // beneficiary_ref
-    Address,         // provider
-    u32,             // service_code
-    i128,            // amount
-    VoucherStatus,   // status
-    u64,             // created_at
-    u64,             // expires_at
-    u64,             // claimed_at
-    u64,             // attested_at
-    u64,             // dispute_deadline
-    Option<Address>, // attester
-    u64,             // disputed_at
-    u32,             // updated_ledger
-    u32,             // response_code
-    u32,             // outcome_code
-    Option<Address>, // co_funder
-    i128,            // co_funder_share
+    Address,         // 0  funder
+    BytesN<32>,      // 1  beneficiary_ref
+    Address,         // 2  provider
+    u32,             // 3  service_code
+    i128,            // 4  amount
+    VoucherStatus,   // 5  status
+    u64,             // 6  created_at
+    u64,             // 7  expires_at
+    u64,             // 8  claimed_at
+    u64,             // 9  attested_at
+    u64,             // 10 dispute_deadline
+    Option<Address>, // 11 attester
+    u32,             // 12 updated_ledger
+    u64,             // 13 disputed_at
+    u32,             // 14 response_code
+    u32,             // 15 outcome_code
+    Option<Address>, // 16 co_funder
+    i128,            // 17 co_funder_share
+);
+
+/// Older positional layouts, kept only so a voucher written by an earlier
+/// deployment still decodes. New writes always use `StoredVoucher`; a read
+/// falls back to the longest version whose field count matches and defaults
+/// the fields that version predates to `0`.
+///
+/// The layouts are a strict prefix chain, appended in the order the fields
+/// were added to the protocol:
+///   V1 (12) → V2 (13, `+updated_ledger`) → V3 (14, `+disputed_at`) →
+///   V4 (15, `+response_code`) → V5 (16, `+outcome_code`) →
+///   StoredVoucher (18, `+co_funder, +co_funder_share`).
+#[contracttype]
+#[derive(Clone)]
+pub(crate) struct StoredVoucherV1(
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,             // dispute_deadline
+    pub(crate) Option<Address>, // attester
+);
+
+#[contracttype]
+#[derive(Clone)]
+pub(crate) struct StoredVoucherV2(
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
+);
+
+#[contracttype]
+#[derive(Clone)]
+pub(crate) struct StoredVoucherV3(
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
+    pub(crate) u64, // disputed_at
+);
+
+#[contracttype]
+#[derive(Clone)]
+pub(crate) struct StoredVoucherV4(
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
+    pub(crate) u64, // disputed_at
+    pub(crate) u32, // response_code
+);
+
+#[contracttype]
+#[derive(Clone)]
+pub(crate) struct StoredVoucherV5(
+    pub(crate) Address,
+    pub(crate) BytesN<32>,
+    pub(crate) Address,
+    pub(crate) u32,
+    pub(crate) i128,
+    pub(crate) VoucherStatus,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) u64,
+    pub(crate) Option<Address>,
+    pub(crate) u32, // updated_ledger
+    pub(crate) u64, // disputed_at
+    pub(crate) u32, // response_code
+    pub(crate) u32, // outcome_code
 );
 
 impl StoredVoucher {
-    #[allow(dead_code)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_parts(
-        funder: Address,
-        beneficiary_ref: BytesN<32>,
-        provider: Address,
-        service_code: u32,
-        amount: i128,
-        status: VoucherStatus,
-        created_at: u64,
-        expires_at: u64,
-        claimed_at: u64,
-        attested_at: u64,
-        dispute_deadline: u64,
-        attester: Option<Address>,
-        disputed_at: u64,
-        updated_ledger: u32,
-        response_code: u32,
-        outcome_code: u32,
-        co_funder: Option<Address>,
-        co_funder_share: i128,
-    ) -> Self {
-        Self(
-            funder,
-            beneficiary_ref,
-            provider,
-            service_code,
-            amount,
-            status,
-            created_at,
-            expires_at,
-            claimed_at,
-            attested_at,
-            dispute_deadline,
-            attester,
-            disputed_at,
-            updated_ledger,
-            response_code,
-            outcome_code,
-            co_funder,
-            co_funder_share,
-        )
-    }
-
     pub(crate) fn from_voucher(v: &Voucher) -> Self {
         StoredVoucher(
             v.funder.clone(),
@@ -103,8 +163,8 @@ impl StoredVoucher {
             v.attested_at,
             v.dispute_deadline,
             v.attester.clone(),
-            v.disputed_at,
             v.updated_ledger,
+            v.disputed_at,
             v.response_code,
             v.outcome_code,
             v.co_funder.clone(),
@@ -127,12 +187,142 @@ impl StoredVoucher {
             attested_at: self.9,
             dispute_deadline: self.10,
             attester: self.11,
-            disputed_at: self.12,
-            updated_ledger: self.13,
+            updated_ledger: self.12,
+            disputed_at: self.13,
             response_code: self.14,
             outcome_code: self.15,
-            co_funder: self.16.clone(),
+            co_funder: self.16,
             co_funder_share: self.17,
+        }
+    }
+}
+
+impl StoredVoucherV5 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            disputed_at: self.13,
+            response_code: self.14,
+            outcome_code: self.15,
+            co_funder: None,
+            co_funder_share: 0,
+        }
+    }
+}
+
+impl StoredVoucherV1 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: 0,
+            disputed_at: 0,
+            response_code: 0,
+            outcome_code: 0,
+            co_funder: None,
+            co_funder_share: 0,
+        }
+    }
+}
+
+impl StoredVoucherV2 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            disputed_at: 0,
+            response_code: 0,
+            outcome_code: 0,
+            co_funder: None,
+            co_funder_share: 0,
+        }
+    }
+}
+
+impl StoredVoucherV3 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            disputed_at: self.13,
+            response_code: 0,
+            outcome_code: 0,
+            co_funder: None,
+            co_funder_share: 0,
+        }
+    }
+}
+
+impl StoredVoucherV4 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            disputed_at: self.13,
+            response_code: self.14,
+            outcome_code: 0,
+            co_funder: None,
+            co_funder_share: 0,
         }
     }
 }
@@ -203,10 +393,30 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
             .map(|stored| stored.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound);
     }
+    if fields.len() as usize == 16 {
+        return StoredVoucherV5::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 15 {
+        return StoredVoucherV4::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 14 {
+        return StoredVoucherV3::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
     if fields.len() as usize == 13 {
-        // Pre-13 layouts were written by an older deployment; they cannot be
-        // decoded into the current `Voucher`, so they are not found.
-        return Err(VoucherError::VoucherNotFound);
+        return StoredVoucherV2::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 12 {
+        return StoredVoucherV1::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
     }
     Err(VoucherError::VoucherNotFound)
 }
@@ -360,6 +570,36 @@ pub(crate) fn write_escrow_cap(env: &Env, cap: i128) {
     env.storage().instance().set(&DataKey::EscrowCap, &cap);
 }
 
+/// Dispute bond in basis points of the voucher amount; 0 when never set.
+pub(crate) fn read_dispute_bond_bps(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&DataKey::DisputeBondBps)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_dispute_bond_bps(env: &Env, bps: u32) {
+    env.storage().instance().set(&DataKey::DisputeBondBps, &bps);
+}
+
+/// The bond held for a voucher's open dispute; 0 when none is.
+pub(crate) fn read_dispute_bond(env: &Env, id: u64) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::DisputeBond(id))
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_dispute_bond(env: &Env, id: u64, amount: i128) {
+    let key = DataKey::DisputeBond(id);
+    env.storage().persistent().set(&key, &amount);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_dispute_bond(env: &Env, id: u64) {
+    env.storage().persistent().remove(&DataKey::DisputeBond(id));
+}
+
 /// The value above which a voucher must carry a presence commitment; 0 when
 /// there is no protocol-level requirement.
 pub(crate) fn read_presence_threshold(env: &Env) -> i128 {
@@ -373,6 +613,91 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
     env.storage()
         .instance()
         .set(&DataKey::PresenceThreshold, &threshold);
+}
+
+/// The intervals before expiry at which `check_voucher_expiry` warns. Absent
+/// means the default seven-day and one-day intervals.
+pub(crate) fn read_expiry_warning_intervals(env: &Env) -> Vec<u64> {
+    match env
+        .storage()
+        .instance()
+        .get(&DataKey::ExpiryWarningIntervals)
+    {
+        Some(intervals) => intervals,
+        None => {
+            let (week, day) = crate::DEFAULT_EXPIRY_WARNING_INTERVALS;
+            Vec::from_array(env, [week, day])
+        }
+    }
+}
+
+pub(crate) fn write_expiry_warning_intervals(env: &Env, intervals: &Vec<u64>) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ExpiryWarningIntervals, intervals);
+}
+
+/// Intervals already warned for a voucher.
+pub(crate) fn read_expiry_warned(env: &Env, id: u64) -> Vec<u64> {
+    let key = DataKey::ExpiryWarned(id);
+    match env.storage().persistent().get(&key) {
+        Some(warned) => {
+            common::extend_persistent(env, &key);
+            warned
+        }
+        None => Vec::new(env),
+    }
+}
+
+pub(crate) fn write_expiry_warned(env: &Env, id: u64, warned: &Vec<u64>) {
+    let key = DataKey::ExpiryWarned(id);
+    env.storage().persistent().set(&key, warned);
+    common::extend_persistent(env, &key);
+}
+
+/// Decodes a legacy positional voucher entry, if it is one, into the current
+/// storage layout.
+fn legacy_voucher(raw: &Val, env: &Env, id: u64) -> Option<StoredVoucher> {
+    let fields = Vec::<Val>::try_from_val(env, raw).ok()?;
+    let voucher = match fields.len() as usize {
+        12 => StoredVoucherV1::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        13 => StoredVoucherV2::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        14 => StoredVoucherV3::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        15 => StoredVoucherV4::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        16 => StoredVoucherV5::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        _ => return None,
+    };
+    Some(StoredVoucher::from_voucher(&voucher))
+}
+
+/// Rewrites every legacy positional voucher entry as the current layout.
+///
+/// Voucher ids are sequential from `1`, so the instance counter bounds the
+/// scan. Current 18-value entries and unexpected layouts are left untouched,
+/// which makes the migration safe to run more than once. `updated_ledger` is
+/// preserved as stored rather than stamped with the migration ledger.
+pub(crate) fn migrate_legacy_vouchers(env: &Env) {
+    let next_id = peek_next_id(env);
+    for id in 1..next_id {
+        let key = DataKey::Voucher(id);
+        let Some(raw) = env.storage().persistent().get::<_, Val>(&key) else {
+            continue;
+        };
+        if let Some(stored) = legacy_voucher(&raw, env, id) {
+            env.storage().persistent().set(&key, &stored);
+            common::extend_persistent(env, &key);
+        }
+    }
 }
 
 #[cfg(test)]

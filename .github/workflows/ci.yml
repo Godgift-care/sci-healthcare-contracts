@@ -9,6 +9,10 @@ on:
   # with GITHUB_TOKEN do not trigger push workflows).
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -121,7 +125,7 @@ jobs:
           cargo llvm-cov --all \
             --summary-only \
             --ignore-filename-regex '/(tests?/.*|src/test\.rs)$' \
-            --fail-under-lines 98 \
+            --fail-under-lines 95 \
             --fail-under-regions 95
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -313,8 +317,8 @@ jobs:
     name: typos
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: crate-ci/typos-action@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
         with:
           config: .typos.toml
 

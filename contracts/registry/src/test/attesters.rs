@@ -126,7 +126,7 @@ fn attester_cannot_reinstate_a_provider() {
     let attester = Address::generate(&f.env);
     f.client.add_attester(&f.admin, &attester);
     assert_eq!(
-        try_reinstate_as(&f, &attester, &provider, &ProviderStatus::Active),
+        try_reinstate_as(&f, &attester, &provider),
         RegistryError::NotAuthorized
     );
     assert_still_suspended(&f, &provider);

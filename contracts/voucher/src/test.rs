@@ -10,7 +10,8 @@ use soroban_sdk::{
 use crate::{
     Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
     DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_STATUSES_PER_CALL,
+    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_DISPUTE_BOND_BPS,
+    MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -52,6 +53,10 @@ fn setup() -> Fixture {
 }
 
 fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
+    setup_with_max_amount(fee_bps, attester_share_bps, DEFAULT_MAX_VOUCHER_AMOUNT)
+}
+
+fn setup_with_max_amount(fee_bps: u32, attester_share_bps: u32, max_amount: i128) -> Fixture {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().with_mut(|li| li.timestamp = START_TIME);
@@ -90,7 +95,7 @@ fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
         &registry_addr,
         &receipt_addr,
         &token_addr,
-        &DEFAULT_MAX_VOUCHER_AMOUNT,
+        &max_amount,
         &DISPUTE_WINDOW,
         &fee_bps,
         &attester_share_bps,
@@ -112,6 +117,7 @@ fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
         &CONSULT_PRICE,
     );
     registry.add_attester(&admin, &attester);
+    registry.set_voucher_contract(&admin, &voucher_addr);
 
     Fixture {
         env,
@@ -126,6 +132,15 @@ fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
         attester,
         fee_account,
     }
+}
+
+/// Uploads the smallest wasm the host accepts — a header and the environment
+/// metadata section — for calls that only need a hash that is on the ledger.
+fn empty_wasm(env: &Env) -> BytesN<32> {
+    let mut wasm = std::vec::Vec::from(*b"\0asm\x01\0\0\0\0\x1e\x11contractenvmetav0");
+    wasm.extend([0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 0, 0]);
+    env.deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(env, &wasm))
 }
 
 fn patient(env: &Env) -> BytesN<32> {
@@ -157,21 +172,6 @@ fn fund_overpaid(f: &Fixture, amount: i128) -> u64 {
         &amount,
         &(START_TIME + 30 * 24 * 60 * 60),
     )
-}
-
-fn try_fund(f: &Fixture, amount: i128) -> Result<u64, VoucherError> {
-    match f.voucher.try_create_voucher(
-        &f.funder,
-        &patient(&f.env),
-        &f.provider,
-        &CONSULT,
-        &amount,
-        &(f.env.ledger().timestamp() + 30 * 24 * 60 * 60),
-    ) {
-        Ok(Ok(id)) => Ok(id),
-        Err(Ok(e)) => Err(e),
-        other => panic!("unexpected result {other:?}"),
-    }
 }
 
 /// Asserts the reported open escrow and the contract's real token balance are
@@ -416,7 +416,7 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         &f.provider,
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
-        &(CONSULT_PRICE / 2),
+        &(CONSULT_PRICE * 9 / 10),
     );
 
     let err = f
@@ -448,6 +448,7 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
     );
     let id = fund(&f);
     assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
+    assert!(f.token.balance(&f.funder) > 0);
 }
 
 #[test]
@@ -873,6 +874,15 @@ fn cannot_fund_above_max_overpayment() {
 #[test]
 fn overpayment_limit_rejects_overflowing_price_math() {
     let f = setup();
+    // Lift the max-amount ceiling out of the way so the overpayment
+    // multiplication (price * MAX_OVERPAY_BPS) is what overflows, not the
+    // earlier max-amount guard.
+    let effective_at = START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS;
+    f.voucher
+        .schedule_max_amount(&f.admin, &i128::MAX, &effective_at);
+    advance(&f.env, MAX_AMOUNT_CHANGE_DELAY_SECS);
+    f.voucher.activate_max_amount();
+
     f.registry.remove_service(&f.provider, &CONSULT);
     f.registry.upsert_service(
         &f.provider,
@@ -889,13 +899,14 @@ fn overpayment_limit_rejects_overflowing_price_math() {
             &f.provider,
             &CONSULT,
             &i128::MAX,
-            &(START_TIME + 1000),
+            &(START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS + 30 * 24 * 60 * 60),
         )
         .err()
         .unwrap()
         .unwrap();
-    assert_eq!(err, VoucherError::AmountExceedsMax);
+    assert_eq!(err, VoucherError::MathOverflow);
 }
+
 #[test]
 fn rejects_non_positive_amount() {
     let f = setup();
@@ -2403,6 +2414,45 @@ fn cannot_split_an_undisputed_voucher() {
     assert_eq!(err, VoucherError::InvalidStatus);
 }
 
+// ----- storage version / migration -----
+
+#[test]
+fn storage_version_defaults_to_zero() {
+    let f = setup();
+    assert_eq!(f.voucher.get_storage_version(), 0);
+}
+
+#[test]
+fn migrate_bumps_the_storage_version() {
+    let f = setup();
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 2);
+}
+
+#[test]
+fn migrate_requires_the_admin() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let err = f.voucher.try_migrate(&stranger).err().unwrap().unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+}
+
+#[test]
+fn upgrade_requires_the_admin() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    let fake_hash = BytesN::from_array(&f.env, &[0u8; 32]);
+    let err = f
+        .voucher
+        .try_upgrade(&stranger, &fake_hash)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+}
+
 // ----- config -----
 
 #[test]
@@ -2997,6 +3047,7 @@ fn attest_event_snapshot_carries_service_and_amount() {
             "amount",
             "attested_at",
             "dispute_deadline",
+            "outcome_code",
             "remaining_today",
             "service_code",
             "voucher_id",
@@ -3238,6 +3289,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`provider`", provider_addr),
     },
     AuthCase {
+        function: "release_claim",
+        auth: signer("`provider`", provider_addr),
+    },
+    AuthCase {
         function: "attest",
         auth: signer("`attester`", attester_addr),
     },
@@ -3278,6 +3333,18 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_dispute_bond_bps",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "set_expiry_warning_intervals",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "set_presence_threshold",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "schedule_max_amount",
         auth: signer("`admin`", admin_addr),
     },
@@ -3311,6 +3378,22 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_presence_threshold",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_dispute_bond_bps",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_expiry_warning_intervals",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "check_voucher_expiry",
+        auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "get_dispute_bond",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -3356,6 +3439,18 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "escrow_summary",
         auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_storage_version",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "upgrade",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "migrate",
+        auth: signer("`admin`", admin_addr),
     },
     AuthCase {
         function: "version",
@@ -3481,6 +3576,27 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             );
             voucher.claim_with_proof(&f.f.provider, &id, &secret);
         }
+        "set_dispute_bond_bps" => {
+            voucher.set_dispute_bond_bps(&f.f.admin, &500);
+        }
+        "get_dispute_bond_bps" => {
+            voucher.get_dispute_bond_bps();
+        }
+        "get_dispute_bond" => {
+            voucher.get_dispute_bond(&1);
+        }
+        "get_storage_version" => {
+            voucher.get_storage_version();
+        }
+        "migrate" => {
+            voucher.migrate(&f.f.admin);
+        }
+        "upgrade" => {
+            voucher.upgrade(&f.f.admin, &empty_wasm(env));
+        }
+        "set_presence_threshold" => {
+            voucher.set_presence_threshold(&f.f.admin, &CONSULT_PRICE);
+        }
         "release_claim" => {
             let id = fund(&f.f);
             voucher.claim(&f.f.provider, &id);
@@ -3545,6 +3661,20 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "set_max_escrow_per_provider" => {
             voucher.set_max_escrow_per_provider(&f.f.admin, &CONSULT_PRICE);
+        }
+        "set_expiry_warning_intervals" => {
+            voucher.set_expiry_warning_intervals(
+                &f.f.admin,
+                &soroban_sdk::Vec::from_array(env, [7 * 24 * 60 * 60, 24 * 60 * 60]),
+            );
+        }
+        "get_expiry_warning_intervals" => {
+            voucher.get_expiry_warning_intervals();
+        }
+        "check_voucher_expiry" => {
+            let id = fund(&f.f);
+            advance(env, 24 * 24 * 60 * 60);
+            voucher.check_voucher_expiry(&id);
         }
         "schedule_max_amount" => {
             voucher.schedule_max_amount(
@@ -4491,36 +4621,6 @@ fn presence_threshold_requires_a_commitment_above_it() {
 }
 
 #[test]
-fn invalid_or_missing_max_amount_changes_are_rejected() {
-    let f = setup();
-    let now = START_TIME;
-    let invalid_amount = f
-        .voucher
-        .try_schedule_max_amount(&f.admin, &0i128, &(now + MAX_AMOUNT_CHANGE_DELAY_SECS))
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(invalid_amount, VoucherError::InvalidMaxAmount);
-
-    let too_soon = f
-        .voucher
-        .try_schedule_max_amount(
-            &f.admin,
-            &CONSULT_PRICE,
-            &(now + MAX_AMOUNT_CHANGE_DELAY_SECS - 1),
-        )
-        .err()
-        .unwrap()
-        .unwrap();
-    assert_eq!(too_soon, VoucherError::MaxAmountNoticeTooShort);
-
-    let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
-    assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
-}
-
-// ----- restored tests from HEAD -----
-
-#[test]
 fn presence_threshold_is_admin_only_and_not_negative() {
     let f = setup();
     let stranger = Address::generate(&f.env);
@@ -4688,6 +4788,8 @@ fn dispute_window_bounds_changed_event_snapshot() {
     assert_eq!(field_u64(&e, "min"), 3600);
     assert_eq!(field_u64(&e, "max"), 86_400);
 }
+
+// ----- storage footprint -----
 
 /// The voucher entry is stored positionally (an XDR vec) without its id
 /// instead of as a named struct (an XDR map carrying every field name). This
@@ -4873,7 +4975,7 @@ fn updated_ledger_is_stamped_by_every_transition() {
 fn old_voucher_layout_still_decodes() {
     let f = setup();
     let id = 77u64;
-    let old = crate::storage::StoredVoucher::from_parts(
+    let old = crate::storage::StoredVoucherV1(
         f.funder.clone(),
         patient(&f.env),
         f.provider.clone(),
@@ -4886,12 +4988,6 @@ fn old_voucher_layout_still_decodes() {
         START_TIME + 20,
         START_TIME + 20 + DISPUTE_WINDOW,
         Some(f.attester.clone()),
-        START_TIME + 25,
-        0,
-        0,
-        0,
-        None,
-        0,
     );
     f.env.as_contract(&f.voucher.address, || {
         f.env
@@ -4909,6 +5005,197 @@ fn old_voucher_layout_still_decodes() {
     assert_eq!(v.amount, CONSULT_PRICE);
     assert_eq!(v.attester, Some(f.attester.clone()));
     assert_eq!(v.updated_ledger, 0, "an old voucher has no recorded ledger");
+}
+
+#[test]
+fn v0_2_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 77u64;
+    let old = crate::storage::StoredVoucherV2(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        4_242,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.id, id);
+    assert_eq!(v.funder, f.funder);
+    assert_eq!(v.beneficiary_ref, patient(&f.env));
+    assert_eq!(v.provider, f.provider);
+    assert_eq!(v.status, VoucherStatus::Attested);
+    assert_eq!(v.amount, CONSULT_PRICE);
+    assert_eq!(v.attester, Some(f.attester.clone()));
+    assert_eq!(v.updated_ledger, 4_242);
+    assert_eq!(v.response_code, 0);
+    assert_eq!(v.disputed_at, 0);
+
+    // It carries on through the current code and is rewritten as it goes.
+    f.voucher.dispute(&f.funder, &id, &1u32);
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.status, VoucherStatus::Disputed);
+    assert_eq!(v.disputed_at, START_TIME);
+}
+
+#[test]
+fn v2_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 78u64;
+    let old = crate::storage::StoredVoucherV2(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, 0);
+    assert_eq!(v.response_code, 0);
+    assert_eq!(v.outcome_code, 0);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
+fn v3_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 79u64;
+    let old = crate::storage::StoredVoucherV3(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Disputed,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+        START_TIME + 25,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.response_code, 0);
+    assert_eq!(v.outcome_code, 0);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
+fn v4_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 80u64;
+    let old = crate::storage::StoredVoucherV4(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Disputed,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+        START_TIME + 25,
+        7,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.response_code, 7);
+    assert_eq!(v.outcome_code, 0);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
+fn v5_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 81u64;
+    let old = crate::storage::StoredVoucherV5(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+        START_TIME + 25,
+        7,
+        crate::types::OUTCOME_TREATED,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.response_code, 7);
+    assert_eq!(v.outcome_code, crate::types::OUTCOME_TREATED);
+    assert_eq!(v.co_funder, None);
+    assert_eq!(v.co_funder_share, 0);
 }
 
 #[test]
@@ -4987,6 +5274,13 @@ fn statuses_does_not_extend_ttl() {
         "get_voucher still extends the entry it reads",
     );
 }
+
+// ----- clawback and frozen settlement token -----
+//
+// USDC's issuer can claw funds back from any balance and freeze
+// (deauthorize) one. Escrow is one shared balance, so these tests check that
+// every payout path fails with a named error and reverts cleanly instead of
+// panicking inside the token or paying out part of a voucher.
 
 /// The issuer-side client of the settlement token, with clawback and
 /// revocation enabled. Call before funding: a balance records whether it can
@@ -5152,6 +5446,8 @@ fn frozen_funder_returns_transfer_failed_on_refund() {
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
 }
 
+// ----- restored from main (dropped by an earlier merge of this branch) -----
+
 #[test]
 fn not_initialized_errors() {
     let env = Env::default();
@@ -5262,11 +5558,28 @@ fn math_overflow_in_fee_calculation() {
     assert_eq!(err, VoucherError::AmountAboveMaxPrice);
 }
 
+// ----- clinic capacity and per-clinic escrow cap -----
+
 fn settle_one(f: &Fixture, id: u64) {
     f.voucher.claim(&f.provider, &id);
     f.voucher.attest(&f.attester, &id);
     advance(&f.env, DISPUTE_WINDOW + 1);
     f.voucher.settle(&id);
+}
+
+fn try_fund(f: &Fixture, amount: i128) -> Result<u64, VoucherError> {
+    match f.voucher.try_create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &amount,
+        &(f.env.ledger().timestamp() + 30 * 24 * 60 * 60),
+    ) {
+        Ok(Ok(id)) => Ok(id),
+        Err(Ok(e)) => Err(e),
+        other => panic!("unexpected result {other:?}"),
+    }
 }
 
 #[test]
@@ -5498,6 +5811,8 @@ fn reducing_a_voucher_lowers_the_clinics_exposure() {
     assert_eq!(open_escrow, overpaid + CONSULT_PRICE);
 }
 
+// ----- configurable maximum voucher amount -----
+
 #[test]
 fn maximum_voucher_amount_is_inclusive() {
     let f = setup();
@@ -5565,7 +5880,7 @@ fn zero_maximum_rejected_at_init() {
 #[test]
 fn max_amount_change_obeys_its_notice_period() {
     let f = setup();
-    let new_max = CONSULT_PRICE * 2;
+    let new_max = MID_OVERPAID;
     let effective_at = START_TIME + MAX_AMOUNT_CHANGE_DELAY_SECS;
     f.voucher
         .schedule_max_amount(&f.admin, &new_max, &effective_at);
@@ -5612,4 +5927,856 @@ fn max_amount_change_obeys_its_notice_period() {
         .unwrap()
         .unwrap();
     assert_eq!(err, VoucherError::AmountExceedsMax);
+}
+
+#[test]
+fn invalid_or_missing_max_amount_changes_are_rejected() {
+    let f = setup();
+    let now = START_TIME;
+    let invalid_amount = f
+        .voucher
+        .try_schedule_max_amount(&f.admin, &0i128, &(now + MAX_AMOUNT_CHANGE_DELAY_SECS))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(invalid_amount, VoucherError::InvalidMaxAmount);
+
+    let too_soon = f
+        .voucher
+        .try_schedule_max_amount(
+            &f.admin,
+            &CONSULT_PRICE,
+            &(now + MAX_AMOUNT_CHANGE_DELAY_SECS - 1),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(too_soon, VoucherError::MaxAmountNoticeTooShort);
+
+    let no_pending = f.voucher.try_activate_max_amount().err().unwrap().unwrap();
+    assert_eq!(no_pending, VoucherError::NoPendingMaxAmount);
+}
+
+// ----- dispute bond -----
+
+const BOND_BPS: u32 = 500;
+/// 5% of the consult price.
+const BOND: i128 = CONSULT_PRICE / 20;
+
+/// An attested voucher disputed with a bond posted.
+fn disputed_with_bond(f: &Fixture) -> u64 {
+    f.voucher.set_dispute_bond_bps(&f.admin, &BOND_BPS);
+    let id = fund(f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+    assert_eq!(f.voucher.get_dispute_bond(&id), BOND);
+    assert_escrow(f, CONSULT_PRICE + BOND);
+    id
+}
+
+/// What the funder, the clinic, and the fee account and attester together hold.
+fn holdings(f: &Fixture) -> (i128, i128, i128) {
+    (
+        f.token.balance(&f.funder),
+        f.token.balance(&f.provider),
+        f.token.balance(&f.fee_account) + f.token.balance(&f.attester),
+    )
+}
+
+#[test]
+fn disputes_are_free_until_a_bond_is_configured() {
+    let f = setup();
+    assert_eq!(f.voucher.get_dispute_bond_bps(), 0);
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    let before = f.token.balance(&f.funder);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+    assert_eq!(f.token.balance(&f.funder), before);
+    assert_eq!(f.voucher.get_dispute_bond(&id), 0);
+    assert_escrow(&f, CONSULT_PRICE);
+}
+
+#[test]
+fn bond_returns_to_the_funder_when_the_dispute_is_upheld() {
+    let f = setup();
+    let start = f.token.balance(&f.funder);
+    let id = disputed_with_bond(&f);
+    assert_eq!(f.token.balance(&f.funder), start - CONSULT_PRICE - BOND);
+
+    f.voucher.resolve_dispute(&f.admin, &id, &true);
+    assert_eq!(holdings(&f), (start, 0, 0));
+    assert_eq!(f.voucher.get_dispute_bond(&id), 0);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn bond_is_forfeited_to_the_clinic_when_the_dispute_is_rejected() {
+    let f = setup();
+    let start = f.token.balance(&f.funder);
+    let id = disputed_with_bond(&f);
+
+    f.voucher.resolve_dispute(&f.admin, &id, &false);
+    let fee = CONSULT_PRICE / 100;
+    assert_eq!(
+        holdings(&f),
+        (
+            start - CONSULT_PRICE - BOND,
+            CONSULT_PRICE - fee + BOND,
+            fee
+        ),
+        "the clinic gets the bond; the protocol gets only its usual fee"
+    );
+    assert_eq!(f.voucher.get_dispute_bond(&id), 0);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn bond_follows_a_split_pro_rata_and_rounds_for_the_funder() {
+    for to_provider in [0, 1, CONSULT_PRICE / 3, CONSULT_PRICE - 1, CONSULT_PRICE] {
+        let f = setup();
+        let start = f.token.balance(&f.funder);
+        let id = disputed_with_bond(&f);
+        f.voucher.resolve_split(&f.admin, &id, &to_provider);
+
+        let forfeited = BOND * to_provider / CONSULT_PRICE;
+        let fee = to_provider / 100;
+        assert_eq!(
+            holdings(&f),
+            (
+                start - to_provider - forfeited,
+                to_provider - fee + forfeited,
+                fee
+            ),
+            "split of {to_provider}"
+        );
+        assert_escrow(&f, 0);
+    }
+}
+
+#[test]
+fn bond_returns_when_nobody_resolves_the_dispute() {
+    let f = setup();
+    let start = f.token.balance(&f.funder);
+    let id = disputed_with_bond(&f);
+    advance(&f.env, DISPUTE_RESOLUTION_SECS);
+    f.voucher.refund(&id);
+    assert_eq!(holdings(&f), (start, 0, 0));
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn a_posted_bond_ignores_later_changes_to_the_setting() {
+    for later in [0, MAX_DISPUTE_BOND_BPS] {
+        let f = setup();
+        let start = f.token.balance(&f.funder);
+        let id = disputed_with_bond(&f);
+        f.voucher.set_dispute_bond_bps(&f.admin, &later);
+        f.voucher.resolve_dispute(&f.admin, &id, &true);
+        assert_eq!(f.token.balance(&f.funder), start);
+        assert_escrow(&f, 0);
+    }
+}
+
+#[test]
+fn a_funder_who_cannot_cover_the_bond_cannot_dispute() {
+    let f = setup();
+    f.voucher.set_dispute_bond_bps(&f.admin, &BOND_BPS);
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    let sink = Address::generate(&f.env);
+    f.token
+        .transfer(&f.funder, &sink, &(f.token.balance(&f.funder) - BOND + 1));
+
+    assert!(f.voucher.try_dispute(&f.funder, &id, &1u32).is_err());
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
+    assert_eq!(f.voucher.get_dispute_bond(&id), 0);
+    assert_escrow(&f, CONSULT_PRICE);
+}
+
+#[test]
+fn dispute_bond_setting_is_bounded_and_admin_only() {
+    let f = setup();
+    assert_eq!(
+        f.voucher
+            .try_set_dispute_bond_bps(&f.admin, &(MAX_DISPUTE_BOND_BPS + 1)),
+        Err(Ok(VoucherError::InvalidDisputeBond))
+    );
+    assert_eq!(
+        f.voucher.try_set_dispute_bond_bps(&f.funder, &BOND_BPS),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(f.voucher.get_dispute_bond_bps(), 0);
+
+    f.voucher
+        .set_dispute_bond_bps(&f.admin, &MAX_DISPUTE_BOND_BPS);
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "dispute_bond_changed",
+        &[ScVal::from(&f.admin)],
+        &["bps"],
+    );
+    assert_eq!(f.voucher.get_dispute_bond_bps(), MAX_DISPUTE_BOND_BPS);
+}
+
+/// The single event called `name` from the last invocation.
+fn voucher_event_named(f: &Fixture, name: &str) -> ContractEvent {
+    let events = f.env.events().all().filter_by_contract(&f.voucher.address);
+    let named: std::vec::Vec<ContractEvent> = events
+        .events()
+        .iter()
+        .filter(|e| symbol(&topics(e)[0]) == Some(name))
+        .cloned()
+        .collect();
+    assert_eq!(named.len(), 1, "want exactly one `{name}` event");
+    named[0].clone()
+}
+
+#[test]
+fn dispute_bond_posted_and_released_event_snapshot() {
+    let f = setup();
+    f.voucher.set_dispute_bond_bps(&f.admin, &BOND_BPS);
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+    let e = voucher_event_named(&f, "dispute_bond_posted");
+    assert_layout(
+        &e,
+        "dispute_bond_posted",
+        &[ScVal::from(&f.funder)],
+        &["voucher_id", "amount"],
+    );
+    assert_eq!(field_u64(&e, "voucher_id"), id);
+    assert_eq!(field_i128(&e, "amount"), BOND);
+
+    f.voucher.resolve_split(&f.admin, &id, &(CONSULT_PRICE / 4));
+    let e = voucher_event_named(&f, "dispute_bond_released");
+    assert_layout(
+        &e,
+        "dispute_bond_released",
+        &[ScVal::from(&f.funder), ScVal::from(&f.provider)],
+        &["voucher_id", "returned", "forfeited"],
+    );
+    assert_eq!(field_u64(&e, "voucher_id"), id);
+    assert_eq!(field_i128(&e, "forfeited"), BOND / 4);
+    assert_eq!(field_i128(&e, "returned"), BOND - BOND / 4);
+}
+
+// ----- attester track record -----
+
+#[test]
+fn registry_counts_attestations_and_upheld_disputes() {
+    let f = setup();
+    let attested = |f: &Fixture| {
+        let id = fund(f);
+        f.voucher.claim(&f.provider, &id);
+        f.voucher.attest(&f.attester, &id);
+        f.voucher.dispute(&f.funder, &id, &1u32);
+        id
+    };
+    let stats = |f: &Fixture| {
+        let s = f.registry.attester_stats(&f.attester);
+        (s.attestations, s.disputes_upheld)
+    };
+
+    let id = attested(&f);
+    assert_eq!(stats(&f), (1, 0));
+    f.voucher.resolve_dispute(&f.admin, &id, &true);
+    assert_eq!(stats(&f), (1, 1));
+
+    // Rejected, and split with something for the clinic: not upheld.
+    let id = attested(&f);
+    f.voucher.resolve_dispute(&f.admin, &id, &false);
+    let id = attested(&f);
+    f.voucher.resolve_split(&f.admin, &id, &1);
+    assert_eq!(stats(&f), (3, 1));
+
+    // A split that gives the clinic nothing is a full refund.
+    let id = attested(&f);
+    f.voucher.resolve_split(&f.admin, &id, &0);
+    assert_eq!(stats(&f), (4, 2));
+
+    // Upheld before anyone attested: there is no attester to count against.
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+    f.voucher.resolve_dispute(&f.admin, &id, &true);
+    assert_eq!(stats(&f), (4, 2));
+}
+
+#[test]
+fn a_registry_that_does_not_count_never_blocks_care_or_refunds() {
+    let f = setup();
+    f.registry
+        .set_voucher_contract(&f.admin, &Address::generate(&f.env));
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+    f.voucher.resolve_dispute(&f.admin, &id, &true);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+    assert_eq!(f.registry.attester_stats(&f.attester).attestations, 0);
+}
+
+// ----- structured clinical outcome on attestation (#401) -----
+
+#[test]
+fn attest_with_outcome_records_a_valid_code_and_emits_it() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    f.voucher
+        .attest_with_outcome(&f.attester, &id, &crate::OUTCOME_TREATED);
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.status, VoucherStatus::Attested);
+    assert_eq!(v.outcome_code, crate::OUTCOME_TREATED);
+}
+
+#[test]
+fn attest_with_outcome_rejects_a_code_outside_the_allowed_set() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    let err = f
+        .voucher
+        .try_attest_with_outcome(&f.attester, &id, &99u32)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidOutcomeCode);
+
+    // The voucher is unchanged: still claimed, no outcome recorded.
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.status, VoucherStatus::Claimed);
+    assert_eq!(v.outcome_code, crate::OUTCOME_UNSPECIFIED);
+}
+
+#[test]
+fn plain_attest_leaves_the_outcome_unspecified() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+
+    assert_eq!(
+        f.voucher.get_voucher(&id).outcome_code,
+        crate::OUTCOME_UNSPECIFIED
+    );
+}
+
+// ----- co-funding an unclaimed voucher (#398) -----
+
+#[test]
+fn co_funder_tops_up_an_unclaimed_voucher() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let top_up = 3_000_000i128;
+    f.voucher.add_co_funder(&co_funder, &id, &top_up);
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.amount, CONSULT_PRICE + top_up);
+    assert_eq!(v.co_funder, Some(co_funder));
+    assert_eq!(v.co_funder_share, top_up);
+    assert_escrow(&f, CONSULT_PRICE + top_up);
+}
+
+#[test]
+fn a_second_co_funder_is_rejected() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder_a = Address::generate(&f.env);
+    let co_funder_b = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder_a, &50_000_000i128);
+    f.token.transfer(&f.funder, &co_funder_b, &50_000_000i128);
+
+    f.voucher.add_co_funder(&co_funder_a, &id, &5_000_000i128);
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder_b, &id, &5_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::CoFunderAlreadySet);
+}
+
+#[test]
+fn co_funder_cannot_be_the_funder_or_the_provider() {
+    let f = setup();
+    let id = fund(&f);
+
+    let as_funder = f
+        .voucher
+        .try_add_co_funder(&f.funder, &id, &1_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(as_funder, VoucherError::InvalidCoFunder);
+
+    let as_provider = f
+        .voucher
+        .try_add_co_funder(&f.provider, &id, &1_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(as_provider, VoucherError::InvalidCoFunder);
+}
+
+#[test]
+fn co_funder_cannot_top_up_a_claimed_voucher() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &1_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidStatus);
+}
+
+#[test]
+fn co_funder_contribution_must_be_positive() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &0i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidCoFunderAmount);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &-1i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidCoFunderAmount);
+}
+
+#[test]
+fn co_funder_cannot_push_the_voucher_past_the_configured_maximum() {
+    let f = setup_with_max_amount(FEE_BPS, ATTESTER_SHARE_BPS, CONSULT_PRICE);
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &1i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::AmountExceedsMax);
+}
+
+#[test]
+fn co_funder_cannot_push_the_voucher_above_the_overpayment_cap() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    // Stays within DEFAULT_MAX_VOUCHER_AMOUNT but is above
+    // MAX_OVERPAY_BPS (20%) over the listed service price.
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &10_000_000i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::AmountAboveMaxPrice);
+}
+
+#[test]
+fn co_funder_cannot_push_a_clinic_past_its_escrow_cap() {
+    let f = setup();
+    f.voucher
+        .set_max_escrow_per_provider(&f.admin, &CONSULT_PRICE);
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+
+    let err = f
+        .voucher
+        .try_add_co_funder(&co_funder, &id, &1i128)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::EscrowCapReached);
+}
+
+#[test]
+fn refund_splits_proportionally_between_funder_and_co_funder() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+    let top_up = 3_000_000i128;
+    f.voucher.add_co_funder(&co_funder, &id, &top_up);
+
+    let funder_before = f.token.balance(&f.funder);
+    let co_funder_before = f.token.balance(&co_funder);
+
+    advance(&f.env, 31 * 24 * 60 * 60);
+    f.voucher.refund(&id);
+
+    assert_eq!(f.token.balance(&f.funder), funder_before + CONSULT_PRICE);
+    assert_eq!(f.token.balance(&co_funder), co_funder_before + top_up);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn settlement_pays_the_clinic_the_combined_amount() {
+    let f = setup();
+    let id = fund(&f);
+    let co_funder = Address::generate(&f.env);
+    f.token.transfer(&f.funder, &co_funder, &50_000_000i128);
+    let top_up = 3_000_000i128;
+    f.voucher.add_co_funder(&co_funder, &id, &top_up);
+
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+
+    let provider_before = f.token.balance(&f.provider);
+    f.voucher.settle(&id);
+
+    let total = CONSULT_PRICE + top_up;
+    let fee = total * (FEE_BPS as i128) / 10_000;
+    let net = total - fee;
+    assert_eq!(f.token.balance(&f.provider), provider_before + net);
+    assert_escrow(&f, 0);
+}
+
+// ----- storage migration correctness (#458) -----
+
+#[test]
+fn migrate_rewrites_every_legacy_voucher_layout_in_place() {
+    use soroban_sdk::{TryFromVal, Val, Vec};
+
+    let f = setup();
+    let current_id = fund(&f);
+    assert_eq!(current_id, 1);
+
+    let id_v1 = 2u64;
+    let id_v2 = 3u64;
+    let id_v3 = 4u64;
+    let id_v4 = 5u64;
+    let id_v5 = 6u64;
+    let expiry = START_TIME + 30 * 24 * 60 * 60;
+
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .instance()
+            .set(&crate::DataKey::NextId, &7u64);
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v1),
+            &crate::storage::StoredVoucherV1(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v2),
+            &crate::storage::StoredVoucherV2(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v3),
+            &crate::storage::StoredVoucherV3(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Disputed,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v4),
+            &crate::storage::StoredVoucherV4(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Disputed,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+                7,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v5),
+            &crate::storage::StoredVoucherV5(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+                7,
+                crate::types::OUTCOME_TREATED,
+            ),
+        );
+    });
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+
+    f.env.as_contract(&f.voucher.address, || {
+        for id in id_v1..=id_v5 {
+            let key = crate::DataKey::Voucher(id);
+            let raw: Val = f.env.storage().persistent().get(&key).unwrap();
+            let fields = Vec::<Val>::try_from_val(&f.env, &raw).unwrap();
+            assert_eq!(fields.len() as usize, 18, "voucher {id} was not rewritten");
+            let stored: crate::storage::StoredVoucher =
+                f.env.storage().persistent().get(&key).unwrap();
+            let voucher = stored.into_voucher(id);
+            assert_eq!(voucher.funder, f.funder);
+            assert_eq!(voucher.beneficiary_ref, patient(&f.env));
+            assert_eq!(voucher.provider, f.provider);
+            assert_eq!(voucher.amount, CONSULT_PRICE);
+            assert_eq!(voucher.expires_at, expiry);
+            assert_eq!(voucher.co_funder, None);
+            assert_eq!(voucher.co_funder_share, 0);
+            if id == id_v1 {
+                assert_eq!(voucher.updated_ledger, 0);
+                assert_eq!(voucher.disputed_at, 0);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v2 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, 0);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v3 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v4 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 7);
+                assert_eq!(voucher.outcome_code, 0);
+            } else {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 7);
+                assert_eq!(voucher.outcome_code, crate::types::OUTCOME_TREATED);
+            }
+        }
+
+        // The already-current voucher is untouched and keeps its ledger stamp.
+        let current: crate::storage::StoredVoucher = f
+            .env
+            .storage()
+            .persistent()
+            .get(&crate::DataKey::Voucher(current_id))
+            .unwrap();
+        assert_eq!(current.into_voucher(current_id).updated_ledger, 0);
+    });
+
+    // Running the migration again changes neither the entries nor their data.
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 2);
+    let v = f.voucher.get_voucher(&id_v4);
+    assert_eq!(v.status, VoucherStatus::Disputed);
+    assert_eq!(v.response_code, 7);
+    assert_eq!(v.updated_ledger, 42);
+}
+
+// ----- expiry grace-period warnings (#492) -----
+
+#[test]
+fn expiry_warning_intervals_default_to_seven_days_and_one_day() {
+    let f = setup();
+    let intervals = f.voucher.get_expiry_warning_intervals();
+    assert_eq!(
+        intervals,
+        soroban_sdk::Vec::from_array(
+            &f.env,
+            [
+                crate::DEFAULT_EXPIRY_WARNING_INTERVALS.0,
+                crate::DEFAULT_EXPIRY_WARNING_INTERVALS.1,
+            ]
+        )
+    );
+}
+
+#[test]
+fn expiry_warning_intervals_are_admin_set_and_validated() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+
+    let err = f
+        .voucher
+        .try_set_expiry_warning_intervals(
+            &stranger,
+            &soroban_sdk::Vec::from_array(&f.env, [86_400u64]),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+
+    let err = f
+        .voucher
+        .try_set_expiry_warning_intervals(
+            &f.admin,
+            &soroban_sdk::Vec::from_array(&f.env, [86_400u64, 0u64]),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidExpiryWarningInterval);
+
+    let custom = soroban_sdk::Vec::from_array(&f.env, [10u64 * 86_400, 3u64 * 86_400]);
+    f.voucher.set_expiry_warning_intervals(&f.admin, &custom);
+    assert_eq!(f.voucher.get_expiry_warning_intervals(), custom);
+
+    // An empty list disables warnings.
+    f.voucher
+        .set_expiry_warning_intervals(&f.admin, &soroban_sdk::Vec::<u64>::new(&f.env));
+    assert_eq!(f.voucher.get_expiry_warning_intervals().len(), 0);
+}
+
+#[test]
+fn expiry_warning_fires_once_at_each_due_interval() {
+    let f = setup();
+    let id = fund(&f);
+    let expires_at = START_TIME + 30 * 24 * 60 * 60;
+
+    // Eight days before expiry: still outside the seven-day window.
+    advance(&f.env, 22 * 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+
+    // Seven days before expiry: the seven-day warning fires once.
+    advance(&f.env, 24 * 60 * 60);
+    assert!(f.voucher.check_voucher_expiry(&id));
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "voucher_expiring_soon",
+        &[ScVal::from(&f.funder)],
+        &[
+            "voucher_id",
+            "provider",
+            "service_code",
+            "amount",
+            "expires_at",
+            "interval_secs",
+            "now",
+        ],
+    );
+    assert_eq!(field_u64(&e, "voucher_id"), id);
+    assert_eq!(field_u32(&e, "service_code"), CONSULT);
+    assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
+    assert_eq!(field_u64(&e, "expires_at"), expires_at);
+    assert_eq!(field_u64(&e, "interval_secs"), 7 * 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+
+    // One day before expiry: the one-day warning fires once.
+    advance(&f.env, 6 * 24 * 60 * 60);
+    assert!(f.voucher.check_voucher_expiry(&id));
+    let e = one_event(&f);
+    assert_eq!(field_u64(&e, "interval_secs"), 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+
+    // After expiry no warning fires at all.
+    advance(&f.env, 2 * 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&id));
+}
+
+#[test]
+fn expiry_warning_skips_vouchers_that_can_no_longer_expire() {
+    let f = setup();
+
+    // Settled before expiry: no warning even inside the window.
+    let settled = fund(&f);
+    f.voucher.claim(&f.provider, &settled);
+    f.voucher.attest(&f.attester, &settled);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&settled);
+    f.voucher.set_expiry_warning_intervals(
+        &f.admin,
+        &soroban_sdk::Vec::from_array(&f.env, [30u64 * 24 * 60 * 60]),
+    );
+    assert!(!f.voucher.check_voucher_expiry(&settled));
+
+    // Attested but unsettled: also skipped.
+    let attested = fund(&f);
+    f.voucher.claim(&f.provider, &attested);
+    f.voucher.attest(&f.attester, &attested);
+    assert!(!f.voucher.check_voucher_expiry(&attested));
+
+    // An empty interval list disables warnings for a live funded voucher.
+    let funded = fund(&f);
+    f.voucher
+        .set_expiry_warning_intervals(&f.admin, &soroban_sdk::Vec::<u64>::new(&f.env));
+    advance(&f.env, 24 * 60 * 60);
+    assert!(!f.voucher.check_voucher_expiry(&funded));
 }

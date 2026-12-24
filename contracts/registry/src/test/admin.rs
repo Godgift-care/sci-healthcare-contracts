@@ -182,7 +182,7 @@ fn provider_cannot_reinstate_itself() {
     let f = setup();
     let provider = suspended_provider(&f);
     assert_eq!(
-        try_reinstate_as(&f, &provider, &provider, &ProviderStatus::Active),
+        try_reinstate_as(&f, &provider, &provider),
         RegistryError::NotAuthorized
     );
     assert_still_suspended(&f, &provider);
@@ -194,7 +194,7 @@ fn stranger_cannot_reinstate_a_provider() {
     let provider = suspended_provider(&f);
     let stranger = Address::generate(&f.env);
     assert_eq!(
-        try_reinstate_as(&f, &stranger, &provider, &ProviderStatus::Active),
+        try_reinstate_as(&f, &stranger, &provider),
         RegistryError::NotAuthorized
     );
     assert_still_suspended(&f, &provider);
@@ -207,7 +207,7 @@ fn another_active_provider_cannot_reinstate_a_provider() {
     let other = Address::generate(&f.env);
     activate(&f, &other);
     assert_eq!(
-        try_reinstate_as(&f, &other, &provider, &ProviderStatus::Active),
+        try_reinstate_as(&f, &other, &provider),
         RegistryError::NotAuthorized
     );
     let p = f.client.get_provider(&provider);
@@ -222,7 +222,7 @@ fn pending_admin_cannot_reinstate_before_accepting() {
     let nominee = Address::generate(&f.env);
     f.client.propose_admin(&f.admin, &nominee);
     assert_eq!(
-        try_reinstate_as(&f, &nominee, &provider, &ProviderStatus::Active),
+        try_reinstate_as(&f, &nominee, &provider),
         RegistryError::NotAuthorized
     );
     assert_still_suspended(&f, &provider);
@@ -237,7 +237,7 @@ fn previous_admin_cannot_reinstate_after_handover() {
     f.client.accept_admin(&new_admin);
 
     assert_eq!(
-        try_reinstate_as(&f, &f.admin, &provider, &ProviderStatus::Active),
+        try_reinstate_as(&f, &f.admin, &provider),
         RegistryError::NotAuthorized
     );
     assert_still_suspended(&f, &provider);

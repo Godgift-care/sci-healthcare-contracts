@@ -161,6 +161,17 @@ pub enum DataKey {
     PresenceThreshold,
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// Bond a funder posts to dispute, in basis points of the voucher
+    /// amount. Unset or 0 means disputing is free.
+    DisputeBondBps,
+    /// Bond held for a voucher's open dispute. Absent when none was posted.
+    DisputeBond(u64),
+    /// Seconds before a voucher expires at which `check_voucher_expiry`
+    /// warns. Absent means the default intervals.
+    ExpiryWarningIntervals,
+    /// Intervals already warned for a voucher. Written only after a warning
+    /// fires, so an un-warned voucher pays for no extra entry.
+    ExpiryWarned(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -272,21 +283,25 @@ pub enum VoucherError {
     InvalidCoFunderAmount = 50,
     /// The co-funder is the same address as the funder, or the provider.
     InvalidCoFunder = 51,
+    /// The receipt book refused to mint the care receipt. The payout is
+    /// rolled back with it, so the call can be retried.
+    ReceiptMintFailed = 52,
+    /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
+    InvalidDisputeBond = 53,
+    /// An expiry warning interval was zero.
+    InvalidExpiryWarningInterval = 54,
 }
 
-/// Clinical outcome codes recorded by an attester alongside attestation.
-/// They are informational: the funds flow does not depend on the value.
+/// Clinical outcome recorded alongside an attestation, bounded to a known
+/// set so the indexer and any downstream reporting can trust the value.
 pub const OUTCOME_UNSPECIFIED: u32 = 0;
 pub const OUTCOME_TREATED: u32 = 1;
 pub const OUTCOME_REFERRED: u32 = 2;
 pub const OUTCOME_NO_SHOW: u32 = 3;
 
-/// True when `code` is one of the four outcome codes above.
+/// Whether `code` is one of the allowed outcome codes.
 pub fn is_valid_outcome_code(code: u32) -> bool {
-    matches!(
-        code,
-        OUTCOME_UNSPECIFIED | OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW
-    )
+    matches!(code, OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW)
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
