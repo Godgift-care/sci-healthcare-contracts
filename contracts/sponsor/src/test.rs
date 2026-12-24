@@ -150,8 +150,9 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         min_voucher_amount: 0,
         min_voucher_age_secs: 0,
         eligible_countries: Vec::new(env),
-        eligible_service_codes: Vec::new(env),
         eligible_providers: Vec::new(env),
+        eligible_service_codes: Vec::new(env),
+
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -220,8 +221,9 @@ fn rules_are_stored_and_read_back() {
         min_voucher_amount: 1_000,
         min_voucher_age_secs: 60,
         eligible_countries: vec![&f.env, String::from_str(&f.env, "NG")],
-        eligible_service_codes: vec![&f.env, CONSULT],
         eligible_providers: Vec::new(&f.env),
+        eligible_service_codes: vec![&f.env, CONSULT],
+
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -2101,8 +2103,9 @@ fn stored_type_fixtures_decode_against_current_code() {
         min_voucher_amount: 1_000,
         min_voucher_age_secs: 3_600,
         eligible_countries: vec![&env, String::from_str(&env, "NG")],
-        eligible_service_codes: vec![&env, CONSULT],
         eligible_providers: Vec::new(&env),
+        eligible_service_codes: vec![&env, CONSULT],
+
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -2170,6 +2173,132 @@ fn stored_type_fixtures_decode_against_current_code() {
             service_code: CONSULT,
             matched_at: START_TIME,
         },
+    );
+}
+
+// ----- withdrawal notice -----
+
+#[test]
+fn withdrawal_notice_delays_and_guards_unmatched_funds() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk.set_withdraw_notice(&f.admin, &DAY);
+    assert_eq!(f.desk.get_withdraw_notice(), DAY);
+
+    // No request yet.
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &1_000),
+        Err(Ok(SponsorError::NoWithdrawRequest))
+    );
+
+    f.desk.request_withdraw(&f.sponsor, &1_000);
+    let request = f.desk.get_withdraw_request(&f.sponsor).unwrap();
+    assert_eq!(request.amount, 1_000);
+    assert_eq!(request.unlock_at, START_TIME + DAY);
+
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &2_000),
+        Err(Ok(SponsorError::WithdrawAmountMismatch))
+    );
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &1_000),
+        Err(Ok(SponsorError::WithdrawNoticeNotElapsed))
+    );
+
+    advance(&f.env, DAY);
+    f.desk.withdraw(&f.sponsor, &1_000);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 1_000);
+    assert_eq!(f.desk.get_withdraw_request(&f.sponsor), None);
+}
+
+#[test]
+fn a_match_during_notice_prevents_the_withdrawal() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    f.desk.set_withdraw_notice(&f.admin, &DAY);
+
+    f.desk.request_withdraw(&f.sponsor, &BUDGET);
+    let original = fund(&f);
+    f.desk.match_voucher(&f.sponsor, &original);
+
+    advance(&f.env, DAY);
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &BUDGET),
+        Err(Ok(SponsorError::WithdrawExceedsBudget))
+    );
+}
+
+#[test]
+fn extra_rule_and_withdrawal_errors_are_typed() {
+    let f = setup();
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.cap_per_provider = -1;
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.starts_at = 10;
+    bad.ends_at = 5;
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    for _ in 0..21 {
+        bad.eligible_providers.push_back(Address::generate(&f.env));
+    }
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    assert_eq!(
+        f.desk.try_request_withdraw(&f.sponsor, &0),
+        Err(Ok(SponsorError::InvalidAmount))
+    );
+    assert_eq!(
+        f.desk.try_request_withdraw(&f.sponsor, &(BUDGET + 1)),
+        Err(Ok(SponsorError::WithdrawExceedsBudget))
+    );
+
+    assert_eq!(
+        f.desk.try_cancel_withdraw_request(&f.sponsor),
+        Err(Ok(SponsorError::NoWithdrawRequest))
+    );
+    f.desk.request_withdraw(&f.sponsor, &1_000);
+    f.desk.cancel_withdraw_request(&f.sponsor);
+    assert_eq!(f.desk.get_withdraw_request(&f.sponsor), None);
+}
+
+#[test]
+fn provider_and_cap_rules_are_enforced() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let other = Address::generate(&f.env);
+
+    let mut r = rules(&f.env, ONE_FOR_ONE, CAP);
+    r.eligible_providers = vec![&f.env, other];
+    f.desk.set_rules(&f.sponsor, &r);
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::ProviderNotEligible))
+    );
+
+    let mut r = rules(&f.env, ONE_FOR_ONE, CAP);
+    r.cap_per_provider = 1;
+    f.desk.set_rules(&f.sponsor, &r);
+    let original2 = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original2),
+        Err(Ok(SponsorError::CapExceeded))
     );
 }
 

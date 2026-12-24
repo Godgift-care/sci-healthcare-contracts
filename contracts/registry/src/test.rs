@@ -2283,3 +2283,78 @@ fn suspending_one_clinic_keeps_the_others_in_the_country_index() {
     let owners: std::vec::Vec<Address> = left.iter().map(|p| p.owner).collect();
     assert_eq!(owners, [third, second], "the last clinic takes the gap");
 }
+
+// ----- registration deposits (branch coverage) -----
+
+#[test]
+fn registration_deposit_is_taken_and_returned_or_forwarded() {
+    let f = setup();
+    let issuer = Address::generate(&f.env);
+    let sac = f.env.register_stellar_asset_contract_v2(issuer);
+    let token_addr = sac.address();
+    let token = token::Client::new(&f.env, &token_addr);
+    let token_admin = token::StellarAssetClient::new(&f.env, &token_addr);
+    let fee_account = Address::generate(&f.env);
+    let amount: i128 = 500;
+
+    assert_eq!(
+        f.client
+            .try_set_registration_deposit(&f.admin, &token_addr, &-1, &fee_account),
+        Err(Ok(RegistryError::InvalidDepositAmount))
+    );
+
+    f.client
+        .set_registration_deposit(&f.admin, &token_addr, &amount, &fee_account);
+    let config = f.client.registration_deposit().unwrap();
+    assert_eq!(config.token, token_addr);
+    assert_eq!(config.amount, amount);
+    assert_eq!(config.fee_account, fee_account);
+
+    // Activation returns the deposit to the owner.
+    let owner = Address::generate(&f.env);
+    token_admin.mint(&owner, &amount);
+    f.client.register_provider(
+        &owner,
+        &String::from_str(&f.env, "Deposit Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    assert_eq!(token.balance(&owner), 0);
+    assert_eq!(token.balance(&f.client.address), amount);
+    f.client
+        .set_provider_status(&f.admin, &owner, &ProviderStatus::Active, &REASON_VERIFIED);
+    assert_eq!(token.balance(&owner), amount);
+    assert_eq!(token.balance(&f.client.address), 0);
+
+    // Rejection forwards the deposit to the fee account.
+    let rejected = Address::generate(&f.env);
+    token_admin.mint(&rejected, &amount);
+    f.client.register_provider(
+        &rejected,
+        &String::from_str(&f.env, "Rejected Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.client.set_provider_status(
+        &f.admin,
+        &rejected,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+    assert_eq!(token.balance(&rejected), 0);
+    assert_eq!(token.balance(&fee_account), amount);
+    assert_eq!(token.balance(&f.client.address), 0);
+
+    // Retiring while pending returns the deposit.
+    let retiring = Address::generate(&f.env);
+    token_admin.mint(&retiring, &amount);
+    f.client.register_provider(
+        &retiring,
+        &String::from_str(&f.env, "Retiring Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.client.retire(&retiring, &5);
+    assert_eq!(token.balance(&retiring), amount);
+    assert_eq!(token.balance(&f.client.address), 0);
+}

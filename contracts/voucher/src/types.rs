@@ -67,6 +67,9 @@ pub struct Voucher {
     pub updated_ledger: u32,
     /// Clinic's response to a dispute; zero means no response was submitted.
     pub response_code: u32,
+    /// Optional 32-byte memo the funder attached, e.g. an external payment
+    /// reference or invoice id. Carries no patient data.
+    pub memo: Option<BytesN<32>>,
     /// Clinical outcome code recorded by the attester alongside attestation;
     /// zero (`OUTCOME_UNSPECIFIED`) means `attest` was used instead of
     /// `attest_with_outcome`, or no outcome was given.
@@ -96,6 +99,34 @@ pub struct VoucherOptions {
     /// protocol-wide `Config.dispute_window`. Must lie within the dispute
     /// window bounds.
     pub dispute_window: Option<u64>,
+    /// Optional 32-byte memo stored on the voucher.
+    pub memo: Option<BytesN<32>>,
+}
+
+/// A repeating voucher schedule for an ongoing treatment plan.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoucherSeries {
+    pub id: u64,
+    pub funder: Address,
+    pub beneficiary_ref: BytesN<32>,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    /// How long each issued voucher stays valid.
+    pub validity_secs: u64,
+    /// Minimum time between two issued vouchers.
+    pub interval_secs: u64,
+    /// Earliest ledger time the next voucher may be issued.
+    pub next_issue_at: u64,
+    /// Voucher that funded the plan and set its terms.
+    pub original_voucher_id: u64,
+    /// Most recently issued voucher in the series.
+    pub last_voucher_id: u64,
+    /// Number of vouchers issued after the original.
+    pub issued_count: u32,
+    /// Whether new vouchers may still be issued.
+    pub active: bool,
 }
 
 /// Protocol-level settings, fixed at initialization.
@@ -147,6 +178,14 @@ pub enum DataKey {
     /// Shortest and longest per-voucher dispute window a funder may choose.
     /// Unset means `DEFAULT_DISPUTE_WINDOW_BOUNDS`.
     DisputeWindowBounds,
+    /// Contributions to a voucher from each funder: `(address, amount)`.
+    Contributions(u64),
+    /// Next voucher series id, starting at 1.
+    NextSeriesId,
+    /// One voucher series schedule.
+    Series(u64),
+    /// Series id a voucher belongs to.
+    VoucherSeries(u64),
     /// Total amount held in escrow by vouchers that are not yet settled or
     /// refunded. Kept in instance storage and updated on every movement of
     /// funds, so `escrow_summary` can report it without scanning vouchers.
@@ -290,6 +329,18 @@ pub enum VoucherError {
     InvalidDisputeBond = 53,
     /// An expiry warning interval was zero.
     InvalidExpiryWarningInterval = 54,
+    /// The contribution amount is not positive.
+    InvalidContribution = 55,
+    /// The series interval must be positive.
+    InvalidSeriesInterval = 56,
+    /// The next series voucher is not due yet.
+    SeriesNotDue = 57,
+    /// The series is inactive.
+    SeriesInactive = 58,
+    /// No series has that id.
+    SeriesNotFound = 59,
+    /// A memo is only valid on a funded voucher.
+    MemoNotAllowed = 60,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

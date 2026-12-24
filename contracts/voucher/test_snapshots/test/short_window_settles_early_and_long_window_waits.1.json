@@ -220,6 +220,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "memo"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "presence_commitment"
                       },
                       "val": "void"
@@ -290,6 +296,12 @@
                       "val": {
                         "u64": "864000"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "memo"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -1383,6 +1395,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "memo"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "presence_commitment"
                     },
                     "val": "void"
@@ -1422,6 +1440,12 @@
                     "val": {
                       "u64": "864000"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "memo"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -1508,7 +1532,8 @@
                   "void",
                   {
                     "i128": "0"
-                  }
+                  },
+                  "void"
                 ]
               }
             }
@@ -1588,7 +1613,8 @@
                   "void",
                   {
                     "i128": "0"
-                  }
+                  },
+                  "void"
                 ]
               }
             }

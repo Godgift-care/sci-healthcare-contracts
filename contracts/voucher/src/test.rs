@@ -1748,6 +1748,7 @@ fn released_voucher_with_presence_commitment_can_be_reclaimed_with_proof() {
         &VoucherOptions {
             presence_commitment: Some(commit(&f.env, &secret)),
             dispute_window: None,
+            memo: None,
         },
     );
     f.voucher.claim_with_proof(&f.provider, &id, &secret);
@@ -3572,6 +3573,7 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &VoucherOptions {
                     presence_commitment: Some(commit(env, &secret)),
                     dispute_window: None,
+                    memo: None,
                 },
             );
             voucher.claim_with_proof(&f.f.provider, &id, &secret);
@@ -4397,6 +4399,7 @@ fn committed(f: &Fixture, secret: &[u8]) -> u64 {
         &VoucherOptions {
             presence_commitment: Some(commit(&f.env, &secret)),
             dispute_window: None,
+            memo: None,
         },
     )
 }
@@ -4407,6 +4410,7 @@ fn windowed(f: &Fixture, window: u64) -> u64 {
         &VoucherOptions {
             presence_commitment: None,
             dispute_window: Some(window),
+            memo: None,
         },
     )
 }
@@ -4501,6 +4505,7 @@ fn options_are_readable_and_plain_vouchers_have_none() {
     let options = VoucherOptions {
         presence_commitment: Some(commit(&f.env, &secret)),
         dispute_window: Some(5 * 24 * 60 * 60),
+        memo: None,
     };
     let id = fund_with(&f, &options);
     assert_eq!(f.voucher.get_voucher_options(&id), options);
@@ -4606,6 +4611,7 @@ fn presence_threshold_requires_a_commitment_above_it() {
     let options = VoucherOptions {
         presence_commitment: Some(commit(&f.env, &secret)),
         dispute_window: None,
+        memo: None,
     };
     let id = f.voucher.create_voucher_with_options(
         &f.funder,
@@ -4716,6 +4722,7 @@ fn dispute_window_outside_the_bounds_is_rejected() {
             &VoucherOptions {
                 presence_commitment: None,
                 dispute_window: Some(window),
+                memo: None,
             },
         )
     };
@@ -5196,6 +5203,48 @@ fn v5_voucher_layout_still_decodes() {
     assert_eq!(v.outcome_code, crate::types::OUTCOME_TREATED);
     assert_eq!(v.co_funder, None);
     assert_eq!(v.co_funder_share, 0);
+}
+
+#[test]
+fn v6_voucher_layout_still_decodes() {
+    let f = setup();
+    let id = 82u64;
+    let co_funder = Address::generate(&f.env);
+    let old = crate::storage::StoredVoucherV6(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        42,
+        START_TIME + 25,
+        7,
+        crate::types::OUTCOME_TREATED,
+        Some(co_funder.clone()),
+        250,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.updated_ledger, 42);
+    assert_eq!(v.disputed_at, START_TIME + 25);
+    assert_eq!(v.response_code, 7);
+    assert_eq!(v.outcome_code, crate::types::OUTCOME_TREATED);
+    assert_eq!(v.co_funder, Some(co_funder));
+    assert_eq!(v.co_funder_share, 250);
+    assert_eq!(v.memo, None);
 }
 
 #[test]
@@ -6464,6 +6513,253 @@ fn settlement_pays_the_clinic_the_combined_amount() {
     assert_escrow(&f, 0);
 }
 
+// ----- multi-funder contributions -----
+
+#[test]
+fn contributions_are_tracked_and_refunded_proportionally() {
+    let f = setup();
+    let id = fund(&f);
+    let contributor = Address::generate(&f.env);
+    token::StellarAssetClient::new(&f.env, &f.token.address).mint(&contributor, &CONSULT_PRICE);
+    let contributor_before = f.token.balance(&contributor);
+
+    f.voucher
+        .contribute(&contributor, &id, &(CONSULT_PRICE / 2));
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE * 3 / 2);
+    let list = f.voucher.get_contributions(&id);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list.get(0).unwrap(), (f.funder.clone(), CONSULT_PRICE));
+    assert_eq!(
+        list.get(1).unwrap(),
+        (contributor.clone(), CONSULT_PRICE / 2)
+    );
+
+    advance(&f.env, 31 * 24 * 60 * 60);
+    f.voucher.refund(&id);
+    assert_eq!(f.token.balance(&f.funder), 1_000_000_000);
+    assert_eq!(f.token.balance(&contributor), contributor_before);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+}
+
+// ----- voucher series -----
+
+#[test]
+fn a_series_issues_a_linked_voucher_on_its_interval() {
+    let f = setup();
+    let original = fund(&f);
+    let series_id = f
+        .voucher
+        .create_voucher_series(&f.funder, &original, &(10 * 24 * 60 * 60));
+    assert_eq!(f.voucher.get_voucher_series_id(&original), Some(series_id));
+
+    assert_eq!(
+        f.voucher.try_issue_series_voucher(&f.funder, &series_id),
+        Err(Ok(VoucherError::SeriesNotDue))
+    );
+    advance(&f.env, 10 * 24 * 60 * 60);
+    let next = f.voucher.issue_series_voucher(&f.funder, &series_id);
+    assert_ne!(next, original);
+    let issued = f.voucher.get_voucher(&next);
+    assert_eq!(issued.amount, CONSULT_PRICE);
+    assert_eq!(issued.service_code, CONSULT);
+    assert_eq!(issued.funder, f.funder);
+    assert_eq!(f.voucher.get_voucher_series_id(&next), Some(series_id));
+    let series = f.voucher.get_series(&series_id);
+    assert_eq!(series.last_voucher_id, next);
+    assert_eq!(series.issued_count, 1);
+}
+
+// ----- memo -----
+
+#[test]
+fn memo_is_optional_and_can_be_set_before_claim() {
+    let f = setup();
+    let memo = BytesN::from_array(&f.env, &[7u8; 32]);
+    let id = f.voucher.create_voucher_with_memo(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &(START_TIME + 30 * 24 * 60 * 60),
+        &Some(memo.clone()),
+    );
+    assert_eq!(f.voucher.get_voucher(&id).memo, Some(memo.clone()));
+
+    let plain = fund(&f);
+    assert_eq!(f.voucher.get_voucher(&plain).memo, None);
+    f.voucher.set_memo(&f.funder, &plain, &Some(memo.clone()));
+    assert_eq!(f.voucher.get_voucher(&plain).memo, Some(memo));
+
+    f.voucher.claim(&f.provider, &plain);
+    assert_eq!(
+        f.voucher.try_set_memo(&f.funder, &plain, &None),
+        Err(Ok(VoucherError::MemoNotAllowed))
+    );
+}
+
+// ----- memo, contribution and series error paths -----
+
+#[test]
+fn memo_and_contribution_errors_are_typed() {
+    let f = setup();
+    let id = fund(&f);
+    let stranger = Address::generate(&f.env);
+    let memo = BytesN::from_array(&f.env, &[1u8; 32]);
+
+    assert_eq!(
+        f.voucher.try_set_memo(&stranger, &id, &Some(memo)),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_contribute(&f.provider, &id, &1_000),
+        Err(Ok(VoucherError::SelfFunded))
+    );
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &id, &0),
+        Err(Ok(VoucherError::InvalidContribution))
+    );
+    assert_eq!(
+        f.voucher
+            .try_contribute(&f.funder, &id, &DEFAULT_MAX_VOUCHER_AMOUNT),
+        Err(Ok(VoucherError::AmountExceedsMax))
+    );
+
+    let capped = fund(&f);
+    f.voucher
+        .set_max_escrow_per_provider(&f.admin, &(CONSULT_PRICE + 1));
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &capped, &2),
+        Err(Ok(VoucherError::EscrowCapReached))
+    );
+    f.voucher.set_max_escrow_per_provider(&f.admin, &0);
+
+    let claimed = fund(&f);
+    f.voucher.claim(&f.provider, &claimed);
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &claimed, &1),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+
+    let expired = fund(&f);
+    advance(&f.env, 31 * 24 * 60 * 60);
+    assert_eq!(
+        f.voucher.try_contribute(&f.funder, &expired, &1),
+        Err(Ok(VoucherError::VoucherExpired))
+    );
+}
+
+#[test]
+fn contributions_merge_and_plain_vouchers_report_the_funder() {
+    let f = setup();
+    let plain = fund(&f);
+    let list = f.voucher.get_contributions(&plain);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list.get(0).unwrap(), (f.funder.clone(), CONSULT_PRICE));
+
+    f.voucher
+        .contribute(&f.funder, &plain, &(CONSULT_PRICE / 2));
+    let list = f.voucher.get_contributions(&plain);
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        list.get(0).unwrap(),
+        (f.funder.clone(), CONSULT_PRICE + CONSULT_PRICE / 2)
+    );
+}
+
+#[test]
+fn series_errors_and_toggling() {
+    let f = setup();
+    let day = 24 * 60 * 60;
+    let original = fund(&f);
+    let stranger = Address::generate(&f.env);
+
+    assert_eq!(
+        f.voucher
+            .try_create_voucher_series(&f.funder, &original, &0),
+        Err(Ok(VoucherError::InvalidSeriesInterval))
+    );
+    assert_eq!(
+        f.voucher
+            .try_create_voucher_series(&stranger, &original, &day),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    let claimed = fund(&f);
+    f.voucher.claim(&f.provider, &claimed);
+    assert_eq!(
+        f.voucher
+            .try_create_voucher_series(&f.funder, &claimed, &day),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+
+    let series_id = f.voucher.create_voucher_series(&f.funder, &original, &day);
+    assert_eq!(
+        f.voucher.try_issue_series_voucher(&stranger, &series_id),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher
+            .try_set_series_active(&stranger, &series_id, &false),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    f.voucher.set_series_active(&f.funder, &series_id, &false);
+    assert!(!f.voucher.get_series(&series_id).active);
+    advance(&f.env, day);
+    assert_eq!(
+        f.voucher.try_issue_series_voucher(&f.funder, &series_id),
+        Err(Ok(VoucherError::SeriesInactive))
+    );
+    f.voucher.set_series_active(&f.funder, &series_id, &true);
+    let next = f.voucher.issue_series_voucher(&f.funder, &series_id);
+    assert_eq!(f.voucher.get_voucher_series_id(&next), Some(series_id));
+
+    // A funding failure inside issue propagates.
+    let series2 = f.voucher.create_voucher_series(&f.funder, &original, &day);
+    advance(&f.env, day);
+    f.registry.set_provider_status(
+        &f.admin,
+        &f.provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+    assert_eq!(
+        f.voucher.try_issue_series_voucher(&f.funder, &series2),
+        Err(Ok(VoucherError::ProviderNotActive))
+    );
+}
+
+#[test]
+fn settlement_fails_when_receipt_mint_fails() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+
+    let stranger = Address::generate(&f.env);
+    f.receipts.propose_minter(&f.admin, &stranger);
+    f.receipts.accept_minter(&stranger);
+
+    assert_eq!(
+        f.voucher.try_settle(&id),
+        Err(Ok(VoucherError::ReceiptMintFailed))
+    );
+}
+
+#[test]
+fn add_co_funder_works_when_service_has_no_price() {
+    let f = setup();
+    let id = fund(&f);
+    f.registry.remove_service(&f.provider, &CONSULT);
+
+    let co = Address::generate(&f.env);
+    token::StellarAssetClient::new(&f.env, &f.token.address).mint(&co, &CONSULT_PRICE);
+    f.voucher.add_co_funder(&co, &id, &(CONSULT_PRICE / 2));
+
+    let list = f.voucher.get_contributions(&id);
+    assert_eq!(list.len(), 2);
+}
+
 // ----- storage migration correctness (#458) -----
 
 #[test]
@@ -6479,13 +6775,14 @@ fn migrate_rewrites_every_legacy_voucher_layout_in_place() {
     let id_v3 = 4u64;
     let id_v4 = 5u64;
     let id_v5 = 6u64;
+    let id_v6 = 7u64;
     let expiry = START_TIME + 30 * 24 * 60 * 60;
 
     f.env.as_contract(&f.voucher.address, || {
         f.env
             .storage()
             .instance()
-            .set(&crate::DataKey::NextId, &7u64);
+            .set(&crate::DataKey::NextId, &8u64);
         f.env.storage().persistent().set(
             &crate::DataKey::Voucher(id_v1),
             &crate::storage::StoredVoucherV1(
@@ -6581,17 +6878,40 @@ fn migrate_rewrites_every_legacy_voucher_layout_in_place() {
                 crate::types::OUTCOME_TREATED,
             ),
         );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v6),
+            &crate::storage::StoredVoucherV6(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+                7,
+                crate::types::OUTCOME_TREATED,
+                None,
+                0,
+            ),
+        );
     });
 
     f.voucher.migrate(&f.admin);
     assert_eq!(f.voucher.get_storage_version(), 1);
 
     f.env.as_contract(&f.voucher.address, || {
-        for id in id_v1..=id_v5 {
+        for id in id_v1..=id_v6 {
             let key = crate::DataKey::Voucher(id);
             let raw: Val = f.env.storage().persistent().get(&key).unwrap();
             let fields = Vec::<Val>::try_from_val(&f.env, &raw).unwrap();
-            assert_eq!(fields.len() as usize, 18, "voucher {id} was not rewritten");
+            assert_eq!(fields.len() as usize, 19, "voucher {id} was not rewritten");
             let stored: crate::storage::StoredVoucher =
                 f.env.storage().persistent().get(&key).unwrap();
             let voucher = stored.into_voucher(id);

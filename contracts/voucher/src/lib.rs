@@ -59,26 +59,30 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
-    VoucherRefunded, VoucherSettled,
+    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherContributed,
+    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherMemoSet,
+    VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSeriesCreated,
+    VoucherSeriesIssued, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
     is_valid_outcome_code, Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions,
-    VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED, OUTCOME_TREATED, OUTCOME_UNSPECIFIED,
+    VoucherSeries, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED, OUTCOME_TREATED,
+    OUTCOME_UNSPECIFIED,
 };
 
 use storage::{
-    bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
-    migrate_legacy_vouchers, peek_next_id, read_attestation_cap, read_attestations, read_config,
-    read_dispute_bond, read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap,
-    read_expiry_warned, read_expiry_warning_intervals, read_exposure, read_open_escrow,
-    read_options, read_pending_max_amount, read_presence_threshold, read_voucher,
+    bump_next_id, bump_next_series_id, decrease_open_escrow, extend_instance, has_config,
+    increase_open_escrow, migrate_legacy_vouchers, peek_next_id, read_attestation_cap,
+    read_attestations, read_config, read_contributions, read_dispute_bond, read_dispute_bond_bps,
+    read_dispute_window_bounds, read_escrow_cap, read_expiry_warned, read_expiry_warning_intervals,
+    read_exposure, read_open_escrow, read_options, read_pending_max_amount,
+    read_presence_threshold, read_series, read_voucher, read_voucher_series,
     read_voucher_without_extend, remove_dispute_bond, write_attestation_cap, write_attestations,
-    write_config, write_dispute_bond, write_dispute_bond_bps, write_dispute_window_bounds,
-    write_escrow_cap, write_expiry_warned, write_expiry_warning_intervals, write_exposure,
-    write_options, write_pending_max_amount, write_presence_threshold, write_voucher,
+    write_config, write_contributions, write_dispute_bond, write_dispute_bond_bps,
+    write_dispute_window_bounds, write_escrow_cap, write_expiry_warned,
+    write_expiry_warning_intervals, write_exposure, write_options, write_pending_max_amount,
+    write_presence_threshold, write_series, write_voucher, write_voucher_series,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -283,6 +287,303 @@ impl VoucherEscrow {
         )
     }
 
+    /// `create_voucher` with an optional 32-byte memo (for example an
+    /// external payment reference or invoice id). `None` leaves the field
+    /// empty, the same as `create_voucher`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_voucher_with_memo(
+        env: Env,
+        funder: Address,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        expires_at: u64,
+        memo: Option<BytesN<32>>,
+    ) -> Result<u64, VoucherError> {
+        Self::fund(
+            &env,
+            funder,
+            beneficiary_ref,
+            provider,
+            service_code,
+            amount,
+            expires_at,
+            VoucherOptions {
+                presence_commitment: None,
+                dispute_window: None,
+                memo,
+            },
+            None,
+        )
+    }
+
+    /// Sets or clears the memo on a `Funded` voucher. Only its funder may do
+    /// so, and once the clinic has claimed it the memo is fixed.
+    pub fn set_memo(
+        env: Env,
+        funder: Address,
+        voucher_id: u64,
+        memo: Option<BytesN<32>>,
+    ) -> Result<(), VoucherError> {
+        funder.require_auth();
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.funder != funder {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Funded {
+            return Err(VoucherError::MemoNotAllowed);
+        }
+        voucher.memo = memo;
+        write_voucher(&env, &mut voucher);
+        VoucherMemoSet { funder, voucher_id }.publish(&env);
+        Ok(())
+    }
+
+    /// Adds more money to an already `Funded` voucher from another address.
+    ///
+    /// The voucher keeps its terms and its original funder, and each
+    /// contributor's share is recorded so a refund returns money in
+    /// proportion to what each address paid.
+    pub fn contribute(
+        env: Env,
+        funder: Address,
+        voucher_id: u64,
+        amount: i128,
+    ) -> Result<(), VoucherError> {
+        funder.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.status != VoucherStatus::Funded {
+            return Err(VoucherError::InvalidStatus);
+        }
+        if funder == voucher.provider {
+            return Err(VoucherError::SelfFunded);
+        }
+        if amount <= 0 {
+            return Err(VoucherError::InvalidContribution);
+        }
+        if env.ledger().timestamp() >= voucher.expires_at {
+            return Err(VoucherError::VoucherExpired);
+        }
+
+        let config = read_config(&env)?;
+        let new_total = voucher
+            .amount
+            .checked_add(amount)
+            .ok_or(VoucherError::MathOverflow)?;
+        if new_total > config.max_amount {
+            return Err(VoucherError::AmountExceedsMax);
+        }
+
+        let exposure = read_exposure(&env, &voucher.provider);
+        let escrowed = exposure
+            .value
+            .checked_add(amount)
+            .ok_or(VoucherError::MathOverflow)?;
+        let escrow_cap = read_escrow_cap(&env);
+        if escrow_cap > 0 && escrowed > escrow_cap {
+            return Err(VoucherError::EscrowCapReached);
+        }
+
+        let token_client = token::Client::new(&env, &config.token);
+        Self::receive(&env, &token_client, &funder, amount)?;
+        increase_open_escrow(&env, amount)?;
+        write_exposure(
+            &env,
+            &voucher.provider,
+            &Exposure {
+                vouchers: exposure.vouchers,
+                value: escrowed,
+            },
+        );
+
+        let mut contributions = read_contributions(&env, voucher_id);
+        if contributions.is_empty() {
+            contributions.push_back((voucher.funder.clone(), voucher.amount));
+        }
+        let mut merged = false;
+        let mut next_list = Vec::new(&env);
+        for (addr, share) in contributions.iter() {
+            if addr == funder {
+                next_list.push_back((
+                    addr,
+                    share
+                        .checked_add(amount)
+                        .ok_or(VoucherError::MathOverflow)?,
+                ));
+                merged = true;
+            } else {
+                next_list.push_back((addr, share));
+            }
+        }
+        if !merged {
+            next_list.push_back((funder.clone(), amount));
+        }
+        write_contributions(&env, voucher_id, &next_list);
+
+        voucher.amount = new_total;
+        write_voucher(&env, &mut voucher);
+
+        VoucherContributed {
+            funder,
+            voucher_id,
+            amount,
+            total: new_total,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Every address that has paid into a voucher and what each one put in.
+    /// An empty list means a single funder with no extra contributions.
+    pub fn get_contributions(
+        env: Env,
+        voucher_id: u64,
+    ) -> Result<Vec<(Address, i128)>, VoucherError> {
+        read_voucher(&env, voucher_id)?;
+        let list = read_contributions(&env, voucher_id);
+        if list.is_empty() {
+            let voucher = read_voucher(&env, voucher_id)?;
+            let mut single = Vec::new(&env);
+            single.push_back((voucher.funder, voucher.amount));
+            return Ok(single);
+        }
+        Ok(list)
+    }
+
+    /// Starts a voucher series from an existing funded voucher. New vouchers
+    /// mirror the original's terms and are issued on demand once each
+    /// `interval_secs` has passed.
+    pub fn create_voucher_series(
+        env: Env,
+        funder: Address,
+        voucher_id: u64,
+        interval_secs: u64,
+    ) -> Result<u64, VoucherError> {
+        funder.require_auth();
+        if interval_secs == 0 {
+            return Err(VoucherError::InvalidSeriesInterval);
+        }
+        let voucher = read_voucher(&env, voucher_id)?;
+        if voucher.funder != funder {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Funded {
+            return Err(VoucherError::InvalidStatus);
+        }
+        let now = env.ledger().timestamp();
+        let validity_secs = voucher.expires_at.saturating_sub(voucher.created_at);
+        let next_issue_at = now
+            .checked_add(interval_secs)
+            .ok_or(VoucherError::MathOverflow)?;
+        let series_id = bump_next_series_id(&env);
+        let series = VoucherSeries {
+            id: series_id,
+            funder: funder.clone(),
+            beneficiary_ref: voucher.beneficiary_ref.clone(),
+            provider: voucher.provider.clone(),
+            service_code: voucher.service_code,
+            amount: voucher.amount,
+            validity_secs,
+            interval_secs,
+            next_issue_at,
+            original_voucher_id: voucher_id,
+            last_voucher_id: voucher_id,
+            issued_count: 0,
+            active: true,
+        };
+        write_series(&env, &series);
+        write_voucher_series(&env, voucher_id, series_id);
+        extend_instance(&env);
+        VoucherSeriesCreated {
+            funder,
+            series_id,
+            original_voucher_id: voucher_id,
+            interval_secs,
+        }
+        .publish(&env);
+        Ok(series_id)
+    }
+
+    /// Issues the next voucher in a series. Callable by the series funder once
+    /// `next_issue_at` has been reached; the new voucher is funded from the
+    /// same address and linked to the series and its original voucher.
+    pub fn issue_series_voucher(
+        env: Env,
+        funder: Address,
+        series_id: u64,
+    ) -> Result<u64, VoucherError> {
+        let mut series = read_series(&env, series_id)?;
+        if series.funder != funder {
+            funder.require_auth();
+            return Err(VoucherError::NotAuthorized);
+        }
+        if !series.active {
+            return Err(VoucherError::SeriesInactive);
+        }
+        let now = env.ledger().timestamp();
+        if now < series.next_issue_at {
+            return Err(VoucherError::SeriesNotDue);
+        }
+        let expires_at = now
+            .checked_add(series.validity_secs)
+            .ok_or(VoucherError::MathOverflow)?;
+        let voucher_id = Self::fund(
+            &env,
+            funder.clone(),
+            series.beneficiary_ref.clone(),
+            series.provider.clone(),
+            series.service_code,
+            series.amount,
+            expires_at,
+            VoucherOptions::default(),
+            None,
+        )?;
+        series.last_voucher_id = voucher_id;
+        series.issued_count = series.issued_count.saturating_add(1);
+        series.next_issue_at = now
+            .checked_add(series.interval_secs)
+            .ok_or(VoucherError::MathOverflow)?;
+        write_series(&env, &series);
+        write_voucher_series(&env, voucher_id, series_id);
+        VoucherSeriesIssued {
+            funder,
+            series_id,
+            voucher_id,
+            issued_count: series.issued_count,
+        }
+        .publish(&env);
+        Ok(voucher_id)
+    }
+
+    /// Stops or restarts a voucher series. Only its funder may do so.
+    pub fn set_series_active(
+        env: Env,
+        funder: Address,
+        series_id: u64,
+        active: bool,
+    ) -> Result<(), VoucherError> {
+        funder.require_auth();
+        let mut series = read_series(&env, series_id)?;
+        if series.funder != funder {
+            return Err(VoucherError::NotAuthorized);
+        }
+        series.active = active;
+        write_series(&env, &series);
+        Ok(())
+    }
+
+    /// A voucher series by id.
+    pub fn get_series(env: Env, series_id: u64) -> Result<VoucherSeries, VoucherError> {
+        read_series(&env, series_id)
+    }
+
+    /// The series a voucher belongs to, if any.
+    pub fn get_voucher_series_id(env: Env, voucher_id: u64) -> Option<u64> {
+        read_voucher_series(&env, voucher_id)
+    }
+
     /// Lets a second funder top up an unclaimed voucher, recording the
     /// contribution as a distinct share. Only one co-funder is supported per
     /// voucher; a second call fails with `CoFunderAlreadySet`.
@@ -361,6 +662,13 @@ impl VoucherEscrow {
                 value: escrowed,
             },
         );
+
+        let mut contributions = read_contributions(&env, voucher_id);
+        if contributions.is_empty() {
+            contributions.push_back((voucher.funder.clone(), voucher.amount));
+        }
+        contributions.push_back((co_funder.clone(), contribution));
+        write_contributions(&env, voucher_id, &contributions);
 
         voucher.amount = new_amount;
         voucher.co_funder = Some(co_funder.clone());
@@ -592,6 +900,32 @@ impl VoucherEscrow {
         Self::claim_voucher(&env, provider, voucher_id, Some(secret))
     }
 
+    /// Releases a claim the clinic cannot complete, returning the voucher to
+    /// `Funded` so it can be claimed again or refunded after expiry.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        provider.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        voucher.updated_ledger = env.ledger().sequence();
+        write_voucher(&env, &mut voucher);
+
+        ClaimReleased {
+            provider,
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Declines a funded voucher the clinic cannot provide and returns the
     /// full amount to the funder.
     pub fn decline(
@@ -619,37 +953,6 @@ impl VoucherEscrow {
             reason_code,
             service_code: voucher.service_code,
             amount: voucher.amount,
-        }
-        .publish(&env);
-        Ok(())
-    }
-
-    /// Lets the provider give up a claim on a voucher whose patient never
-    /// attended, returning it to `Funded` so the funder can reclaim or refund.
-    ///
-    /// Only the voucher's own provider may release it (`NotAuthorized`), and
-    /// only while it is `Claimed` (`InvalidStatus`): once an attester has
-    /// confirmed delivery there is a real payout to make, and a never-claimed
-    /// or already-settled voucher has nothing to release. No money moves — the
-    /// amount stays in escrow against the funder's voucher.
-    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
-        provider.require_auth();
-
-        let mut voucher = read_voucher(&env, voucher_id)?;
-        if voucher.provider != provider {
-            return Err(VoucherError::NotAuthorized);
-        }
-        if voucher.status != VoucherStatus::Claimed {
-            return Err(VoucherError::InvalidStatus);
-        }
-
-        voucher.status = VoucherStatus::Funded;
-        voucher.claimed_at = 0;
-        write_voucher(&env, &mut voucher);
-
-        ClaimReleased {
-            provider,
-            voucher_id,
         }
         .publish(&env);
         Ok(())
@@ -1513,9 +1816,6 @@ impl VoucherEscrow {
         }
 
         let config = read_config(env)?;
-        if amount > config.max_amount {
-            return Err(VoucherError::AmountExceedsMax);
-        }
         let registry = RegistryClient::new(env, &config.registry);
 
         if !registry.is_active_provider(&provider) {
@@ -1542,6 +1842,9 @@ impl VoucherEscrow {
             .checked_mul(i128::from(MAX_OVERPAY_BPS))
             .and_then(|overpayment| price.checked_add(overpayment / BPS_DENOMINATOR))
             .ok_or(VoucherError::MathOverflow)?;
+        if amount > config.max_amount {
+            return Err(VoucherError::AmountExceedsMax);
+        }
         if amount > max_amount {
             return Err(VoucherError::AmountAboveMaxPrice);
         }
@@ -1598,6 +1901,7 @@ impl VoucherEscrow {
             attester: None,
             updated_ledger: env.ledger().sequence(),
             response_code: 0,
+            memo: options.memo.clone(),
             outcome_code: types::OUTCOME_UNSPECIFIED,
             co_funder: None,
             co_funder_share: 0,
@@ -1812,6 +2116,32 @@ impl VoucherEscrow {
         }
     }
 
+    /// Mints the care receipt, turning a refusal by the receipt book into
+    /// `ReceiptMintFailed` so the whole settlement rolls back.
+    fn mint_receipt(
+        env: &Env,
+        config: &Config,
+        voucher: &Voucher,
+        amount: i128,
+    ) -> Result<(), VoucherError> {
+        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let net = amount - fee;
+        let minted = ReceiptClient::new(env, &config.receipt_book).try_mint(
+            &env.current_contract_address(),
+            &voucher.id,
+            &voucher.beneficiary_ref,
+            &voucher.provider,
+            &voucher.service_code,
+            &amount,
+            &fee,
+            &net,
+        );
+        match minted {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(VoucherError::ReceiptMintFailed),
+        }
+    }
+
     /// Pays the provider, splits the fee between the attester and the fee
     /// account, and mints the care receipt.
     ///
@@ -1901,7 +2231,7 @@ impl VoucherEscrow {
             Self::send(env, &token_client, &config.fee_account, fee)?;
         }
         if to_funder > 0 {
-            Self::send(env, &token_client, &voucher.funder, to_funder)?;
+            Self::refund_funders(env, config, voucher, to_funder)?;
         }
         // The whole voucher has left escrow, whichever way it was split.
         decrease_open_escrow(env, voucher.amount)?;
@@ -1988,28 +2318,45 @@ impl VoucherEscrow {
         }
     }
 
-    /// Mints the care receipt for `amount` gross, or fails with
-    /// `ReceiptMintFailed`, which rolls back the payout it belongs to.
-    fn mint_receipt(
+    /// Returns `amount` from escrow to the voucher's funders in proportion
+    /// to what each address paid in. A voucher with no recorded extra
+    /// contributions has one funder and receives everything.
+    fn refund_funders(
         env: &Env,
         config: &Config,
         voucher: &Voucher,
         amount: i128,
     ) -> Result<(), VoucherError> {
-        let fee = Self::fee_for(amount, config.fee_bps)?;
-        match ReceiptClient::new(env, &config.receipt_book).try_mint(
-            &env.current_contract_address(),
-            &voucher.id,
-            &voucher.beneficiary_ref,
-            &voucher.provider,
-            &voucher.service_code,
-            &amount,
-            &fee,
-            &(amount - fee),
-        ) {
-            Ok(Ok(())) => Ok(()),
-            _ => Err(VoucherError::ReceiptMintFailed),
+        let token_client = token::Client::new(env, &config.token);
+        let contributions = read_contributions(env, voucher.id);
+        if contributions.is_empty() {
+            return Self::send(env, &token_client, &voucher.funder, amount);
         }
+        let mut total: i128 = 0;
+        for (_, share) in contributions.iter() {
+            total = total.checked_add(share).ok_or(VoucherError::MathOverflow)?;
+        }
+        if total <= 0 {
+            return Self::send(env, &token_client, &voucher.funder, amount);
+        }
+        let count = contributions.len();
+        let mut paid: i128 = 0;
+        for index in 0..count {
+            let (addr, share) = contributions.get_unchecked(index);
+            let payout = if index + 1 == count {
+                amount.checked_sub(paid).ok_or(VoucherError::MathOverflow)?
+            } else {
+                amount
+                    .checked_mul(share)
+                    .and_then(|value| value.checked_div(total))
+                    .ok_or(VoucherError::MathOverflow)?
+            };
+            if payout > 0 {
+                Self::send(env, &token_client, &addr, payout)?;
+                paid = paid.checked_add(payout).ok_or(VoucherError::MathOverflow)?;
+            }
+        }
+        Ok(())
     }
 
     /// Returns the full escrowed amount to the funder. No fee is taken on
@@ -2020,17 +2367,12 @@ impl VoucherEscrow {
         write_voucher(env, voucher);
 
         Self::ensure_escrow_covers(env, &token_client, voucher.amount)?;
-        let co_funder_share = voucher.co_funder_share;
-        let funder_share = voucher.amount - co_funder_share;
-        Self::send(env, &token_client, &voucher.funder, funder_share)?;
-        if let Some(co_funder) = &voucher.co_funder {
-            if co_funder_share > 0 {
-                Self::send(env, &token_client, co_funder, co_funder_share)?;
-            }
-        }
+        Self::refund_funders(env, config, voucher, voucher.amount)?;
         decrease_open_escrow(env, voucher.amount)?;
         Self::release_exposure(env, voucher);
 
+        let co_funder_share = voucher.co_funder_share;
+        let funder_share = voucher.amount - co_funder_share;
         VoucherRefunded {
             funder: voucher.funder.clone(),
             voucher_id: voucher.id,

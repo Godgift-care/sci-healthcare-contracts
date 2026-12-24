@@ -48,12 +48,10 @@ pub struct Rules {
     /// The countries a matched clinic may be registered in, as ISO 3166-1
     /// alpha-2 codes. Empty means any country qualifies.
     pub eligible_countries: Vec<String>,
+    /// The clinics that qualify. Empty means any clinic qualifies.
+    pub eligible_providers: Vec<Address>,
     /// The service codes that qualify. Empty means any service qualifies.
     pub eligible_service_codes: Vec<u32>,
-    /// The providers (clinic addresses) that qualify. Empty means any provider
-    /// qualifies. Bounded to a reasonable length; duplicated entries are
-    /// allowed but have no extra effect.
-    pub eligible_providers: Vec<Address>,
     /// The campaign start time, in ledger seconds since the epoch. `0`
     /// means unbounded in the past; matches before this time are rejected.
     pub starts_at: u64,
@@ -155,6 +153,18 @@ pub enum DataKey {
     OriginalOf(u64),
     /// Totals across every sponsor.
     Totals,
+    /// Notice in seconds before a withdrawal may complete. Unset means 0.
+    WithdrawNotice,
+    /// A sponsor's pending withdrawal request.
+    WithdrawRequest(Address),
+}
+
+/// A withdrawal request waiting for its notice period to end.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WithdrawRequest {
+    pub amount: i128,
+    pub unlock_at: u64,
 }
 
 #[contracterror]
@@ -216,6 +226,12 @@ pub enum SponsorError {
     CapExceeded = 26,
     /// There is no admin nomination waiting to be accepted.
     NoPendingAdmin = 27,
+    /// `withdraw` was called with no request waiting.
+    NoWithdrawRequest = 28,
+    /// The withdrawal's notice period has not ended yet.
+    WithdrawNoticeNotElapsed = 29,
+    /// The withdrawal amount does not match the pending request.
+    WithdrawAmountMismatch = 30,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

@@ -218,6 +218,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "memo"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "presence_commitment"
                       },
                       "val": "void"
@@ -1038,7 +1044,8 @@
                   "void",
                   {
                     "i128": "0"
-                  }
+                  },
+                  "void"
                 ]
               }
             }

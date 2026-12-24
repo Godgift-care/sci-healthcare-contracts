@@ -5,8 +5,8 @@ use std::string::ToString;
 use soroban_sdk::{testutils::Address as _, Address, BytesN, Env, String, Vec};
 
 use crate::{
-    ReceiptBook, ReceiptBookClient, ReceiptError, MAX_RECEIPTS_PAGE, MAX_RECEIPTS_PER_BUMP,
-    MAX_RECEIPTS_PER_CALL,
+    DataKey, ReceiptBook, ReceiptBookClient, ReceiptError, MAX_RECEIPTS_PAGE,
+    MAX_RECEIPTS_PER_BUMP, MAX_RECEIPTS_PER_CALL,
 };
 
 struct Fixture {
@@ -861,8 +861,6 @@ extern crate std;
 use soroban_sdk::testutils::storage::Persistent as _;
 use soroban_sdk::testutils::{Events as _, Ledger as _};
 use soroban_sdk::xdr::{ContractEvent, ContractEventBody, ScVal};
-
-use crate::DataKey;
 
 const DAY_IN_LEDGERS: u32 = 17_280;
 const NINETY_DAYS: u32 = 90 * DAY_IN_LEDGERS;

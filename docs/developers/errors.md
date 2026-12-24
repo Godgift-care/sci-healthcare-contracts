@@ -43,10 +43,10 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 14 | `InvalidTransition` | The status change is not an allowed transition, or would leave `Retired`. | Check the allowed transitions in the contract reference. |
 | 15 | `LargePriceJumpNeedsConfirmation` | The scheduled price is `MAX_PRICE_JUMP` times the current one or more. | Fix the typo, or pass `confirm_large_change = true` if it is intended. |
 | 16 | `MissingReasonCode` | `set_provider_status` was called with `reason_code` 0. | Pass a non-zero reason code from the trust model. |
-| 17 | `InvalidDepositAmount` | The registration deposit is zero or negative. | Pass a positive deposit in the token's smallest unit. |
-| 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
-| 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
-| 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 17 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 18 | `InvalidDepositAmount` | The registration deposit is zero or negative. | Pass a positive deposit in the token's smallest unit. |
+| 19 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
+| 20 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
@@ -109,6 +109,12 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
+| 55 | `InvalidContribution` | The contribution amount is not positive. | Pass a positive amount. |
+| 56 | `InvalidSeriesInterval` | The series interval is zero. | Pass a positive interval in seconds. |
+| 57 | `SeriesNotDue` | The next series voucher is not due yet. | Wait until `next_issue_at`. |
+| 58 | `SeriesInactive` | The series has been stopped. | Reactivate it with `set_series_active`. |
+| 59 | `SeriesNotFound` | No series has that id. | Check the series id. |
+| 60 | `MemoNotAllowed` | `set_memo` was called on a voucher that is not `Funded`. | Set the memo before the clinic claims it. |
 
 ## receipt
 
@@ -126,7 +132,7 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 8 | `NoPendingMinter` | `accept_minter` was called with no minter nomination waiting. | Have the admin call `propose_minter` first. |
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
-| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
+| 11 | `BatchTooLarge` | A `bump` batch named more ids than allowed. | Send at most 50 ids per call. |
 
 ## faucet (testnet only)
 
@@ -174,5 +180,8 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 23 | `ServiceUnavailable` | The clinic has paused this service. | Wait until the service is available again. |
 | 24 | `MatchTooSmall` | The match works out to nothing. | Raise the ratio, or match a larger voucher. |
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
-| 26 | `CapExceeded` | The sponsor has exceeded the per-provider cap set in its rules. | Wait for matches to settle, or raise `cap_per_provider`. |
+| 26 | `CapExceeded` | The match would exceed the per-provider cap set in rules. | Lower the amount, raise the cap, or pick another clinic. |
 | 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
+| 28 | `NoWithdrawRequest` | `withdraw` was called without a pending request. | Call `request_withdraw` first. |
+| 29 | `WithdrawNoticeNotElapsed` | The withdrawal notice period has not ended. | Wait until `unlock_at`. |
+| 30 | `WithdrawAmountMismatch` | The withdrawal amount differs from the pending request. | Withdraw the requested amount or request again. |
