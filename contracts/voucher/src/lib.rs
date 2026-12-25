@@ -34,13 +34,11 @@ impl VoucherContract {
             .instance()
             .set(&DataKey::VoucherBounds, &(min_amount, max_amount));
 
-        env.events().publish(
-            (events::Initialized {
-                admin: admin.clone(),
-            },),
-            events::Initialized { admin },
-        );
-        Ok(())
+        events::Initialized {
+            admin: admin.clone(),
+        }
+        .publish(&env);
+        Ok(()) 
     }
 
     pub fn set_voucher_bounds(
@@ -64,18 +62,12 @@ impl VoucherContract {
         env.storage()
             .instance()
             .set(&DataKey::VoucherBounds, &(min_amount, max_amount));
-        env.events().publish(
-            (events::VoucherBoundsChanged {
-                admin: admin.clone(),
-                min_amount,
-                max_amount,
-            },),
-            events::VoucherBoundsChanged {
-                admin,
-                min_amount,
-                max_amount,
-            },
-        );
+        events::VoucherBoundsChanged {
+            admin: admin.clone(),
+            min_amount,
+            max_amount,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -104,13 +96,11 @@ impl VoucherContract {
         env.storage()
             .persistent()
             .set(&DataKey::VoucherPaused(voucher_id), &true);
-        env.events().publish(
-            (events::VoucherPaused {
-                admin: admin.clone(),
-                voucher_id,
-            },),
-            events::VoucherPaused { admin, voucher_id },
-        );
+        events::VoucherPaused {
+            admin: admin.clone(),
+            voucher_id,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -132,13 +122,11 @@ impl VoucherContract {
         env.storage()
             .persistent()
             .set(&DataKey::VoucherPaused(voucher_id), &false);
-        env.events().publish(
-            (events::VoucherUnpaused {
-                admin: admin.clone(),
-                voucher_id,
-            },),
-            events::VoucherUnpaused { admin, voucher_id },
-        );
+        events::VoucherUnpaused {
+            admin: admin.clone(),
+            voucher_id,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -202,26 +190,18 @@ impl VoucherContract {
             .persistent()
             .set(&DataKey::Voucher(voucher_id), &voucher);
 
-        env.events().publish(
-            (
-                events::VoucherCreated {
-                    funder: funder.clone(),
-                    provider: provider.clone(),
-                    beneficiary_ref: beneficiary_ref.clone(),
-                },
-            ),
-            events::VoucherCreated {
-                funder,
-                provider,
-                beneficiary_ref,
-                voucher_id,
-                service_code,
-                amount,
-                created_at,
-                expires_at,
-                programme_tag,
-            },
-        );
+        events::VoucherCreated {
+            funder,
+            provider,
+            beneficiary_ref,
+            voucher_id,
+            service_code,
+            amount,
+            created_at,
+            expires_at,
+            programme_tag,
+        }
+        .publish(&env);
 
         Ok(voucher_id)
     }
