@@ -340,6 +340,7 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `propose_minter(admin, new_minter)` | admin | Nominates a new voucher contract |
 | `accept_minter(new_minter)` | new_minter | Completes the handover |
 | `mint(minter, voucher_id, beneficiary_ref, provider, service_code, amount)` | minter | Records a settled episode |
+| `issue_receipts_batch(minter, provider, service_code, items)` | minter | Atomically records up to 20 group-treatment receipts |
 | `totals()` | view | Protocol-wide receipt count and total amount paid |
 | `bump(ids)` | none | Extends up to 50 receipt TTLs; anyone can call |
 | `count_for(beneficiary_ref)` | view | Settled episodes for a beneficiary |

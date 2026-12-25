@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **receipt:** batch receipt issuance for group treatments via `issue_receipts_batch(minter, provider, service_code, items)` (capped at `MAX_RECEIPTS_PER_BATCH = 20`, atomic, single minter auth, shared counter read/write, emitting `receipt_minted` per item plus `batch_receipts_issued` and `EmptyBatch` #12). Closes #479.
 - **registry:** searchable provider specialisation tags (`set_provider_tags`, `get_provider_tags`, `providers_by_tag`), supporting up to 5 ASCII-lowercased `[a-z0-9_-]` tags up to 32 bytes each, stored under separate `DataKey` entries with O(1) swap-and-pop reverse index maintenance and `provider_tags_updated` events. Closes #478.
 - **docs:** multi-contract Mermaid sequence diagrams for funding, claiming, attesting, settling, and disputing at [docs/protocol/sequence-diagrams.md](docs/protocol/sequence-diagrams.md). Closes #486.
 - registry: add admin-managed service category catalogue (`add_category`, `deprecate_category`, `set_category_gate`); `upsert_service` can require an active category for new services behind a gate that is off by default (#31)

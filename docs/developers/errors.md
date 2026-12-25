@@ -122,7 +122,8 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 8 | `NoPendingMinter` | `accept_minter` was called with no minter nomination waiting. | Have the admin call `propose_minter` first. |
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
-| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
+| 11 | `BatchTooLarge` | A `bump` or `issue_receipts_batch` call exceeded its batch size limit (`MAX_RECEIPTS_PER_BUMP` or `MAX_RECEIPTS_PER_BATCH`). | Split the items into smaller batches. |
+| 12 | `EmptyBatch` | `issue_receipts_batch` was called with an empty item list. | Pass at least one `BatchReceiptItem`. |
 
 ## faucet (testnet only)
 
