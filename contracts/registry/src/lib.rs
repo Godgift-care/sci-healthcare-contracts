@@ -28,10 +28,10 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
-    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
-    VerificationExpiringSoon, VerificationExpirySet, VerifierAdded, VerifierRemoved,
-    VoucherContractSet,
+    ProviderRegionSet, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
     AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
@@ -270,6 +270,42 @@ impl Registry {
             owner,
             name,
             country,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Declares the subdivision a provider operates in, inside its country.
+    ///
+    /// `region` is the ISO 3166-2 subdivision code *without* the country
+    /// prefix: `"LA"` for Lagos in Nigeria (`NG-LA`), `"NAIROBI"` for the
+    /// Kenyan county of Nairobi. One to six ASCII uppercase letters, digits or
+    /// hyphens, not starting or ending with a hyphen. The country itself stays
+    /// on `Provider.country`, so a region can never contradict it.
+    ///
+    /// Callable by the provider's own address, which is the anchor
+    /// `register_provider` records. The region is optional: a provider that
+    /// never sets one stays matchable by country, and a sponsor that targets
+    /// regions treats it as ineligible rather than guessing (see
+    /// `docs/developers/contracts.md`). Stored under its own key, so
+    /// providers registered before regions existed keep working.
+    pub fn set_provider_region(
+        env: Env,
+        provider_addr: Address,
+        region: String,
+    ) -> Result<(), RegistryError> {
+        provider_addr.require_auth();
+        // A provider must exist before it can declare where it operates: a
+        // region on an unknown address would be data nobody can attribute.
+        read_provider(&env, &provider_addr)?;
+        if !is_valid_region(&region) {
+            return Err(RegistryError::InvalidRegion);
+        }
+        storage::write_provider_region(&env, &provider_addr, &region);
+        extend_instance(&env);
+        ProviderRegionSet {
+            provider: provider_addr,
+            region,
         }
         .publish(&env);
         Ok(())
@@ -1010,6 +1046,19 @@ impl Registry {
         read_provider(&env, &provider_addr)
     }
 
+    /// The ISO 3166-2 subdivision code a provider declared, or an empty
+    /// string when it has not declared one.
+    ///
+    /// Empty rather than `Option` so the slice of this contract the sponsor
+    /// desk depends on stays over primitives. Read-only; the entry is
+    /// TTL-extended like every other persistent read.
+    pub fn get_provider_region(env: Env, provider_addr: Address) -> String {
+        match storage::read_provider_region(&env, &provider_addr) {
+            Some(region) => region,
+            None => String::from_str(&env, ""),
+        }
+    }
+
     /// Providers in registration order, paged by `start` and `limit`.
     ///
     /// `start` is the index of the first provider to return; `limit` is capped
@@ -1317,4 +1366,31 @@ impl Registry {
         caller.require_auth();
         Ok(())
     }
+}
+
+/// Whether `region` has the shape of an ISO 3166-2 subdivision code, without
+/// its country prefix.
+///
+/// One to six ASCII uppercase letters, digits or hyphens, and never starting
+/// or ending with a hyphen. The full ISO list is an off-chain concern, exactly
+/// as it is for country codes: the shape is what keeps one region from being
+/// split into two entries by a lowercase or multi-byte spelling.
+pub(crate) fn is_valid_region(region: &String) -> bool {
+    let bytes = region.to_bytes();
+    let len = bytes.len();
+    if len == 0 || len > 6 {
+        return false;
+    }
+    let mut index = 0u32;
+    while index < len {
+        let byte = bytes.get_unchecked(index);
+        let allowed = byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-';
+        if !allowed {
+            return false;
+        }
+        index += 1;
+    }
+    let first = bytes.get_unchecked(0);
+    let last = bytes.get_unchecked(len - 1);
+    first != b'-' && last != b'-'
 }

@@ -1990,6 +1990,14 @@ impl VoucherEscrow {
 
     /// Mints the care receipt for `amount` gross, or fails with
     /// `ReceiptMintFailed`, which rolls back the payout it belongs to.
+    ///
+    /// The voucher's funding time rides along, so the receipt book can report
+    /// the real elapsed time from funding to settlement for the clinic. A
+    /// receipt book deployed before that field existed does not have the call:
+    /// the mint is retried against plain `mint`, and the receipt is stored
+    /// with an unknown duration instead of settlement failing. That keeps a
+    /// voucher contract and a receipt book from two releases compatible in
+    /// both directions.
     fn mint_receipt(
         env: &Env,
         config: &Config,
@@ -1997,8 +2005,10 @@ impl VoucherEscrow {
         amount: i128,
     ) -> Result<(), VoucherError> {
         let fee = Self::fee_for(amount, config.fee_bps)?;
-        match ReceiptClient::new(env, &config.receipt_book).try_mint(
-            &env.current_contract_address(),
+        let receipts = ReceiptClient::new(env, &config.receipt_book);
+        let minter = env.current_contract_address();
+        match receipts.try_mint_with_created_at(
+            &minter,
             &voucher.id,
             &voucher.beneficiary_ref,
             &voucher.provider,
@@ -2006,9 +2016,26 @@ impl VoucherEscrow {
             &amount,
             &fee,
             &(amount - fee),
+            &voucher.created_at,
         ) {
             Ok(Ok(())) => Ok(()),
-            _ => Err(VoucherError::ReceiptMintFailed),
+            // The receipt book answered and refused: a real failure.
+            Ok(Err(_)) => Err(VoucherError::ReceiptMintFailed),
+            // The call itself did not exist on that deployment. Fall back to
+            // the original mint, which every release has.
+            Err(_) => match receipts.try_mint(
+                &minter,
+                &voucher.id,
+                &voucher.beneficiary_ref,
+                &voucher.provider,
+                &voucher.service_code,
+                &amount,
+                &fee,
+                &(amount - fee),
+            ) {
+                Ok(Ok(())) => Ok(()),
+                _ => Err(VoucherError::ReceiptMintFailed),
+            },
         }
     }
 

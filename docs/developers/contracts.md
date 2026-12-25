@@ -104,6 +104,7 @@ pub struct ServiceItem {
 | `initialize` | `admin: Address` | `()` | once | `AlreadyInitialized` |
 | `register_provider` | `owner, name, country` | `()` | `owner` | `EmptyName`, `InvalidCountry`, `ProviderExists` |
 | `set_provider_status` | `caller, provider_addr, status` | `()` | `caller` | `NotAuthorized`, `ProviderNotFound` |
+| `set_provider_region` | `provider_addr, region: String` | `()` | `provider_addr` | `InvalidRegion`, `ProviderNotFound` |
 | `upsert_service` | `provider_addr, code, label, price` | `()` | `provider_addr` | `InvalidPrice`, `EmptyName`, `ProviderNotActive`, `PriceIncreaseNeedsNotice` |
 | `schedule_service_price` | `provider_addr, code, price, effective_at` | `()` | `provider_addr` | `InvalidPrice`, `ProviderNotActive`, `ServiceNotFound`, `PriceNoticeTooShort` |
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
@@ -120,6 +121,7 @@ pub struct ServiceItem {
 | `accept_admin` | `new_admin` | `()` | `new_admin` | `NoPendingAdmin`, `NotAuthorized` |
 | `get_pending_admin` | — | `Option<Address>` | view | — |
 | `get_provider` | `provider_addr` | `Provider` | view | `ProviderNotFound` |
+| `get_provider_region` | `provider_addr` | `String` (empty when none) | view | — |
 | `list_providers` | `start, limit: u32` | `Vec<Provider>` | view | — |
 | `provider_counts` | — | `(u32, u32, u32)` | view | — |
 | `providers_in` | `country: String, start, limit: u32` | `Vec<Provider>` | view | — |
@@ -228,6 +230,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
 | `update_provider_category` | `provider_addr` |
+| `set_provider_region` | `provider_addr` |
 | `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
 | `remove_service` | `provider_addr` |
@@ -242,6 +245,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
+| `get_provider_region` | none (view) |
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
 | `is_active_provider` | none (view) |
@@ -297,6 +301,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 18 | `TokenTransferFailed` |
 | 19 | `TokenAmountMismatch` |
 | 20 | `ValueTooLong` |
+| 21 | `InvalidRegion` |
 | 90 | `UnknownCategory` |
 | 91 | `CategoryDeprecated` |
 | 92 | `CategoryExists` |
@@ -308,6 +313,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `initialized` | — | `admin` |
 | `provider_registered` | `provider` | `name`, `country`, `registered_at`, `category` |
 | `provider_updated` | `owner` | `name`, `country` |
+| `provider_region_set` | `provider` | `region` |
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
@@ -680,6 +686,7 @@ pub struct Receipt {
     pub fee: i128,
     pub net: i128,
     pub settled_at: u64,
+    pub created_at: u64,   // when the voucher was funded; 0 means unknown
 }
 ```
 
@@ -693,6 +700,8 @@ pub struct Receipt {
 | `propose_minter` | `admin, new_minter` | `()` | `admin` |
 | `accept_minter` | `new_minter` | `()` | `new_minter` |
 | `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net` | `()` | `minter` |
+| `mint_with_created_at` | `mint` arguments plus `created_at: u64` | `()` | `minter` |
+| `provider_settlement_stats` | `provider` | `ProviderStats` | view |
 | `bump` | `ids: Vec<u64>` | `()` | **none** |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |
@@ -724,6 +733,8 @@ Receipts are soulbound: there is deliberately no transfer function, so a receipt
 
 **`totals`** returns the protocol-wide `(receipt_count, total_amount)` and is updated atomically by every successful `mint`. Both counters use checked arithmetic and refuse an overflowing mint with `MathOverflow` (#9). On an already-deployed instance, the aggregate starts at zero and counts mints after this change; it does not reconstruct older receipts.
 
+**Settlement duration.** `mint_with_created_at` also takes the ledger time the voucher was funded, which the voucher contract passes as `voucher.created_at`. `settled_at - created_at` is then the real elapsed time from funding to settlement, added to `ProviderDuration(provider)` as a sum and a count with checked arithmetic. `provider_settlement_stats(provider)` reports `ProviderStats { total_receipts, total_settled_amount, average_settlement_secs, timed_receipts, untimed_receipts }`. The average is only over receipts whose creation time is known: receipts written before the field existed read `created_at = 0` and are reported in `untimed_receipts`, **never counted as zero seconds**, because that would claim instant settlement nobody measured. A creation time after `settled_at` is stored as unknown for the same reason. When no timed receipt exists, `average_settlement_secs` is 0 and `timed_receipts` says there is nothing to average. The receipt entry grows by one value (the positional layout is append-only) and an older eight-value receipt is rewritten in the current layout the first time it is read. A voucher contract that predates `mint_with_created_at` still works: `mint` remains, and the receipt is stored with an unknown duration.
+
 **`bump(ids)`** is permissionless and extends the persistent TTL of existing receipts without changing their fields. Reading each id restores an archived entry before its TTL is extended. It accepts at most `MAX_RECEIPTS_PER_BUMP` (50) ids; larger batches fail with `BatchTooLarge` (#11), and missing ids are ignored. Split larger lists into separate calls.
 
 ### Authorisation matrix
@@ -736,6 +747,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `propose_minter` | `admin` |
 | `accept_minter` | `new_minter` |
 | `mint` | `minter` |
+| `mint_with_created_at` | `minter` |
+| `provider_settlement_stats` | none (view) |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `get_pending_admin` | none (view) |
@@ -874,6 +887,68 @@ open and refunded ones return to the budget.
 | `eligible_countries` | ISO 3166-1 alpha-2 codes the clinic must be registered in. Empty means any country. |
 | `eligible_service_codes` | Service codes that qualify. Empty means any service. |
 
+### Geographic targeting
+
+`set_geo_rules(sponsor, GeoRules)` narrows the country filter to ISO 3166-2
+subdivisions. It is stored under its own key, so rules written before region
+targeting existed keep working: a sponsor with no `GeoRules` matches by country
+alone, exactly as before.
+
+| Field | Meaning |
+| --- | --- |
+| `eligible_regions` | `Vec<RegionTarget>`, at most `MAX_GEO_TARGETS` (20). Empty means no geographic restriction. |
+| `RegionTarget.country` | ISO 3166-1 alpha-2 code, two uppercase ASCII letters. |
+| `RegionTarget.region` | ISO 3166-2 subdivision code **without** the country prefix: `"LA"` for `NG-LA`. Empty targets the whole country. |
+
+A clinic qualifies when any target matches its country, and either the target
+names the whole country or the clinic's declared region equals the target's. A
+clinic decides its region itself with `registry.set_provider_region`; one that
+has not declared a region is **ineligible** for a region-specific target rather
+than guessed at, and so is one whose registry cannot answer.
+
+### Recurring commitments
+
+One epoch is used by commitments and by the leaderboard: the admin sets it with
+`set_epoch_config(admin, epoch_secs, epoch_start)`, and `current_epoch()` is
+`(now - epoch_start) / epoch_secs`. The default is seven-day epochs beginning at
+ledger time zero; `epoch_secs` must lie between `MIN_EPOCH_SECS` (1 hour) and
+`MAX_EPOCH_SECS` (1 year).
+
+**Soroban contracts do not run on a schedule.** A commitment is a reservation
+plus an explicit, permissionless call:
+
+1. `create_commitment(sponsor, amount_per_epoch, start_at, end_at)` reserves
+   `amount_per_epoch * epochs` from the sponsor's available budget, where
+   `epochs` is how many epochs fit between `start_at` and `end_at` (at most
+   `MAX_COMMITMENT_EPOCHS`, 52). Reserved money is neither matchable nor
+   withdrawable, so the same funds cannot be spent twice. A commitment needs
+   rules set first, and each sponsor may hold at most `MAX_COMMITMENTS_PER_SPONSOR`
+   (10).
+2. `process_commitment(commitment_id)` releases one epoch's share into the
+   sponsor's available matching budget for every epoch that has already begun.
+   It is permissionless and idempotent: a second call in the same epoch releases
+   nothing, and at most `MAX_EPOCHS_PER_PROCESS` (12) epochs are released per
+   call, so a commitment that fell behind is caught up over several calls.
+   **Somebody has to call it** — a keeper, the app or the sponsor. Nothing in
+   the contract fires by itself.
+3. `cancel_commitment(sponsor, commitment_id)` returns everything still
+   reserved to the sponsor's available budget and stops further releases.
+
+Every state change appends an entry to the sponsor's commitment ledger
+(`commitment_ledger(sponsor, start, limit)`): kind `0` created, `1` epoch
+released, `2` cancelled, `3` completed.
+
+### Leaderboard
+
+`leaderboard(epoch, start, limit)` ranks the sponsors seen in one epoch: matched
+amount descending, then distinct beneficiaries descending. Ties keep the order
+they first entered the epoch's ranking, which makes the order deterministic.
+Beneficiaries are counted once per sponsor per epoch, so five vouchers for one
+patient are one beneficiary. `limit` is capped at `MAX_LEADERBOARD_PAGE` (50),
+and at most `MAX_LEADERBOARD_ENTRIES` (100) sponsors are ranked per epoch; a
+sponsor past that cap is still counted in `epoch_stats`. A finished epoch keeps
+its ranking, so last epoch's board stays readable.
+
 **`match_voucher`** - caller is the sponsor. The desk is not paused; the
 sponsor has rules; the voucher exists, is `Funded`, is not expired and has not
 been matched; the sponsor did not fund it and neither did the desk (no
@@ -911,6 +986,20 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_match` | none (view) |
 | `get_match_of` | none (view) |
 | `budget_summary` | none (view) |
+| `set_geo_rules` | `sponsor` |
+| `set_epoch_config` | `admin` |
+| `create_commitment` | `sponsor` |
+| `process_commitment` | none (permissionless) |
+| `cancel_commitment` | `sponsor` |
+| `get_geo_rules` | none (view) |
+| `get_epoch_config` | none (view) |
+| `current_epoch` | none (view) |
+| `get_commitment` | none (view) |
+| `commitments_of` | none (view) |
+| `commitment_ledger` | none (view) |
+| `reserved_budget` | none (view) |
+| `epoch_stats` | none (view) |
+| `leaderboard` | none (view) |
 | `get_pending_admin` | none (view) |
 | `version` | none (view) |
 
@@ -930,7 +1019,11 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 10 | `AlreadyMatched` | 23 | `ServiceUnavailable` |
 | 11 | `SelfMatchNotAllowed` | 24 | `MatchTooSmall` |
 | 12 | `CountryNotEligible` | 25 | `MathOverflow` |
-| 13 | `ServiceNotEligible` | 26 | `NoPendingAdmin` |
+| 13 | `ServiceNotEligible` | 26 | `CapExceeded` |
+| 27 | `NoPendingAdmin` | 28 | `RegionNotEligible` |
+| 29 | `InvalidGeoRules` | 30 | `InvalidEpochConfig` |
+| 31 | `CommitmentNotFound` | 32 | `InvalidSchedule` |
+| 33 | `CommitmentNotActive` | 34 | `TooManyCommitments` |
 
 ### Events
 
@@ -943,6 +1036,12 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `match_settled` | `sponsor` | `matched_voucher_id`, `amount` |
 | `match_refunded` | `sponsor` | `matched_voucher_id`, `amount` |
 | `budget_withdrawn` | `sponsor` | `amount`, `available` |
+| `geo_rules_set` | `sponsor` | `targets`, `eligible_regions` |
+| `epoch_config_set` | `admin` | `epoch_secs`, `epoch_start` |
+| `commitment_created` | `sponsor`, `commitment_id` | `amount_per_epoch`, `epochs`, `reserved`, `start_at`, `end_at` |
+| `commitment_epoch_released` | `sponsor`, `commitment_id` | `epoch`, `amount`, `reserved` |
+| `commitment_cancelled` | `sponsor`, `commitment_id` | `released` |
+| `commitment_completed` | `sponsor`, `commitment_id` | `epochs` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 

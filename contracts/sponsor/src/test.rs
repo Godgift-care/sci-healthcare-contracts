@@ -15,7 +15,12 @@ use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{ProviderCategory, ProviderStatus, Registry, RegistryClient};
 use sci_voucher::{VoucherEscrow, VoucherEscrowClient};
 
-use crate::{Rules, SponsorDesk, SponsorDeskClient, SponsorError, MAX_MATCH_BPS, MAX_OPEN_MATCHES};
+use crate::{
+    GeoRules, RegionTarget, Rules, SponsorDesk, SponsorDeskClient, SponsorError,
+    COMMITMENT_ENTRY_COMPLETED, COMMITMENT_ENTRY_CREATED, COMMITMENT_ENTRY_EPOCH,
+    DEFAULT_EPOCH_SECS, MAX_COMMITMENT_EPOCHS, MAX_EPOCHS_PER_PROCESS, MAX_EPOCH_SECS,
+    MAX_GEO_TARGETS, MAX_MATCH_BPS, MAX_OPEN_MATCHES, MIN_EPOCH_SECS,
+};
 
 const START_TIME: u64 = 1_700_000_000;
 const CONSULT: u32 = 101;
@@ -1008,7 +1013,27 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`sponsor`", sponsor_addr),
     },
     AuthCase {
+        function: "set_geo_rules",
+        auth: signer("`sponsor`", sponsor_addr),
+    },
+    AuthCase {
         function: "match_voucher",
+        auth: signer("`sponsor`", sponsor_addr),
+    },
+    AuthCase {
+        function: "set_epoch_config",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "create_commitment",
+        auth: signer("`sponsor`", sponsor_addr),
+    },
+    AuthCase {
+        function: "process_commitment",
+        auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "cancel_commitment",
         auth: signer("`sponsor`", sponsor_addr),
     },
     AuthCase {
@@ -1041,6 +1066,42 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_rules",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_geo_rules",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_epoch_config",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "current_epoch",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_commitment",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "commitments_of",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "commitment_ledger",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "reserved_budget",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "epoch_stats",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "leaderboard",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -1119,6 +1180,32 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "set_rules" => {
             desk.set_rules(&f.f.sponsor, &rules(env, ONE_FOR_ONE, CAP));
         }
+        "set_geo_rules" => {
+            desk.set_geo_rules(&f.f.sponsor, &geo(env, &[("NG", "LA")]));
+        }
+        "set_epoch_config" => {
+            desk.set_epoch_config(&f.f.admin, &DAY, &START_TIME);
+        }
+        "create_commitment" => {
+            desk.set_epoch_config(&f.f.admin, &DAY, &START_TIME);
+            desk.deposit(&f.f.sponsor, &BUDGET);
+            desk.set_rules(&f.f.sponsor, &rules(env, ONE_FOR_ONE, CAP));
+            desk.create_commitment(&f.f.sponsor, &1_000, &START_TIME, &(START_TIME + DAY));
+        }
+        "process_commitment" => {
+            desk.set_epoch_config(&f.f.admin, &DAY, &START_TIME);
+            desk.deposit(&f.f.sponsor, &BUDGET);
+            desk.set_rules(&f.f.sponsor, &rules(env, ONE_FOR_ONE, CAP));
+            let id = desk.create_commitment(&f.f.sponsor, &1_000, &START_TIME, &(START_TIME + DAY));
+            desk.process_commitment(&id);
+        }
+        "cancel_commitment" => {
+            desk.set_epoch_config(&f.f.admin, &DAY, &START_TIME);
+            desk.deposit(&f.f.sponsor, &BUDGET);
+            desk.set_rules(&f.f.sponsor, &rules(env, ONE_FOR_ONE, CAP));
+            let id = desk.create_commitment(&f.f.sponsor, &1_000, &START_TIME, &(START_TIME + DAY));
+            desk.cancel_commitment(&f.f.sponsor, &id);
+        }
         "match_voucher" => {
             desk.deposit(&f.f.sponsor, &BUDGET);
             desk.set_rules(&f.f.sponsor, &rules(env, ONE_FOR_ONE, CAP));
@@ -1150,6 +1237,33 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "get_rules" => {
             desk.get_rules(&f.f.sponsor);
+        }
+        "get_geo_rules" => {
+            desk.get_geo_rules(&f.f.sponsor);
+        }
+        "get_epoch_config" => {
+            desk.get_epoch_config();
+        }
+        "current_epoch" => {
+            desk.current_epoch();
+        }
+        "get_commitment" => {
+            desk.get_commitment(&0);
+        }
+        "commitments_of" => {
+            desk.commitments_of(&f.f.sponsor);
+        }
+        "commitment_ledger" => {
+            desk.commitment_ledger(&f.f.sponsor, &0, &10);
+        }
+        "reserved_budget" => {
+            desk.reserved_budget(&f.f.sponsor);
+        }
+        "epoch_stats" => {
+            desk.epoch_stats(&0, &f.f.sponsor);
+        }
+        "leaderboard" => {
+            desk.leaderboard(&0, &0, &10);
         }
         "available_budget" => {
             desk.available_budget(&f.f.sponsor);
@@ -2229,4 +2343,675 @@ fn a_match_over_the_per_clinic_cap_is_refused() {
         f.desk.try_match_voucher(&f.sponsor, &original),
         Err(Ok(SponsorError::CapExceeded))
     );
+}
+
+// ----- geographic targeting (#440) -----
+//
+// A sponsor can narrow its country filter to ISO 3166-2 subdivisions, stored
+// apart from `Rules` so sponsors whose rules predate regions keep working.
+
+fn geo(env: &Env, targets: &[(&str, &str)]) -> GeoRules {
+    let mut list = Vec::new(env);
+    for (country, region) in targets {
+        list.push_back(RegionTarget {
+            country: String::from_str(env, country),
+            region: String::from_str(env, region),
+        });
+    }
+    GeoRules {
+        eligible_regions: list,
+    }
+}
+
+/// A second active clinic in another country, with the same consult service.
+fn clinic_in(f: &Fixture, country: &str) -> Address {
+    let owner = Address::generate(&f.env);
+    f.registry.register_provider(
+        &owner,
+        &String::from_str(&f.env, "Clinic"),
+        &String::from_str(&f.env, country),
+        &ProviderCategory::Clinic,
+    );
+    f.registry
+        .set_provider_status(&f.admin, &owner, &ProviderStatus::Active, &REASON_VERIFIED);
+    f.registry.upsert_service(
+        &owner,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
+    );
+    owner
+}
+
+/// Funds a voucher at a chosen clinic for a chosen beneficiary.
+fn fund_at(f: &Fixture, provider: &Address, beneficiary: BytesN<32>) -> u64 {
+    f.voucher.create_voucher(
+        &f.funder,
+        &beneficiary,
+        provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &(f.env.ledger().timestamp() + 30 * DAY),
+    )
+}
+
+fn ready_sponsor(f: &Fixture) {
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+}
+
+#[test]
+fn geo_rules_are_stored_and_read_back() {
+    let f = setup();
+    let rules = geo(&f.env, &[("NG", "LA"), ("KE", "")]);
+    f.desk.set_geo_rules(&f.sponsor, &rules);
+    assert_eq!(f.desk.get_geo_rules(&f.sponsor), Some(rules));
+}
+
+#[test]
+fn a_sponsor_without_geo_rules_reads_none() {
+    let f = setup();
+    assert_eq!(f.desk.get_geo_rules(&f.sponsor), None);
+}
+
+#[test]
+fn geo_rules_outside_iso_codes_are_refused() {
+    let f = setup();
+    for (country, region) in [
+        ("NGA", "LA"),
+        ("ng", "LA"),
+        ("NG", "la"),
+        ("NG", "TOOLONG1"),
+        ("NG", "-LA"),
+        ("NG", "L A"),
+    ] {
+        assert_eq!(
+            f.desk
+                .try_set_geo_rules(&f.sponsor, &geo(&f.env, &[(country, region)])),
+            Err(Ok(SponsorError::InvalidGeoRules)),
+            "({country}, {region}) is not a valid target"
+        );
+    }
+}
+
+#[test]
+fn too_many_geo_targets_are_refused() {
+    let f = setup();
+    let mut list = Vec::new(&f.env);
+    for _ in 0..(MAX_GEO_TARGETS + 1) {
+        list.push_back(RegionTarget {
+            country: String::from_str(&f.env, "NG"),
+            region: String::from_str(&f.env, "LA"),
+        });
+    }
+    assert_eq!(
+        f.desk.try_set_geo_rules(
+            &f.sponsor,
+            &GeoRules {
+                eligible_regions: list
+            }
+        ),
+        Err(Ok(SponsorError::InvalidGeoRules))
+    );
+}
+
+#[test]
+fn a_region_target_matches_a_clinic_in_that_region() {
+    let f = setup();
+    ready_sponsor(&f);
+    f.registry
+        .set_provider_region(&f.provider, &String::from_str(&f.env, "LA"));
+    f.desk
+        .set_geo_rules(&f.sponsor, &geo(&f.env, &[("NG", "LA")]));
+
+    let original = fund(&f);
+    assert!(f.desk.try_match_voucher(&f.sponsor, &original).is_ok());
+}
+
+#[test]
+fn a_region_target_refuses_a_clinic_in_another_region() {
+    let f = setup();
+    ready_sponsor(&f);
+    f.registry
+        .set_provider_region(&f.provider, &String::from_str(&f.env, "AB"));
+    f.desk
+        .set_geo_rules(&f.sponsor, &geo(&f.env, &[("NG", "LA")]));
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::RegionNotEligible))
+    );
+}
+
+#[test]
+fn a_region_target_refuses_a_clinic_with_no_declared_region() {
+    let f = setup();
+    ready_sponsor(&f);
+    // The fixture's clinic never declared a region: it is not guessed into
+    // Lagos, it is simply ineligible.
+    f.desk
+        .set_geo_rules(&f.sponsor, &geo(&f.env, &[("NG", "LA")]));
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::RegionNotEligible))
+    );
+}
+
+#[test]
+fn a_whole_country_target_accepts_any_region() {
+    let f = setup();
+    ready_sponsor(&f);
+    f.registry
+        .set_provider_region(&f.provider, &String::from_str(&f.env, "AB"));
+    // Nigeria only, no subdivision: the whole country qualifies, with or
+    // without a declared region.
+    f.desk
+        .set_geo_rules(&f.sponsor, &geo(&f.env, &[("NG", "")]));
+
+    let original = fund(&f);
+    assert!(f.desk.try_match_voucher(&f.sponsor, &original).is_ok());
+}
+
+#[test]
+fn a_geo_target_refuses_a_clinic_in_another_country() {
+    let f = setup();
+    ready_sponsor(&f);
+    let nairobi = clinic_in(&f, "KE");
+    f.registry
+        .set_provider_region(&nairobi, &String::from_str(&f.env, "LA"));
+    // Same region spelling, different country: the pair is what has to match.
+    f.desk
+        .set_geo_rules(&f.sponsor, &geo(&f.env, &[("NG", "LA")]));
+
+    let original = fund_at(&f, &nairobi, patient(&f.env));
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::RegionNotEligible))
+    );
+}
+
+#[test]
+fn a_sponsor_without_geo_rules_still_matches_by_country() {
+    let f = setup();
+    ready_sponsor(&f);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.eligible_countries = vec![&f.env, String::from_str(&f.env, "NG")];
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    // Backward compatibility: no geo rules means the country rule alone
+    // decides, exactly as before regions existed.
+    let original = fund(&f);
+    assert!(f.desk.try_match_voucher(&f.sponsor, &original).is_ok());
+}
+
+// ----- recurring commitments (#438) -----
+//
+// Soroban contracts do not run on a schedule: a commitment reserves money and
+// an explicit, permissionless `process_commitment` releases it epoch by epoch.
+
+fn set_daily_epochs(f: &Fixture) {
+    f.desk.set_epoch_config(&f.admin, &DAY, &START_TIME);
+}
+
+#[test]
+fn an_admin_sets_the_epoch_length_and_start() {
+    let f = setup();
+    let config = f.desk.get_epoch_config();
+    assert_eq!(config.epoch_secs, DEFAULT_EPOCH_SECS);
+    assert_eq!(config.epoch_start, 0);
+
+    f.desk.set_epoch_config(&f.admin, &DAY, &START_TIME);
+    let config = f.desk.get_epoch_config();
+    assert_eq!(config.epoch_secs, DAY);
+    assert_eq!(config.epoch_start, START_TIME);
+    assert_eq!(f.desk.current_epoch(), 0);
+}
+
+#[test]
+fn an_epoch_outside_the_bounds_is_refused() {
+    let f = setup();
+    assert_eq!(
+        f.desk
+            .try_set_epoch_config(&f.admin, &(MIN_EPOCH_SECS - 1), &0),
+        Err(Ok(SponsorError::InvalidEpochConfig))
+    );
+    assert_eq!(
+        f.desk
+            .try_set_epoch_config(&f.admin, &(MAX_EPOCH_SECS + 1), &0),
+        Err(Ok(SponsorError::InvalidEpochConfig))
+    );
+}
+
+#[test]
+fn a_commitment_reserves_its_whole_schedule() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 3 * DAY));
+
+    let commitment = f.desk.get_commitment(&id).unwrap();
+    assert_eq!(commitment.epochs, 3);
+    assert_eq!(commitment.reserved, 3_000);
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 3_000);
+    // Reserved money is not matchable and not withdrawable.
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 3_000);
+    assert_eq!(
+        f.desk.try_withdraw(&f.sponsor, &(BUDGET - 2_999)),
+        Err(Ok(SponsorError::WithdrawExceedsBudget))
+    );
+    // The ledger records the reservation.
+    let ledger = f.desk.commitment_ledger(&f.sponsor, &0, &10);
+    assert_eq!(ledger.len(), 1);
+    assert_eq!(ledger.get(0).unwrap().kind, COMMITMENT_ENTRY_CREATED);
+    assert_eq!(ledger.get(0).unwrap().amount, 3_000);
+}
+
+#[test]
+fn processing_releases_one_epoch_and_is_idempotent() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 3 * DAY));
+
+    assert_eq!(f.desk.process_commitment(&id), 1);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 2_000);
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 2_000);
+
+    // A second call in the same epoch releases nothing and moves nothing.
+    assert_eq!(f.desk.process_commitment(&id), 0);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 2_000);
+
+    advance(&f.env, DAY);
+    assert_eq!(f.desk.process_commitment(&id), 1);
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 1_000);
+}
+
+#[test]
+fn a_missed_epoch_is_caught_up_later() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 4 * DAY));
+
+    // Three days pass without anyone calling: three epochs are now due.
+    advance(&f.env, 3 * DAY);
+    assert_eq!(f.desk.process_commitment(&id), 3);
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 1_000);
+    let ledger = f.desk.commitment_ledger(&f.sponsor, &0, &10);
+    // One reservation plus three epoch releases.
+    assert_eq!(ledger.len(), 4);
+    assert_eq!(ledger.get(3).unwrap().kind, COMMITMENT_ENTRY_EPOCH);
+    assert_eq!(ledger.get(3).unwrap().epoch, 2);
+}
+
+#[test]
+fn processing_after_the_last_epoch_marks_the_commitment_complete() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + DAY));
+
+    assert_eq!(f.desk.process_commitment(&id), 1);
+    let commitment = f.desk.get_commitment(&id).unwrap();
+    assert!(commitment.completed);
+    assert_eq!(commitment.reserved, 0);
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 0);
+
+    // A finished commitment releases nothing and cannot be cancelled.
+    assert_eq!(f.desk.process_commitment(&id), 0);
+    assert_eq!(
+        f.desk.try_cancel_commitment(&f.sponsor, &id),
+        Err(Ok(SponsorError::CommitmentNotActive))
+    );
+    let ledger = f.desk.commitment_ledger(&f.sponsor, &0, &10);
+    assert_eq!(ledger.get(2).unwrap().kind, COMMITMENT_ENTRY_COMPLETED);
+}
+
+#[test]
+fn cancelling_returns_the_unreleased_reserve() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 4 * DAY));
+
+    // One epoch released, three still reserved.
+    assert_eq!(f.desk.process_commitment(&id), 1);
+    f.desk.cancel_commitment(&f.sponsor, &id);
+
+    let commitment = f.desk.get_commitment(&id).unwrap();
+    assert!(commitment.cancelled);
+    assert_eq!(commitment.reserved, 0);
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 0);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 1_000);
+
+    // A cancelled commitment never pays out again.
+    advance(&f.env, 2 * DAY);
+    assert_eq!(f.desk.process_commitment(&id), 0);
+    assert_eq!(
+        f.desk.try_cancel_commitment(&f.sponsor, &id),
+        Err(Ok(SponsorError::CommitmentNotActive))
+    );
+}
+
+#[test]
+fn a_commitment_cannot_reserve_more_than_the_available_budget() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+
+    // Five epochs of 100,000,000 each is more than the 10,000,000 deposited.
+    assert_eq!(
+        f.desk.try_create_commitment(
+            &f.sponsor,
+            &100_000_000,
+            &START_TIME,
+            &(START_TIME + 5 * DAY)
+        ),
+        Err(Ok(SponsorError::BudgetExhausted))
+    );
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 0);
+}
+
+#[test]
+fn a_commitment_needs_rules_and_a_positive_amount() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    set_daily_epochs(&f);
+
+    assert_eq!(
+        f.desk
+            .try_create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + DAY)),
+        Err(Ok(SponsorError::RulesNotSet))
+    );
+
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    assert_eq!(
+        f.desk
+            .try_create_commitment(&f.sponsor, &0, &START_TIME, &(START_TIME + DAY)),
+        Err(Ok(SponsorError::InvalidAmount))
+    );
+}
+
+#[test]
+fn a_commitment_schedule_in_the_past_or_too_long_is_refused() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+
+    // Starts before now.
+    assert_eq!(
+        f.desk
+            .try_create_commitment(&f.sponsor, &1_000, &(START_TIME - 1), &(START_TIME + DAY)),
+        Err(Ok(SponsorError::InvalidSchedule))
+    );
+    // Ends at or before it starts.
+    assert_eq!(
+        f.desk
+            .try_create_commitment(&f.sponsor, &1_000, &START_TIME, &START_TIME),
+        Err(Ok(SponsorError::InvalidSchedule))
+    );
+    // More epochs than one commitment may cover.
+    let too_long = START_TIME + (MAX_COMMITMENT_EPOCHS as u64 + 1) * DAY;
+    assert_eq!(
+        f.desk
+            .try_create_commitment(&f.sponsor, &1, &START_TIME, &too_long),
+        Err(Ok(SponsorError::InvalidSchedule))
+    );
+}
+
+#[test]
+fn a_missing_commitment_cannot_be_processed_or_cancelled() {
+    let f = setup();
+    assert_eq!(
+        f.desk.try_process_commitment(&42),
+        Err(Ok(SponsorError::CommitmentNotFound))
+    );
+    assert_eq!(
+        f.desk.try_cancel_commitment(&f.sponsor, &42),
+        Err(Ok(SponsorError::CommitmentNotFound))
+    );
+}
+
+#[test]
+fn only_the_owner_may_cancel_a_commitment() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 2 * DAY));
+
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.desk.try_cancel_commitment(&stranger, &id),
+        Err(Ok(SponsorError::NotAuthorized))
+    );
+}
+
+#[test]
+fn releasing_a_commitment_moves_no_money_out_of_the_desk() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let before = f.token.balance(&f.desk_addr);
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 2 * DAY));
+    assert_eq!(f.desk.process_commitment(&id), 1);
+    advance(&f.env, DAY);
+    assert_eq!(f.desk.process_commitment(&id), 1);
+    // A release turns reserved money into spendable budget; it does not move
+    // tokens. The desk still holds everything deposited.
+    assert_eq!(f.token.balance(&f.desk_addr), before);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET);
+}
+
+#[test]
+fn a_commitment_released_budget_can_be_withdrawn_but_reserved_money_cannot() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let id = f
+        .desk
+        .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 2 * DAY));
+
+    // Only the 8,000 not reserved is available to withdraw.
+    f.desk.withdraw(&f.sponsor, &(BUDGET - 2_000));
+    assert_eq!(f.desk.available_budget(&f.sponsor), 0);
+
+    assert_eq!(f.desk.process_commitment(&id), 1);
+    assert_eq!(f.desk.available_budget(&f.sponsor), 1_000);
+    f.desk.withdraw(&f.sponsor, &1_000);
+    assert_eq!(f.desk.reserved_budget(&f.sponsor), 1_000);
+}
+
+#[test]
+fn processing_is_capped_at_one_page_of_epochs_per_call() {
+    let f = setup();
+    ready_sponsor(&f);
+    set_daily_epochs(&f);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let epochs = MAX_EPOCHS_PER_PROCESS + 2;
+    let id = f.desk.create_commitment(
+        &f.sponsor,
+        &1,
+        &START_TIME,
+        &(START_TIME + epochs as u64 * DAY),
+    );
+
+    advance(&f.env, epochs as u64 * DAY);
+    // One call releases at most MAX_EPOCHS_PER_PROCESS; the next finishes it.
+    assert_eq!(f.desk.process_commitment(&id), 12);
+    assert_eq!(f.desk.process_commitment(&id), 12);
+    assert_eq!(f.desk.process_commitment(&id), 2);
+    assert!(f.desk.get_commitment(&id).unwrap().completed);
+}
+
+// ----- leaderboard (#454) -----
+
+fn beneficiary(env: &Env, tag: u8) -> BytesN<32> {
+    BytesN::from_array(env, &[tag; 32])
+}
+
+#[test]
+fn the_leaderboard_ranks_by_matched_amount() {
+    let f = setup();
+    set_daily_epochs(&f);
+    let second = Address::generate(&f.env);
+    token::StellarAssetClient::new(&f.env, &f.token_addr).mint(&second, &1_000_000_000);
+
+    // The second sponsor caps its match at half the price, so its matched
+    // amount is genuinely smaller.
+    for (sponsor, cap) in [(&f.sponsor, CONSULT_PRICE), (&second, CONSULT_PRICE / 2)] {
+        f.desk.deposit(sponsor, &BUDGET);
+        f.desk.set_rules(sponsor, &rules(&f.env, ONE_FOR_ONE, cap));
+    }
+
+    let first = fund_at(&f, &f.provider, beneficiary(&f.env, 1));
+    f.desk.match_voucher(&f.sponsor, &first);
+    let second_voucher = fund_at(&f, &f.provider, beneficiary(&f.env, 2));
+    f.desk.match_voucher(&second, &second_voucher);
+
+    let board = f.desk.leaderboard(&0, &0, &10);
+    assert_eq!(board.len(), 2);
+    assert_eq!(board.get(0).unwrap().sponsor, f.sponsor);
+    assert_eq!(board.get(0).unwrap().rank, 1);
+    assert_eq!(board.get(1).unwrap().sponsor, second);
+    assert_eq!(board.get(1).unwrap().rank, 2);
+}
+
+#[test]
+fn more_beneficiaries_break_a_tie_on_amount() {
+    let f = setup();
+    set_daily_epochs(&f);
+    let other = Address::generate(&f.env);
+    token::StellarAssetClient::new(&f.env, &f.token_addr).mint(&other, &1_000_000_000);
+    for sponsor in [&f.sponsor, &other] {
+        f.desk.deposit(sponsor, &BUDGET);
+        f.desk
+            .set_rules(sponsor, &rules(&f.env, ONE_FOR_ONE, CONSULT_PRICE));
+    }
+
+    // The sponsor matches two patients for the same total as `other` matches
+    // one. Matching one each first keeps the totals equal, then the sponsor
+    // adds a second patient.
+    let a = fund_at(&f, &f.provider, beneficiary(&f.env, 1));
+    f.desk.match_voucher(&f.sponsor, &a);
+    let b = fund_at(&f, &f.provider, beneficiary(&f.env, 2));
+    f.desk.match_voucher(&other, &b);
+    // Same matched amount; the sponsor now has two beneficiaries.
+    let c = fund_at(&f, &f.provider, beneficiary(&f.env, 3));
+    f.desk.match_voucher(&f.sponsor, &c);
+
+    let board = f.desk.leaderboard(&0, &0, &10);
+    assert_eq!(board.get(0).unwrap().sponsor, f.sponsor);
+    assert_eq!(board.get(0).unwrap().beneficiaries, 2);
+    assert_eq!(board.get(1).unwrap().sponsor, other);
+    assert_eq!(board.get(1).unwrap().beneficiaries, 1);
+}
+
+#[test]
+fn a_repeated_beneficiary_is_counted_once() {
+    let f = setup();
+    set_daily_epochs(&f);
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CONSULT_PRICE));
+
+    for _ in 0..3 {
+        let voucher = fund_at(&f, &f.provider, beneficiary(&f.env, 7));
+        f.desk.match_voucher(&f.sponsor, &voucher);
+    }
+
+    let stats = f.desk.epoch_stats(&0, &f.sponsor);
+    assert_eq!(stats.beneficiaries, 1);
+    assert_eq!(stats.matched, 3 * CONSULT_PRICE);
+}
+
+#[test]
+fn the_leaderboard_pages_without_reordering() {
+    let f = setup();
+    set_daily_epochs(&f);
+    let mut sponsor_addresses = std::vec::Vec::new();
+    for _ in 0..3 {
+        let sponsor = Address::generate(&f.env);
+        token::StellarAssetClient::new(&f.env, &f.token_addr).mint(&sponsor, &1_000_000_000);
+        f.desk.deposit(&sponsor, &BUDGET);
+        f.desk
+            .set_rules(&sponsor, &rules(&f.env, ONE_FOR_ONE, CONSULT_PRICE));
+        sponsor_addresses.push(sponsor);
+    }
+    for (i, _) in sponsor_addresses.iter().enumerate() {
+        let voucher = fund_at(&f, &f.provider, beneficiary(&f.env, (i + 20) as u8));
+        f.desk.match_voucher(&sponsor_addresses[i], &voucher);
+    }
+
+    let all = f.desk.leaderboard(&0, &0, &10);
+    assert_eq!(all.len(), 3);
+    let page1 = f.desk.leaderboard(&0, &0, &2);
+    let page2 = f.desk.leaderboard(&0, &2, &2);
+    assert_eq!(page1.len(), 2);
+    assert_eq!(page2.len(), 1);
+    assert_eq!(page1.get(0).unwrap().sponsor, all.get(0).unwrap().sponsor);
+    assert_eq!(page1.get(1).unwrap().sponsor, all.get(1).unwrap().sponsor);
+    assert_eq!(page2.get(0).unwrap().rank, 3);
+    assert_eq!(page2.get(0).unwrap().sponsor, all.get(2).unwrap().sponsor);
+    // Past the end, and a zero limit, return nothing.
+    assert_eq!(f.desk.leaderboard(&0, &10, &2).len(), 0);
+    assert_eq!(f.desk.leaderboard(&0, &0, &0).len(), 0);
+}
+
+#[test]
+fn a_new_epoch_starts_an_empty_leaderboard() {
+    let f = setup();
+    set_daily_epochs(&f);
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CONSULT_PRICE));
+    let voucher = fund_at(&f, &f.provider, beneficiary(&f.env, 1));
+    f.desk.match_voucher(&f.sponsor, &voucher);
+    assert_eq!(f.desk.leaderboard(&0, &0, &10).len(), 1);
+
+    advance(&f.env, DAY);
+    assert_eq!(f.desk.current_epoch(), 1);
+    assert_eq!(f.desk.leaderboard(&1, &0, &10).len(), 0);
+    // The old epoch's ranking stays readable.
+    assert_eq!(f.desk.leaderboard(&0, &0, &10).len(), 1);
 }

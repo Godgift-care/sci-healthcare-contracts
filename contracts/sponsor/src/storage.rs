@@ -1,7 +1,10 @@
 use sci_common as common;
-use soroban_sdk::{Address, Env};
+use soroban_sdk::{Address, BytesN, Env, Vec};
 
-use crate::types::{Config, DataKey, MatchRecord, Rules, SponsorAccount, SponsorError, Totals};
+use crate::types::{
+    Commitment, CommitmentEntry, Config, DataKey, EpochConfig, EpochStats, GeoRules, MatchRecord,
+    Rules, SponsorAccount, SponsorError, Totals,
+};
 
 pub(crate) fn extend_instance(env: &Env) {
     common::extend_instance(env);
@@ -202,10 +205,12 @@ pub(crate) fn reduce_committed_for_provider(
 /// A sponsor's unused budget: what is still theirs to match with or to
 /// withdraw.
 ///
-/// `deposited - committed + refunded - withdrawn`. A refunded match is money
-/// that came back, so it is available again; a settled one is money that
-/// became care, so it is not.
-pub(crate) fn available_of(account: &SponsorAccount) -> Result<i128, SponsorError> {
+/// `deposited - committed + refunded - withdrawn - reserved`. A refunded match
+/// is money that came back, so it is available again; a settled one is money
+/// that became care, so it is not. Reserved commitment funds are set aside:
+/// they are still the sponsor's, but they cannot be matched or withdrawn until
+/// the epoch that releases them, so a commitment can never be paid twice.
+pub(crate) fn available_of(env: &Env, account: &SponsorAccount) -> Result<i128, SponsorError> {
     let committed = account
         .deposited
         .checked_sub(account.committed)
@@ -213,9 +218,246 @@ pub(crate) fn available_of(account: &SponsorAccount) -> Result<i128, SponsorErro
     let refunded = committed
         .checked_add(account.refunded)
         .ok_or(SponsorError::MathOverflow)?;
-    refunded
+    let withdrawn = refunded
         .checked_sub(account.withdrawn)
+        .ok_or(SponsorError::MathOverflow)?;
+    withdrawn
+        .checked_sub(read_reserved(env, &account.sponsor))
         .ok_or(SponsorError::MathOverflow)
+}
+
+// ----- geographic targeting -----
+
+/// A sponsor's geographic targeting, or none when it never set any.
+pub(crate) fn read_geo_rules(env: &Env, sponsor: &Address) -> Option<GeoRules> {
+    let key = DataKey::GeoRules(sponsor.clone());
+    let rules: Option<GeoRules> = env.storage().persistent().get(&key);
+    if rules.is_some() {
+        common::extend_persistent(env, &key);
+    }
+    rules
+}
+
+pub(crate) fn write_geo_rules(env: &Env, sponsor: &Address, rules: &GeoRules) {
+    let key = DataKey::GeoRules(sponsor.clone());
+    env.storage().persistent().set(&key, rules);
+    common::extend_persistent(env, &key);
+    extend_instance(env);
+}
+
+// ----- epochs -----
+
+/// The epoch length and start. Absent means seven-day epochs beginning at
+/// ledger time zero.
+pub(crate) fn read_epoch_config(env: &Env) -> EpochConfig {
+    env.storage()
+        .instance()
+        .get(&DataKey::EpochConfig)
+        .unwrap_or(EpochConfig {
+            epoch_secs: crate::DEFAULT_EPOCH_SECS,
+            epoch_start: 0,
+        })
+}
+
+pub(crate) fn write_epoch_config(env: &Env, config: &EpochConfig) {
+    env.storage().instance().set(&DataKey::EpochConfig, config);
+    extend_instance(env);
+}
+
+// ----- recurring commitments -----
+
+pub(crate) fn read_commitment_count(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::CommitmentCount)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_commitment_count(env: &Env, count: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::CommitmentCount, &count);
+    extend_instance(env);
+}
+
+pub(crate) fn read_commitment(env: &Env, id: u64) -> Option<Commitment> {
+    let key = DataKey::Commitment(id);
+    let commitment: Option<Commitment> = env.storage().persistent().get(&key);
+    if commitment.is_some() {
+        common::extend_persistent(env, &key);
+    }
+    commitment
+}
+
+pub(crate) fn write_commitment(env: &Env, commitment: &Commitment) {
+    let key = DataKey::Commitment(commitment.id);
+    env.storage().persistent().set(&key, commitment);
+    common::extend_persistent(env, &key);
+    extend_instance(env);
+}
+
+/// The commitment ids a sponsor created, in creation order.
+pub(crate) fn read_sponsor_commitments(env: &Env, sponsor: &Address) -> Vec<u64> {
+    let key = DataKey::SponsorCommitments(sponsor.clone());
+    match env.storage().persistent().get::<_, Vec<u64>>(&key) {
+        Some(ids) => {
+            common::extend_persistent(env, &key);
+            ids
+        }
+        None => Vec::new(env),
+    }
+}
+
+pub(crate) fn write_sponsor_commitments(env: &Env, sponsor: &Address, ids: &Vec<u64>) {
+    let key = DataKey::SponsorCommitments(sponsor.clone());
+    env.storage().persistent().set(&key, ids);
+    common::extend_persistent(env, &key);
+}
+
+/// Money set aside for one sponsor's commitments.
+pub(crate) fn read_reserved(env: &Env, sponsor: &Address) -> i128 {
+    let key = DataKey::Reserved(sponsor.clone());
+    match env.storage().persistent().get::<_, i128>(&key) {
+        Some(amount) => {
+            common::extend_persistent(env, &key);
+            amount
+        }
+        None => 0,
+    }
+}
+
+pub(crate) fn write_reserved(env: &Env, sponsor: &Address, amount: i128) {
+    let key = DataKey::Reserved(sponsor.clone());
+    env.storage().persistent().set(&key, &amount);
+    common::extend_persistent(env, &key);
+}
+
+/// Money set aside for every sponsor's commitments together.
+pub(crate) fn read_reserved_total(env: &Env) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ReservedTotal)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_reserved_total(env: &Env, amount: i128) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ReservedTotal, &amount);
+    extend_instance(env);
+}
+
+/// Appends one entry to a sponsor's commitment ledger and extends its TTL.
+pub(crate) fn append_ledger(
+    env: &Env,
+    sponsor: &Address,
+    entry: &CommitmentEntry,
+) -> Result<u32, SponsorError> {
+    let count_key = DataKey::CommitmentLedgerCount(sponsor.clone());
+    let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+    let next = count.checked_add(1).ok_or(SponsorError::MathOverflow)?;
+    let entry_key = DataKey::CommitmentLedger(sponsor.clone(), count);
+    env.storage().persistent().set(&entry_key, entry);
+    common::extend_persistent(env, &entry_key);
+    env.storage().persistent().set(&count_key, &next);
+    common::extend_persistent(env, &count_key);
+    Ok(next)
+}
+
+/// How many ledger entries a sponsor has.
+pub(crate) fn read_ledger_count(env: &Env, sponsor: &Address) -> u32 {
+    let key = DataKey::CommitmentLedgerCount(sponsor.clone());
+    match env.storage().persistent().get::<_, u32>(&key) {
+        Some(count) => {
+            common::extend_persistent(env, &key);
+            count
+        }
+        None => 0,
+    }
+}
+
+pub(crate) fn read_ledger_entry(
+    env: &Env,
+    sponsor: &Address,
+    index: u32,
+) -> Option<CommitmentEntry> {
+    let key = DataKey::CommitmentLedger(sponsor.clone(), index);
+    let entry: Option<CommitmentEntry> = env.storage().persistent().get(&key);
+    if entry.is_some() {
+        common::extend_persistent(env, &key);
+    }
+    entry
+}
+
+// ----- leaderboard -----
+
+/// One sponsor's stats for one epoch; all zero when nothing was matched.
+pub(crate) fn read_epoch_stats(env: &Env, epoch: u32, sponsor: &Address) -> EpochStats {
+    let key = DataKey::EpochStats(epoch, sponsor.clone());
+    match env.storage().persistent().get::<_, EpochStats>(&key) {
+        Some(stats) => {
+            common::extend_persistent(env, &key);
+            stats
+        }
+        None => EpochStats {
+            matched: 0,
+            beneficiaries: 0,
+        },
+    }
+}
+
+pub(crate) fn write_epoch_stats(env: &Env, epoch: u32, sponsor: &Address, stats: &EpochStats) {
+    let key = DataKey::EpochStats(epoch, sponsor.clone());
+    env.storage().persistent().set(&key, stats);
+    common::extend_persistent(env, &key);
+}
+
+/// Whether this beneficiary has already been counted for this sponsor in this
+/// epoch. Counting on the first sighting keeps one patient with five vouchers
+/// from counting as five beneficiaries.
+pub(crate) fn read_epoch_beneficiary(
+    env: &Env,
+    epoch: u32,
+    sponsor: &Address,
+    beneficiary: &BytesN<32>,
+) -> bool {
+    let key = DataKey::EpochBeneficiary(epoch, sponsor.clone(), beneficiary.clone());
+    match env.storage().persistent().get::<_, bool>(&key) {
+        Some(seen) => {
+            common::extend_persistent(env, &key);
+            seen
+        }
+        None => false,
+    }
+}
+
+pub(crate) fn write_epoch_beneficiary(
+    env: &Env,
+    epoch: u32,
+    sponsor: &Address,
+    beneficiary: &BytesN<32>,
+) {
+    let key = DataKey::EpochBeneficiary(epoch, sponsor.clone(), beneficiary.clone());
+    env.storage().persistent().set(&key, &true);
+    common::extend_persistent(env, &key);
+}
+
+/// The ranked sponsors for one epoch, best first.
+pub(crate) fn read_epoch_ranking(env: &Env, epoch: u32) -> Vec<Address> {
+    let key = DataKey::EpochRanking(epoch);
+    match env.storage().persistent().get::<_, Vec<Address>>(&key) {
+        Some(ranking) => {
+            common::extend_persistent(env, &key);
+            ranking
+        }
+        None => Vec::new(env),
+    }
+}
+
+pub(crate) fn write_epoch_ranking(env: &Env, epoch: u32, ranking: &Vec<Address>) {
+    let key = DataKey::EpochRanking(epoch);
+    env.storage().persistent().set(&key, ranking);
+    common::extend_persistent(env, &key);
 }
 
 /// A sponsor's budget, and the desk's totals, moved together.

@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, String, Vec};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, Vec};
 
 /// Addresses and switches this contract works with.
 #[contracttype]
@@ -65,6 +65,37 @@ pub struct Rules {
     /// committed value per clinic and refuses matches that would exceed it.
     /// The cap is reduced when a matched voucher is refunded.
     pub cap_per_provider: i128,
+}
+
+/// One geographic target: a country and, optionally, a subdivision inside
+/// it.
+///
+/// `country` is an ISO 3166-1 alpha-2 code (`"NG"`). `region` is the ISO
+/// 3166-2 subdivision code without the country prefix (`"LA"` for Lagos,
+/// `NG-LA`). An empty `region` targets the whole country.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegionTarget {
+    pub country: String,
+    pub region: String,
+}
+
+/// Geographic targeting stored apart from `Rules`.
+///
+/// Kept in its own entry so sponsors whose rules were written before region
+/// targeting existed keep decoding: their entry is simply absent, and a
+/// sponsor with no `GeoRules` matches by country only, exactly as before.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeoRules {
+    /// Places the matched clinic may operate in. Empty means no geographic
+    /// restriction beyond `Rules.eligible_countries`.
+    ///
+    /// A clinic qualifies when any target matches: the same country and
+    /// either the target names the whole country (empty `region`) or the
+    /// clinic's declared region equals `region`. A clinic that has not
+    /// declared a region never matches a region-specific target.
+    pub eligible_regions: Vec<RegionTarget>,
 }
 
 /// A match the sponsor has made whose matching voucher is still open.
@@ -139,6 +170,127 @@ pub struct MatchRecord {
     pub matched_at: u64,
 }
 
+/// The length of one sponsorship epoch, and when the first one began.
+///
+/// One definition, used by recurring commitments and by the leaderboard, so
+/// "this epoch" means the same thing in both.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpochConfig {
+    /// Length of one epoch in seconds. Never zero.
+    pub epoch_secs: u64,
+    /// Ledger time at which epoch 0 began, in seconds since the Unix epoch.
+    pub epoch_start: u64,
+}
+
+impl EpochConfig {
+    /// The epoch a ledger time falls in.
+    ///
+    /// A time before `epoch_start` belongs to epoch 0, so a mis-set start
+    /// date cannot make the index wrap around.
+    pub fn epoch_of(&self, at: u64) -> u32 {
+        if self.epoch_secs == 0 {
+            return 0;
+        }
+        let elapsed = at.saturating_sub(self.epoch_start);
+        let index = elapsed / self.epoch_secs;
+        if index > u32::MAX as u64 {
+            u32::MAX
+        } else {
+            index as u32
+        }
+    }
+
+    /// The ledger time epoch `index` begins at.
+    pub fn starts_at(&self, index: u32) -> u64 {
+        self.epoch_start
+            .saturating_add((index as u64).saturating_mul(self.epoch_secs))
+    }
+}
+
+/// A recurring commitment: a sponsor reserves money up front and the desk
+/// releases one epoch's worth into its matching budget each epoch.
+///
+/// Soroban contracts do not run on a schedule. A commitment is a reservation
+/// plus an explicit, permissionless `process_commitment` call that releases
+/// the epochs that have already begun; nothing here executes by itself.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commitment {
+    /// Commitment id, unique per desk.
+    pub id: u64,
+    /// The sponsor whose budget is reserved.
+    pub sponsor: Address,
+    /// What each epoch releases into the sponsor's matching budget.
+    pub amount_per_epoch: i128,
+    /// Ledger time the commitment starts, in seconds since the Unix epoch.
+    pub start_at: u64,
+    /// Ledger time the commitment ends, in seconds since the Unix epoch.
+    /// Always after `start_at`.
+    pub end_at: u64,
+    /// The epoch this commitment's first release belongs to.
+    pub start_epoch: u32,
+    /// How many epochs the commitment covers.
+    pub epochs: u32,
+    /// The next epoch that has not been released yet.
+    pub next_epoch: u32,
+    /// Money still reserved for epochs that have not been released.
+    pub reserved: i128,
+    /// Set once the sponsor cancels; the rest of the reservation was released.
+    pub cancelled: bool,
+    /// Set once every epoch has been released.
+    pub completed: bool,
+    /// When the commitment was created.
+    pub created_at: u64,
+}
+
+/// One entry in a sponsor's commitment ledger.
+///
+/// Entries are append-only and record every meaningful move of reserved
+/// money: the reservation, each epoch release, a cancellation and the final
+/// completion.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitmentEntry {
+    pub commitment_id: u64,
+    pub sponsor: Address,
+    /// The epoch the entry is about; 0 for a reservation or cancellation.
+    pub epoch: u32,
+    pub amount: i128,
+    /// Entry kind: 0 created, 1 epoch released, 2 cancelled, 3 completed.
+    pub kind: u32,
+    /// Ledger time the entry was written.
+    pub at: u64,
+}
+
+/// Entry kinds in `CommitmentEntry.kind`. Added, never renumbered.
+pub const COMMITMENT_ENTRY_CREATED: u32 = 0;
+pub const COMMITMENT_ENTRY_EPOCH: u32 = 1;
+pub const COMMITMENT_ENTRY_CANCELLED: u32 = 2;
+pub const COMMITMENT_ENTRY_COMPLETED: u32 = 3;
+
+/// What one sponsor matched in one epoch.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpochStats {
+    /// Total matched amount in the epoch, in the settlement token's smallest
+    /// unit.
+    pub matched: i128,
+    /// Distinct beneficiary references the sponsor matched for in the epoch.
+    pub beneficiaries: u32,
+}
+
+/// One row of the leaderboard.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SponsorRank {
+    /// Position, starting at 1.
+    pub rank: u32,
+    pub sponsor: Address,
+    pub matched: i128,
+    pub beneficiaries: u32,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
@@ -155,6 +307,30 @@ pub enum DataKey {
     OriginalOf(u64),
     /// Totals across every sponsor.
     Totals,
+    /// A sponsor's geographic targeting. Absent means country-only matching.
+    GeoRules(Address),
+    /// The shared epoch length and start. Absent means the defaults.
+    EpochConfig,
+    /// Number of commitments created: the next id.
+    CommitmentCount,
+    /// One commitment.
+    Commitment(u64),
+    /// A sponsor's commitment ids, in creation order.
+    SponsorCommitments(Address),
+    /// Money reserved for a sponsor's commitments.
+    Reserved(Address),
+    /// Money reserved for every sponsor's commitments.
+    ReservedTotal,
+    /// Number of commitment ledger entries a sponsor has.
+    CommitmentLedgerCount(Address),
+    /// One ledger entry, keyed by sponsor and index.
+    CommitmentLedger(Address, u32),
+    /// One sponsor's stats for one epoch.
+    EpochStats(u32, Address),
+    /// Whether a beneficiary has been counted for a sponsor in an epoch.
+    EpochBeneficiary(u32, Address, BytesN<32>),
+    /// Sponsors ranked for one epoch, best first.
+    EpochRanking(u32),
 }
 
 #[contracterror]
@@ -216,6 +392,23 @@ pub enum SponsorError {
     CapExceeded = 26,
     /// There is no admin nomination waiting to be accepted.
     NoPendingAdmin = 27,
+    /// The clinic does not operate in one of the sponsor's target regions, or
+    /// it has not declared a region at all.
+    RegionNotEligible = 28,
+    /// The geographic targets are outside what the desk accepts, or there are
+    /// more of them than it will store.
+    InvalidGeoRules = 29,
+    /// The epoch length is zero, or longer than the desk allows.
+    InvalidEpochConfig = 30,
+    /// There is no such commitment.
+    CommitmentNotFound = 31,
+    /// The commitment schedule is invalid: a start in the past, an end before
+    /// the start, or a span outside the limits.
+    InvalidSchedule = 32,
+    /// The commitment is cancelled or finished, so it cannot do that.
+    CommitmentNotActive = 33,
+    /// The sponsor has as many commitments as one account may hold.
+    TooManyCommitments = 34,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

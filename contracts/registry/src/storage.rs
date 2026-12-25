@@ -162,6 +162,28 @@ pub(crate) fn write_attester_stats(env: &Env, attester: &Address, stats: &Attest
     common::extend_persistent(env, &key);
 }
 
+/// A provider's ISO 3166-2 subdivision code, e.g. `"LA"` for Lagos in
+/// `"NG-LA"`. `None` when the provider has not declared one.
+///
+/// Kept under its own key rather than in `Provider`, so providers registered
+/// before regions existed keep decoding: this entry is simply absent.
+pub(crate) fn read_provider_region(env: &Env, addr: &Address) -> Option<String> {
+    let key = DataKey::ProviderRegion(addr.clone());
+    match env.storage().persistent().get::<_, String>(&key) {
+        Some(region) => {
+            common::extend_persistent(env, &key);
+            Some(region)
+        }
+        None => None,
+    }
+}
+
+pub(crate) fn write_provider_region(env: &Env, addr: &Address, region: &String) {
+    let key = DataKey::ProviderRegion(addr.clone());
+    env.storage().persistent().set(&key, region);
+    common::extend_persistent(env, &key);
+}
+
 /// Whether `addr` currently holds verifier rights.
 ///
 /// Extends the entry on every read, like providers, services and attesters, so

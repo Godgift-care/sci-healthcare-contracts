@@ -1,11 +1,11 @@
 use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 
-use crate::{DataKey, Receipt, ReceiptError};
+use crate::{DataKey, Receipt, ReceiptError, SettlementDuration};
 
 /// How a receipt is laid out in storage.
 ///
 /// `Receipt` is a named struct, which the host encodes as an XDR map: every
-/// field is stored with its name as a symbol key, so eight field names ride
+/// field is stored with its name as a symbol key, so nine field names ride
 /// along in every receipt entry and are paid for in rent for its whole life.
 /// This tuple struct is encoded as an XDR vec — values only, in order.
 ///
@@ -16,14 +16,35 @@ use crate::{DataKey, Receipt, ReceiptError};
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredReceipt(
-    u64,        // voucher_id
-    BytesN<32>, // beneficiary_ref
-    Address,    // provider
-    u32,        // service_code
-    i128,       // amount
-    i128,       // fee
-    i128,       // net
-    u64,        // settled_at
+    pub(crate) u64,        // voucher_id
+    pub(crate) BytesN<32>, // beneficiary_ref
+    pub(crate) Address,    // provider
+    pub(crate) u32,        // service_code
+    pub(crate) i128,       // amount
+    pub(crate) i128,       // fee
+    pub(crate) i128,       // net
+    pub(crate) u64,        // settled_at
+    pub(crate) u64,        // created_at
+);
+
+/// The positional layout written before the voucher's creation time was
+/// recorded.
+///
+/// A receipt decoded from this layout reports `created_at = 0`, which means
+/// "the settlement duration is unknown". It is left out of the average
+/// rather than counted as zero, and is rewritten in the current layout the
+/// first time it is read.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredReceiptV2(
+    pub(crate) u64,        // voucher_id
+    pub(crate) BytesN<32>, // beneficiary_ref
+    pub(crate) Address,    // provider
+    pub(crate) u32,        // service_code
+    pub(crate) i128,       // amount
+    pub(crate) i128,       // fee
+    pub(crate) i128,       // net
+    pub(crate) u64,        // settled_at
 );
 
 /// The named layout every receipt minted before `fee` and `net` were recorded
@@ -55,6 +76,7 @@ impl StoredReceipt {
             r.fee,
             r.net,
             r.settled_at,
+            r.created_at,
         )
     }
 
@@ -68,6 +90,25 @@ impl StoredReceipt {
             fee: self.5,
             net: self.6,
             settled_at: self.7,
+            created_at: self.8,
+        }
+    }
+}
+
+impl StoredReceiptV2 {
+    pub(crate) fn into_receipt(self) -> Receipt {
+        Receipt {
+            voucher_id: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            fee: self.5,
+            net: self.6,
+            settled_at: self.7,
+            // The voucher's creation time was not recorded on this receipt, so
+            // its settlement duration is unknown, not zero.
+            created_at: 0,
         }
     }
 }
@@ -85,6 +126,7 @@ impl StoredReceiptV1 {
             fee: 0,
             net: self.amount,
             settled_at: self.settled_at,
+            created_at: 0,
         }
     }
 }
@@ -92,8 +134,9 @@ impl StoredReceiptV1 {
 /// Reads a receipt written by this or an earlier release.
 ///
 /// The stored value is inspected before it is decoded: an old receipt is a
-/// named map and a current one is a positional vec, so a conversion into the
-/// wrong layout would fail at best and trap inside the host at worst.
+/// named map or a shorter positional vec, and a current one is a nine-value
+/// positional vec, so a conversion into the wrong layout would fail at best
+/// and trap inside the host at worst.
 pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, ReceiptError> {
     let key = DataKey::Receipt(voucher_id);
     let raw: Val = env
@@ -103,12 +146,25 @@ pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, Receip
         .ok_or(ReceiptError::ReceiptNotFound)?;
 
     if let Ok(fields) = Vec::<Val>::try_from_val(env, &raw) {
-        if fields.len() as usize != 8 {
-            return Err(ReceiptError::ReceiptNotFound);
-        }
-        return StoredReceipt::try_from_val(env, &raw)
-            .map(|stored| stored.into_receipt())
-            .map_err(|_| ReceiptError::ReceiptNotFound);
+        return match fields.len() {
+            9 => StoredReceipt::try_from_val(env, &raw)
+                .map(|stored| stored.into_receipt())
+                .map_err(|_| ReceiptError::ReceiptNotFound),
+            8 => {
+                let old = StoredReceiptV2::try_from_val(env, &raw)
+                    .map_err(|_| ReceiptError::ReceiptNotFound)?;
+                let receipt = old.into_receipt();
+                // Migrate lazily: a receipt minted before the creation time was
+                // recorded is rewritten in the current layout the first time it
+                // is read, keeping `created_at = 0`.
+                env.storage()
+                    .persistent()
+                    .set(&key, &StoredReceipt::from_receipt(&receipt));
+                sci_common::extend_persistent(env, &key);
+                Ok(receipt)
+            }
+            _ => Err(ReceiptError::ReceiptNotFound),
+        };
     }
 
     match StoredReceiptV1::try_from_val(env, &raw) {
@@ -133,5 +189,36 @@ pub(crate) fn write_receipt(env: &Env, receipt: &Receipt) {
     env.storage()
         .persistent()
         .set(&key, &StoredReceipt::from_receipt(receipt));
+    sci_common::extend_persistent(env, &key);
+}
+
+/// A provider's settlement-duration accumulator.
+///
+/// Only receipts whose voucher creation time is known are counted here. A
+/// receipt written before the field existed is never folded in as a zero
+/// duration, because that would drag every clinic's average towards "settled
+/// instantly" — a number nobody measured.
+pub(crate) fn read_settlement_duration(env: &Env, provider: &Address) -> SettlementDuration {
+    let key = DataKey::ProviderDuration(provider.clone());
+    match env
+        .storage()
+        .persistent()
+        .get::<_, SettlementDuration>(&key)
+    {
+        Some(duration) => {
+            sci_common::extend_persistent(env, &key);
+            duration
+        }
+        None => SettlementDuration::default(),
+    }
+}
+
+pub(crate) fn write_settlement_duration(
+    env: &Env,
+    provider: &Address,
+    duration: &SettlementDuration,
+) {
+    let key = DataKey::ProviderDuration(provider.clone());
+    env.storage().persistent().set(&key, duration);
     sci_common::extend_persistent(env, &key);
 }

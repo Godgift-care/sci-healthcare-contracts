@@ -5,7 +5,9 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-use soroban_sdk::{contractevent, Address};
+use soroban_sdk::{contractevent, Address, Vec};
+
+use crate::types::RegionTarget;
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -60,6 +62,83 @@ pub struct MatchCreated {
     pub amount: i128,
     /// When the match was made.
     pub matched_at: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GeoRulesSet {
+    #[topic]
+    pub sponsor: Address,
+    /// How many `(country, region)` targets the sponsor now has.
+    pub targets: u32,
+    /// The targets themselves, so an indexer can answer "who targets Lagos?"
+    /// without reading storage.
+    pub eligible_regions: Vec<RegionTarget>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EpochConfigSet {
+    #[topic]
+    pub admin: Address,
+    /// Length of one epoch, in seconds.
+    pub epoch_secs: u64,
+    /// Ledger time epoch 0 began at.
+    pub epoch_start: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitmentCreated {
+    #[topic]
+    pub sponsor: Address,
+    #[topic]
+    pub commitment_id: u64,
+    /// What each epoch releases into the matching budget.
+    pub amount_per_epoch: i128,
+    /// How many epochs the commitment covers.
+    pub epochs: u32,
+    /// Everything reserved up front, in the same base units.
+    pub reserved: i128,
+    pub start_at: u64,
+    pub end_at: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitmentEpochReleased {
+    #[topic]
+    pub sponsor: Address,
+    #[topic]
+    pub commitment_id: u64,
+    /// The epoch whose share was released.
+    pub epoch: u32,
+    /// What was released into the matching budget.
+    pub amount: i128,
+    /// What is still reserved for later epochs.
+    pub reserved: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitmentCancelled {
+    #[topic]
+    pub sponsor: Address,
+    #[topic]
+    pub commitment_id: u64,
+    /// What came back to the sponsor's available budget.
+    pub released: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitmentCompleted {
+    #[topic]
+    pub sponsor: Address,
+    #[topic]
+    pub commitment_id: u64,
+    /// How many epochs were released in total.
+    pub epochs: u32,
 }
 
 #[contractevent]

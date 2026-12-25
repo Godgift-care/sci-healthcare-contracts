@@ -266,6 +266,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`provider_addr`", provider_addr),
     },
     AuthCase {
+        function: "set_provider_region",
+        auth: signer("`provider_addr`", provider_addr),
+    },
+    AuthCase {
         function: "set_provider_status",
         auth: signer("`caller`", admin_addr),
     },
@@ -327,6 +331,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_provider",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_provider_region",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -564,6 +572,10 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             activate(&f.f, &f.provider);
             client.update_provider_category(&f.provider, &ProviderCategory::Pharmacy);
         }
+        "set_provider_region" => {
+            activate(&f.f, &f.provider);
+            client.set_provider_region(&f.provider, &label("LA"));
+        }
         "set_provider_status" => {
             configure_deposit(&f.f, &f.provider, 5);
             client.register_provider(
@@ -658,6 +670,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "get_provider" => {
             activate(&f.f, &f.provider);
             client.get_provider(&f.provider);
+        }
+        "get_provider_region" => {
+            client.get_provider_region(&f.provider);
         }
         "list_providers" => {
             client.list_providers(&0u32, &10u32);
@@ -2282,4 +2297,99 @@ fn suspending_one_clinic_keeps_the_others_in_the_country_index() {
     let left = f.client.providers_in(&ng, &0, &10);
     let owners: std::vec::Vec<Address> = left.iter().map(|p| p.owner).collect();
     assert_eq!(owners, [third, second], "the last clinic takes the gap");
+}
+
+// ----- provider regions -----
+//
+// A region is the ISO 3166-2 subdivision a clinic operates in, without the
+// country prefix: "LA" for Lagos in "NG-LA". It is optional and stored under
+// its own key, so providers registered before regions existed keep decoding.
+
+#[test]
+fn a_provider_declares_its_region() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    f.client
+        .set_provider_region(&provider, &String::from_str(&f.env, "LA"));
+
+    assert_eq!(
+        f.client.get_provider_region(&provider),
+        String::from_str(&f.env, "LA")
+    );
+}
+
+#[test]
+fn a_provider_without_a_region_reads_as_empty() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    assert_eq!(
+        f.client.get_provider_region(&provider),
+        String::from_str(&f.env, "")
+    );
+    // An address that never registered reads the same way: no region.
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.client.get_provider_region(&stranger),
+        String::from_str(&f.env, "")
+    );
+}
+
+#[test]
+fn a_region_can_be_changed_and_the_latest_one_wins() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    f.client
+        .set_provider_region(&provider, &String::from_str(&f.env, "LA"));
+    f.client
+        .set_provider_region(&provider, &String::from_str(&f.env, "AB-1"));
+
+    assert_eq!(
+        f.client.get_provider_region(&provider),
+        String::from_str(&f.env, "AB-1")
+    );
+}
+
+#[test]
+fn a_region_on_an_unregistered_provider_is_refused() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.client
+            .try_set_provider_region(&stranger, &String::from_str(&f.env, "LA")),
+        Err(Ok(RegistryError::ProviderNotFound))
+    );
+}
+
+#[test]
+fn a_region_outside_iso_3166_2_is_refused() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    // Empty, too long, lowercase, a space, a slash, and hyphens at the ends
+    // are all refused: they would split one region into two entries.
+    for bad in ["", "TOOLONG1", "la", "L A", "LA/1", "-LA", "LA-"] {
+        assert_eq!(
+            f.client
+                .try_set_provider_region(&provider, &String::from_str(&f.env, bad)),
+            Err(Ok(RegistryError::InvalidRegion)),
+            "`{bad}` is not an ISO 3166-2 subdivision code"
+        );
+    }
+}
+
+#[test]
+fn a_region_needs_the_providers_signature() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    f.env.mock_auths(&[]);
+
+    assert!(
+        f.client
+            .try_set_provider_region(&provider, &String::from_str(&f.env, "LA"))
+            .is_err(),
+        "an unsigned region change must not go through"
+    );
 }

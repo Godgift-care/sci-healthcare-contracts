@@ -52,18 +52,27 @@ use soroban_sdk::{
 };
 
 pub use events::{
-    AdminChanged, AdminProposed, BudgetDeposited, BudgetWithdrawn, Initialized, MatchCreated,
-    MatchRefunded, MatchSettled, RulesSet,
+    AdminChanged, AdminProposed, BudgetDeposited, BudgetWithdrawn, CommitmentCancelled,
+    CommitmentCompleted, CommitmentCreated, CommitmentEpochReleased, EpochConfigSet, GeoRulesSet,
+    Initialized, MatchCreated, MatchRefunded, MatchSettled, RulesSet,
 };
 pub use types::{
-    Config, DataKey, MatchRecord, OpenMatch, Rules, SponsorAccount, SponsorError, Totals,
+    Commitment, CommitmentEntry, Config, DataKey, EpochConfig, EpochStats, GeoRules, MatchRecord,
+    OpenMatch, RegionTarget, Rules, SponsorAccount, SponsorError, SponsorRank, Totals,
+    COMMITMENT_ENTRY_CANCELLED, COMMITMENT_ENTRY_COMPLETED, COMMITMENT_ENTRY_CREATED,
+    COMMITMENT_ENTRY_EPOCH,
 };
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
 use storage::{
-    available_of, extend_instance, has_config, read_account, read_config, read_match,
-    read_original_of, read_totals, record_movement, reduce_committed_for_provider, write_account,
-    write_config, write_match, write_original_of, write_totals,
+    append_ledger, available_of, extend_instance, has_config, read_account, read_commitment,
+    read_commitment_count, read_config, read_epoch_beneficiary, read_epoch_config,
+    read_epoch_ranking, read_epoch_stats, read_geo_rules, read_ledger_count, read_ledger_entry,
+    read_match, read_original_of, read_reserved, read_reserved_total, read_sponsor_commitments,
+    read_totals, record_movement, reduce_committed_for_provider, write_account, write_commitment,
+    write_commitment_count, write_config, write_epoch_beneficiary, write_epoch_config,
+    write_epoch_ranking, write_epoch_stats, write_geo_rules, write_match, write_original_of,
+    write_reserved, write_reserved_total, write_sponsor_commitments, write_totals,
 };
 
 /// Basis points in one hundred per cent.
@@ -76,6 +85,42 @@ pub const MAX_MATCH_BPS: u32 = 200_000;
 /// refunded. The desk checks each of them when the sponsor's books are next
 /// touched, so the list is kept short enough for that to stay cheap.
 pub const MAX_OPEN_MATCHES: u32 = 20;
+/// Most `(country, region)` targets one sponsor may set.
+///
+/// The list is read on every match, so it is kept short enough for that to
+/// stay cheap.
+pub const MAX_GEO_TARGETS: u32 = 20;
+
+/// Default length of one sponsorship epoch: seven days. Used until the admin
+/// calls `set_epoch_config`.
+pub const DEFAULT_EPOCH_SECS: u64 = 7 * 24 * 60 * 60;
+/// Shortest epoch the admin may set. Shorter than an hour would let a sponsor
+/// turn a commitment into a series of tiny releases faster than a reasonable
+/// keeper can follow.
+pub const MIN_EPOCH_SECS: u64 = 60 * 60;
+/// Longest epoch the admin may set: one year.
+pub const MAX_EPOCH_SECS: u64 = 365 * 24 * 60 * 60;
+
+/// Most epochs one commitment may cover.
+pub const MAX_COMMITMENT_EPOCHS: u32 = 52;
+/// Most commitments one sponsor may hold.
+pub const MAX_COMMITMENTS_PER_SPONSOR: u32 = 10;
+/// Most epochs one `process_commitment` call may release.
+///
+/// A commitment that fell many epochs behind is caught up over several calls
+/// rather than in one transaction that could exceed the host's limits.
+pub const MAX_EPOCHS_PER_PROCESS: u32 = 12;
+
+/// Most sponsors the leaderboard tracks for one epoch.
+///
+/// The ranking is re-sorted on every match, so it is bounded: past this many
+/// sponsors, a new one is still counted in `epoch_stats` but is not ranked.
+pub const MAX_LEADERBOARD_ENTRIES: u32 = 100;
+/// Most leaderboard rows one call returns.
+pub const MAX_LEADERBOARD_PAGE: u32 = 50;
+/// Most commitment ledger entries one call returns.
+pub const MAX_LEDGER_PAGE: u32 = 50;
+
 /// The voucher's `VoucherStatus` as a number.
 const VOUCHER_STATUS_FUNDED: u32 = 0;
 const VOUCHER_STATUS_SETTLED: u32 = 3;
@@ -145,7 +190,7 @@ impl SponsorDesk {
         BudgetDeposited {
             sponsor,
             amount,
-            available: available_of(&account)?,
+            available: available_of(&env, &account)?,
         }
         .publish(&env);
         Ok(())
@@ -172,6 +217,31 @@ impl SponsorDesk {
             min_voucher_age_secs: rules.min_voucher_age_secs,
             starts_at: rules.starts_at,
             ends_at: rules.ends_at,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets the places a sponsor will match care in, down to a subdivision.
+    ///
+    /// Stored apart from `Rules`, so a sponsor whose rules were written before
+    /// region targeting existed keeps working: no `GeoRules` means "match by
+    /// country, as before". An empty list clears the geographic restriction.
+    ///
+    /// Each target is an ISO 3166-1 country code and either an ISO 3166-2
+    /// subdivision code (`"LA"` for `NG-LA`) or an empty string for the whole
+    /// country. A clinic qualifies when any target matches; a clinic that has
+    /// not declared a region never matches a region-specific target.
+    pub fn set_geo_rules(env: Env, sponsor: Address, rules: GeoRules) -> Result<(), SponsorError> {
+        Self::read_config(&env)?;
+        sponsor.require_auth();
+        Self::check_geo_rules(&rules)?;
+
+        write_geo_rules(&env, &sponsor, &rules);
+        GeoRulesSet {
+            sponsor,
+            targets: rules.eligible_regions.len(),
+            eligible_regions: rules.eligible_regions,
         }
         .publish(&env);
         Ok(())
@@ -273,6 +343,14 @@ impl SponsorDesk {
                 return Err(SponsorError::CountryNotEligible);
             }
         }
+        // Geographic targeting set with `set_geo_rules` narrows the country
+        // filter, down to a subdivision. A sponsor that never set it keeps the
+        // country-only behaviour it had before regions existed.
+        if let Some(geo) = read_geo_rules(&env, &sponsor) {
+            if !geo.eligible_regions.is_empty() {
+                Self::require_region_eligible(&env, &config, &geo, &provider)?;
+            }
+        }
         if !rules.eligible_providers.is_empty() && !rules.eligible_providers.contains(&provider) {
             return Err(SponsorError::ProviderNotEligible);
         }
@@ -336,6 +414,11 @@ impl SponsorDesk {
         write_account(&env, &account);
         write_totals(&env, &totals);
 
+        // The leaderboard counts this match in the epoch it happened in. The
+        // beneficiary is the matched voucher's own reference, which the desk
+        // never interprets: counting sightings is all it needs.
+        Self::record_epoch_match(&env, &sponsor, &beneficiary_ref, match_amount, now)?;
+
         MatchCreated {
             sponsor,
             original_voucher_id: voucher_id,
@@ -366,10 +449,10 @@ impl SponsorDesk {
         // A refunded match is money that came back: it is unused budget
         // again. The books are brought up to date when the budget looks too
         // small for this withdrawal, which is the only time it can matter.
-        let mut available = available_of(&account)?;
+        let mut available = available_of(&env, &account)?;
         if amount > available {
             Self::reconcile(&env, &config, &mut account, &mut totals)?;
-            available = available_of(&account)?;
+            available = available_of(&env, &account)?;
         }
         if amount > available {
             return Err(SponsorError::WithdrawExceedsBudget);
@@ -385,7 +468,7 @@ impl SponsorDesk {
         BudgetWithdrawn {
             sponsor,
             amount,
-            available: available_of(&account)?,
+            available: available_of(&env, &account)?,
         }
         .publish(&env);
         Ok(())
@@ -407,6 +490,308 @@ impl SponsorDesk {
         Self::reconcile(&env, &config, &mut account, &mut totals)?;
         write_account(&env, &account);
         write_totals(&env, &totals);
+        Ok(())
+    }
+
+    /// Sets the length of one sponsorship epoch and when the first began.
+    ///
+    /// One definition, used by recurring commitments and by the leaderboard.
+    /// Changing it does not move money: a commitment records the epoch index
+    /// it starts at, and `process_commitment` keeps releasing the epochs it
+    /// has left. Admin only.
+    pub fn set_epoch_config(
+        env: Env,
+        admin: Address,
+        epoch_secs: u64,
+        epoch_start: u64,
+    ) -> Result<(), SponsorError> {
+        Self::require_admin(&env, &admin)?;
+        if !(MIN_EPOCH_SECS..=MAX_EPOCH_SECS).contains(&epoch_secs) {
+            return Err(SponsorError::InvalidEpochConfig);
+        }
+        let config = EpochConfig {
+            epoch_secs,
+            epoch_start,
+        };
+        write_epoch_config(&env, &config);
+        EpochConfigSet {
+            admin,
+            epoch_secs,
+            epoch_start,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Creates a recurring commitment and reserves its whole schedule up
+    /// front.
+    ///
+    /// The sponsor reserves `amount_per_epoch * epochs` from its available
+    /// budget, where `epochs` is how many epochs fit between `start_at` and
+    /// `end_at`. Reserved money is not matchable and not withdrawable until
+    /// `process_commitment` releases the epoch it belongs to, so a commitment
+    /// can never spend money twice.
+    ///
+    /// **Nothing here runs on a schedule.** Soroban contracts do not execute
+    /// by themselves: an external caller has to invoke `process_commitment`
+    /// after each epoch boundary. It is permissionless and idempotent, so a
+    /// keeper, the app or the sponsor can all call it, as often as they like.
+    ///
+    /// Errors:
+    ///
+    /// - `RulesNotSet` — the sponsor has no matching rules yet.
+    /// - `InvalidAmount` — `amount_per_epoch` is not positive.
+    /// - `InvalidSchedule` — the span is in the past, empty, too long, or
+    ///   covers more than `MAX_COMMITMENT_EPOCHS` epochs.
+    /// - `BudgetExhausted` — the reservation is larger than the unused budget.
+    /// - `TooManyCommitments` — the sponsor already holds
+    ///   `MAX_COMMITMENTS_PER_SPONSOR`.
+    pub fn create_commitment(
+        env: Env,
+        sponsor: Address,
+        amount_per_epoch: i128,
+        start_at: u64,
+        end_at: u64,
+    ) -> Result<u64, SponsorError> {
+        let config = Self::read_config(&env)?;
+        if config.paused {
+            return Err(SponsorError::Paused);
+        }
+        sponsor.require_auth();
+
+        let account = read_account(&env, &sponsor);
+        if account.rules.match_bps == 0 {
+            return Err(SponsorError::RulesNotSet);
+        }
+        if amount_per_epoch <= 0 {
+            return Err(SponsorError::InvalidAmount);
+        }
+
+        let now = env.ledger().timestamp();
+        if start_at < now || end_at <= start_at {
+            return Err(SponsorError::InvalidSchedule);
+        }
+        let epoch_config = read_epoch_config(&env);
+        let start_epoch = epoch_config.epoch_of(start_at);
+        // The first release belongs to the epoch `start_at` falls in, so the
+        // span is measured from that epoch's start, not from `start_at`.
+        let first_epoch_start = epoch_config.starts_at(start_epoch);
+        let span = end_at.saturating_sub(first_epoch_start);
+        let covered = span / epoch_config.epoch_secs;
+        let epochs = if covered == 0 {
+            1u64
+        } else if !span.is_multiple_of(epoch_config.epoch_secs) {
+            covered.saturating_add(1)
+        } else {
+            covered
+        };
+        if epochs == 0 || epochs > MAX_COMMITMENT_EPOCHS as u64 {
+            return Err(SponsorError::InvalidSchedule);
+        }
+        let epochs = epochs as u32;
+
+        let total = amount_per_epoch
+            .checked_mul(epochs as i128)
+            .ok_or(SponsorError::MathOverflow)?;
+        let available = available_of(&env, &account)?;
+        if total > available {
+            return Err(SponsorError::BudgetExhausted);
+        }
+
+        let mut commitment_ids = read_sponsor_commitments(&env, &sponsor);
+        if commitment_ids.len() >= MAX_COMMITMENTS_PER_SPONSOR {
+            return Err(SponsorError::TooManyCommitments);
+        }
+
+        let id = read_commitment_count(&env);
+        let next_id = id.checked_add(1).ok_or(SponsorError::MathOverflow)?;
+        let commitment = Commitment {
+            id,
+            sponsor: sponsor.clone(),
+            amount_per_epoch,
+            start_at,
+            end_at,
+            start_epoch,
+            epochs,
+            next_epoch: 0,
+            reserved: total,
+            cancelled: false,
+            completed: false,
+            created_at: now,
+        };
+        write_commitment(&env, &commitment);
+        write_commitment_count(&env, next_id);
+
+        commitment_ids.push_back(id);
+        write_sponsor_commitments(&env, &sponsor, &commitment_ids);
+
+        Self::move_reserved(&env, &sponsor, total)?;
+        append_ledger(
+            &env,
+            &sponsor,
+            &CommitmentEntry {
+                commitment_id: id,
+                sponsor: sponsor.clone(),
+                epoch: start_epoch,
+                amount: total,
+                kind: COMMITMENT_ENTRY_CREATED,
+                at: now,
+            },
+        )?;
+
+        CommitmentCreated {
+            sponsor,
+            commitment_id: id,
+            amount_per_epoch,
+            epochs,
+            reserved: total,
+            start_at,
+            end_at,
+        }
+        .publish(&env);
+        Ok(id)
+    }
+
+    /// Releases every epoch of a commitment that has already begun.
+    ///
+    /// Permissionless and idempotent: each epoch is released once, and a
+    /// second call in the same epoch releases nothing. At most
+    /// `MAX_EPOCHS_PER_PROCESS` epochs are released per call, so a commitment
+    /// that fell behind is caught up over several calls instead of one.
+    /// Returns how many epochs this call released.
+    ///
+    /// **A caller has to invoke this.** Soroban has no scheduled execution;
+    /// a keeper or the app calls it after each epoch boundary.
+    pub fn process_commitment(env: Env, commitment_id: u64) -> Result<u32, SponsorError> {
+        let config = Self::read_config(&env)?;
+        if config.paused {
+            return Err(SponsorError::Paused);
+        }
+        let mut commitment =
+            read_commitment(&env, commitment_id).ok_or(SponsorError::CommitmentNotFound)?;
+        if commitment.cancelled || commitment.completed {
+            // Nothing to do, and nothing wrong: a keeper that retries a
+            // finished commitment must not turn that into an error.
+            return Ok(0);
+        }
+
+        let now = env.ledger().timestamp();
+        if now < commitment.start_at {
+            return Ok(0);
+        }
+        let epoch_config = read_epoch_config(&env);
+        let current_epoch = epoch_config.epoch_of(now);
+        let sponsor = commitment.sponsor.clone();
+        let mut released = 0u32;
+
+        while released < MAX_EPOCHS_PER_PROCESS && commitment.next_epoch < commitment.epochs {
+            let epoch = commitment.start_epoch.saturating_add(commitment.next_epoch);
+            if epoch > current_epoch {
+                break;
+            }
+            // The money leaves the reservation and becomes available budget:
+            // `available_of` subtracts what is reserved, so this single write
+            // is what releases it.
+            commitment.reserved = commitment
+                .reserved
+                .checked_sub(commitment.amount_per_epoch)
+                .ok_or(SponsorError::MathOverflow)?;
+            commitment.next_epoch = commitment.next_epoch.saturating_add(1);
+            Self::move_reserved(&env, &sponsor, -commitment.amount_per_epoch)?;
+            append_ledger(
+                &env,
+                &sponsor,
+                &CommitmentEntry {
+                    commitment_id,
+                    sponsor: sponsor.clone(),
+                    epoch,
+                    amount: commitment.amount_per_epoch,
+                    kind: COMMITMENT_ENTRY_EPOCH,
+                    at: now,
+                },
+            )?;
+            CommitmentEpochReleased {
+                sponsor: sponsor.clone(),
+                commitment_id,
+                epoch,
+                amount: commitment.amount_per_epoch,
+                reserved: commitment.reserved,
+            }
+            .publish(&env);
+            released = released.saturating_add(1);
+        }
+
+        if commitment.next_epoch >= commitment.epochs && !commitment.completed {
+            commitment.completed = true;
+            append_ledger(
+                &env,
+                &sponsor,
+                &CommitmentEntry {
+                    commitment_id,
+                    sponsor: sponsor.clone(),
+                    epoch: commitment.start_epoch.saturating_add(commitment.epochs),
+                    amount: 0,
+                    kind: COMMITMENT_ENTRY_COMPLETED,
+                    at: now,
+                },
+            )?;
+            CommitmentCompleted {
+                sponsor,
+                commitment_id,
+                epochs: commitment.epochs,
+            }
+            .publish(&env);
+        }
+
+        write_commitment(&env, &commitment);
+        Ok(released)
+    }
+
+    /// Cancels a commitment and returns everything it still has reserved to
+    /// the sponsor's available budget. Sponsor only.
+    pub fn cancel_commitment(
+        env: Env,
+        sponsor: Address,
+        commitment_id: u64,
+    ) -> Result<(), SponsorError> {
+        Self::read_config(&env)?;
+        sponsor.require_auth();
+
+        let mut commitment =
+            read_commitment(&env, commitment_id).ok_or(SponsorError::CommitmentNotFound)?;
+        if commitment.sponsor != sponsor {
+            return Err(SponsorError::NotAuthorized);
+        }
+        if commitment.cancelled || commitment.completed {
+            return Err(SponsorError::CommitmentNotActive);
+        }
+
+        let released = commitment.reserved;
+        commitment.reserved = 0;
+        commitment.cancelled = true;
+        Self::move_reserved(&env, &sponsor, -released)?;
+
+        let now = env.ledger().timestamp();
+        append_ledger(
+            &env,
+            &sponsor,
+            &CommitmentEntry {
+                commitment_id,
+                sponsor: sponsor.clone(),
+                epoch: commitment.start_epoch.saturating_add(commitment.next_epoch),
+                amount: released,
+                kind: COMMITMENT_ENTRY_CANCELLED,
+                at: now,
+            },
+        )?;
+        write_commitment(&env, &commitment);
+
+        CommitmentCancelled {
+            sponsor,
+            commitment_id,
+            released,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -468,11 +853,126 @@ impl SponsorDesk {
         Ok(Some(rules))
     }
 
+    /// The geographic targets a sponsor set, if any.
+    ///
+    /// `None` means the sponsor never set any, so matching is by country only.
+    /// An empty list means the restriction was deliberately cleared.
+    pub fn get_geo_rules(env: Env, sponsor: Address) -> Result<Option<GeoRules>, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_geo_rules(&env, &sponsor))
+    }
+
+    /// The epoch length and start the desk uses.
+    pub fn get_epoch_config(env: Env) -> Result<EpochConfig, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_epoch_config(&env))
+    }
+
+    /// The epoch the current ledger time falls in.
+    ///
+    /// The leaderboard and the recurring commitments both use this index.
+    pub fn current_epoch(env: Env) -> Result<u32, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_epoch_config(&env).epoch_of(env.ledger().timestamp()))
+    }
+
+    /// One commitment, if it exists.
+    pub fn get_commitment(
+        env: Env,
+        commitment_id: u64,
+    ) -> Result<Option<Commitment>, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_commitment(&env, commitment_id))
+    }
+
+    /// A sponsor's commitment ids, in creation order. Bounded to
+    /// `MAX_COMMITMENTS_PER_SPONSOR`.
+    pub fn commitments_of(env: Env, sponsor: Address) -> Result<Vec<u64>, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_sponsor_commitments(&env, &sponsor))
+    }
+
+    /// A sponsor's commitment ledger, oldest first, paged by `start` and
+    /// `limit`.
+    ///
+    /// `limit` is capped at `MAX_LEDGER_PAGE` so one read cannot exceed the
+    /// host's limits. Page by calling again with `start += returned.len()`.
+    pub fn commitment_ledger(
+        env: Env,
+        sponsor: Address,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<CommitmentEntry>, SponsorError> {
+        Self::read_config(&env)?;
+        let mut out = Vec::new(&env);
+        let total = read_ledger_count(&env, &sponsor);
+        let Some((start, end)) = common::page_bounds(start, limit, total, MAX_LEDGER_PAGE) else {
+            return Ok(out);
+        };
+        for index in start..end {
+            if let Some(entry) = read_ledger_entry(&env, &sponsor, index) {
+                out.push_back(entry);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Money set aside for a sponsor's commitments: not matchable and not
+    /// withdrawable until the epoch that releases it.
+    pub fn reserved_budget(env: Env, sponsor: Address) -> Result<i128, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_reserved(&env, &sponsor))
+    }
+
+    /// One sponsor's leaderboard row for one epoch, without ranking it.
+    ///
+    /// A sponsor that matched nothing in the epoch reads as zeros.
+    pub fn epoch_stats(env: Env, epoch: u32, sponsor: Address) -> Result<EpochStats, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_epoch_stats(&env, epoch, &sponsor))
+    }
+
+    /// The leaderboard for one epoch, best first.
+    ///
+    /// Ranked by matched amount (descending), then by distinct beneficiaries
+    /// served (descending). Ties keep the order they first entered the epoch's
+    /// ranking, which is their first match of the epoch, so the order is
+    /// deterministic. `limit` is capped at `MAX_LEADERBOARD_PAGE`.
+    ///
+    /// Only sponsors seen in this epoch appear; a finished epoch keeps its
+    /// ranking, so last week's leaderboard stays readable.
+    pub fn leaderboard(
+        env: Env,
+        epoch: u32,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<SponsorRank>, SponsorError> {
+        Self::read_config(&env)?;
+        let ranking = read_epoch_ranking(&env, epoch);
+        let mut out = Vec::new(&env);
+        let total = ranking.len();
+        let Some((start, end)) = common::page_bounds(start, limit, total, MAX_LEADERBOARD_PAGE)
+        else {
+            return Ok(out);
+        };
+        for index in start..end {
+            let sponsor = ranking.get_unchecked(index);
+            let stats = read_epoch_stats(&env, epoch, &sponsor);
+            out.push_back(SponsorRank {
+                rank: index.saturating_add(1),
+                sponsor,
+                matched: stats.matched,
+                beneficiaries: stats.beneficiaries,
+            });
+        }
+        Ok(out)
+    }
+
     /// The sponsor's unused budget: what it can still match with, or
     /// withdraw.
     pub fn available_budget(env: Env, sponsor: Address) -> Result<i128, SponsorError> {
         Self::read_config(&env)?;
-        available_of(&read_account(&env, &sponsor))
+        available_of(&env, &read_account(&env, &sponsor))
     }
 
     /// The match a voucher received, if any.
@@ -506,11 +1006,14 @@ impl SponsorDesk {
     pub fn budget_summary(env: Env) -> Result<(i128, i128), SponsorError> {
         let config = Self::read_config(&env)?;
         let totals = read_totals(&env);
+        // Reserved commitment funds are still held here, so they count in
+        // the balance; `available` is what is left to match or withdraw.
         let available = totals
             .deposited
             .checked_sub(totals.committed)
             .and_then(|v| v.checked_add(totals.refunded))
             .and_then(|v| v.checked_sub(totals.withdrawn))
+            .and_then(|v| v.checked_sub(read_reserved_total(&env)))
             .ok_or(SponsorError::MathOverflow)?;
         let balance =
             token::Client::new(&env, &config.token).balance(&env.current_contract_address());
@@ -575,6 +1078,190 @@ impl SponsorDesk {
         Ok(())
     }
 
+    /// The geographic rules the desk will accept.
+    fn check_geo_rules(rules: &GeoRules) -> Result<(), SponsorError> {
+        if rules.eligible_regions.len() > MAX_GEO_TARGETS {
+            return Err(SponsorError::InvalidGeoRules);
+        }
+        for target in rules.eligible_regions.iter() {
+            // ISO 3166-1 alpha-2: two uppercase ASCII letters, exactly as the
+            // registry checks a provider's country.
+            let country = target.country.to_bytes();
+            if country.len() != 2 || !country.iter().all(|byte| byte.is_ascii_uppercase()) {
+                return Err(SponsorError::InvalidGeoRules);
+            }
+            if !target.region.is_empty() && !Self::is_valid_region(&target.region) {
+                return Err(SponsorError::InvalidGeoRules);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `region` has the shape of an ISO 3166-2 subdivision code,
+    /// without its country prefix. The same shape the registry enforces.
+    fn is_valid_region(region: &String) -> bool {
+        let bytes = region.to_bytes();
+        let len = bytes.len();
+        if len == 0 || len > 6 {
+            return false;
+        }
+        let mut index = 0u32;
+        while index < len {
+            let byte = bytes.get_unchecked(index);
+            let allowed = byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-';
+            if !allowed {
+                return false;
+            }
+            index += 1;
+        }
+        bytes.get_unchecked(0) != b'-' && bytes.get_unchecked(len - 1) != b'-'
+    }
+
+    /// Refuses a clinic that is outside every geographic target.
+    ///
+    /// The clinic's country and region both have to agree with one target. A
+    /// clinic that has not declared a region is treated as ineligible rather
+    /// than guessed at, and so is a registry that cannot answer: a sponsor
+    /// paying for Lagos only must not pay for Nairobi because the lookup
+    /// failed.
+    fn require_region_eligible(
+        env: &Env,
+        config: &Config,
+        geo: &GeoRules,
+        provider: &Address,
+    ) -> Result<(), SponsorError> {
+        let country = RegistryClient::new(env, &config.registry).get_provider_country(provider);
+        let region =
+            match RegistryClient::new(env, &config.registry).try_get_provider_region(provider) {
+                Ok(Ok(region)) => region,
+                // A registry deployed before regions existed cannot answer. The
+                // safe answer is "not eligible".
+                _ => return Err(SponsorError::RegionNotEligible),
+            };
+
+        let mut matches = false;
+        for target in geo.eligible_regions.iter() {
+            if target.country != country {
+                continue;
+            }
+            if target.region.is_empty() || target.region == region {
+                matches = true;
+                break;
+            }
+        }
+        if matches {
+            Ok(())
+        } else {
+            Err(SponsorError::RegionNotEligible)
+        }
+    }
+
+    /// Moves money in or out of a sponsor's commitment reservation, and the
+    /// desk-wide total with it, with checked arithmetic on both.
+    fn move_reserved(env: &Env, sponsor: &Address, delta: i128) -> Result<(), SponsorError> {
+        let reserved = read_reserved(env, sponsor);
+        let next_reserved = reserved
+            .checked_add(delta)
+            .ok_or(SponsorError::MathOverflow)?;
+        if next_reserved < 0 {
+            return Err(SponsorError::MathOverflow);
+        }
+        let total = read_reserved_total(env);
+        let next_total = total.checked_add(delta).ok_or(SponsorError::MathOverflow)?;
+        if next_total < 0 {
+            return Err(SponsorError::MathOverflow);
+        }
+        write_reserved(env, sponsor, next_reserved);
+        write_reserved_total(env, next_total);
+        Ok(())
+    }
+
+    /// Adds a successful match to the epoch's leaderboard.
+    ///
+    /// The sponsor's matched total goes up by the match, and its beneficiary
+    /// count by one only the first time this beneficiary is seen for this
+    /// sponsor in this epoch: five vouchers for one patient are one
+    /// beneficiary.
+    fn record_epoch_match(
+        env: &Env,
+        sponsor: &Address,
+        beneficiary: &BytesN<32>,
+        amount: i128,
+        at: u64,
+    ) -> Result<(), SponsorError> {
+        let epoch = read_epoch_config(env).epoch_of(at);
+        let mut stats = read_epoch_stats(env, epoch, sponsor);
+        stats.matched = stats
+            .matched
+            .checked_add(amount)
+            .ok_or(SponsorError::MathOverflow)?;
+
+        let seen = read_epoch_beneficiary(env, epoch, sponsor, beneficiary);
+        if !seen {
+            stats.beneficiaries = stats
+                .beneficiaries
+                .checked_add(1)
+                .ok_or(SponsorError::MathOverflow)?;
+            write_epoch_beneficiary(env, epoch, sponsor, beneficiary);
+        }
+        write_epoch_stats(env, epoch, sponsor, &stats);
+
+        Self::rank_sponsor(env, epoch, sponsor, &stats)
+    }
+
+    /// Puts a sponsor in its epoch's ranking, in the place its stats earn.
+    ///
+    /// Higher matched amount first, then more beneficiaries. Equal stats keep
+    /// the order they already had (a stable insertion), so the ranking is the
+    /// same on every call rather than depending on an address comparison.
+    /// The list is capped at `MAX_LEADERBOARD_ENTRIES`; a sponsor that joins
+    /// after that is still counted in `epoch_stats` but does not appear in the
+    /// ranking.
+    fn rank_sponsor(
+        env: &Env,
+        epoch: u32,
+        sponsor: &Address,
+        stats: &EpochStats,
+    ) -> Result<(), SponsorError> {
+        let current = read_epoch_ranking(env, epoch);
+        let mut without: Vec<Address> = Vec::new(env);
+        let mut was_ranked = false;
+        for entry in current.iter() {
+            if entry == *sponsor {
+                was_ranked = true;
+            } else {
+                without.push_back(entry);
+            }
+        }
+        if !was_ranked && without.len() >= MAX_LEADERBOARD_ENTRIES {
+            return Ok(());
+        }
+
+        // Find the first entry this sponsor outranks; it goes there, and a
+        // sponsor that outranks nothing goes at the end.
+        let mut position = without.len();
+        for index in 0..without.len() {
+            let other = without.get_unchecked(index);
+            let other_stats = read_epoch_stats(env, epoch, &other);
+            if Self::outranks(stats, &other_stats) {
+                position = index;
+                break;
+            }
+        }
+        without.insert(position, sponsor.clone());
+        write_epoch_ranking(env, epoch, &without);
+        Ok(())
+    }
+
+    /// Whether `a` ranks above `b`: more matched first, then more
+    /// beneficiaries. Equal stats do not outrank, so the existing order holds.
+    fn outranks(a: &EpochStats, b: &EpochStats) -> bool {
+        if a.matched != b.matched {
+            return a.matched > b.matched;
+        }
+        a.beneficiaries > b.beneficiaries
+    }
+
     /// What the sponsor adds for a voucher: their share of the amount, capped.
     fn match_amount(amount: i128, rules: &Rules) -> Result<i128, SponsorError> {
         let share = amount
@@ -601,12 +1288,12 @@ impl SponsorDesk {
         totals: &mut Totals,
         needed: i128,
     ) -> Result<i128, SponsorError> {
-        let available = available_of(account)?;
+        let available = available_of(env, account)?;
         if available >= needed && account.open_matches.len() < MAX_OPEN_MATCHES {
             return Ok(available);
         }
         Self::reconcile(env, config, account, totals)?;
-        available_of(account)
+        available_of(env, account)
     }
 
     /// Creates the matching voucher, funded by this contract.
