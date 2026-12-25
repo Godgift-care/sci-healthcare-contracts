@@ -149,6 +149,14 @@ pub enum DataKey {
     RegistrationDepositConfig,
     /// Deposit held for a pending provider, with the original terms.
     RegistrationDeposit(Address),
+    /// Normalized specialisation tags for a provider (up to `MAX_TAGS_PER_PROVIDER`).
+    ProviderTags(Address),
+    /// Number of providers indexed under a normalized tag.
+    TagCount(String),
+    /// Provider address at `index` in a normalized tag's list (swap-and-pop on removal).
+    TagProviderAt(String, u32),
+    /// Index of a provider inside a normalized tag's list for O(1) removal.
+    TagProviderIndex(String, Address),
 }
 
 /// Instance-storage keys for the shared service-category catalogue.
@@ -214,6 +222,14 @@ pub enum RegistryError {
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
+    /// A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags.
+    TooManyTags = 93,
+    /// A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters.
+    InvalidTag = 94,
+    /// Two tags in the same list normalized to the same value.
+    DuplicateTag = 95,
+    /// The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`.
+    TagCapacityReached = 96,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

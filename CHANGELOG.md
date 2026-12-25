@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **registry:** searchable provider specialisation tags (`set_provider_tags`, `get_provider_tags`, `providers_by_tag`), supporting up to 5 ASCII-lowercased `[a-z0-9_-]` tags up to 32 bytes each, stored under separate `DataKey` entries with O(1) swap-and-pop reverse index maintenance and `provider_tags_updated` events. Closes #478.
+- **docs:** multi-contract Mermaid sequence diagrams for funding, claiming, attesting, settling, and disputing at [docs/protocol/sequence-diagrams.md](docs/protocol/sequence-diagrams.md). Closes #486.
 - registry: add admin-managed service category catalogue (`add_category`, `deprecate_category`, `set_category_gate`); `upsert_service` can require an active category for new services behind a gate that is off by default (#31)
 ### Added
 - **voucher:** `reassign(funder, voucher_id, new_ref)` corrects the beneficiary reference on a voucher that is still `Funded`, so a funder who entered the wrong patient reference no longer waits for expiry or cancels and re-funds. Only the funder can call it, and it is refused with `InvalidStatus` once the clinic has claimed the voucher. Provider, amount, expiry and escrow are unchanged. It emits `voucher_reassigned` with the old and new references, both opaque. The indexer must handle the new event. Closes #39.

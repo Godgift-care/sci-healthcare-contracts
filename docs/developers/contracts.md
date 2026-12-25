@@ -109,6 +109,7 @@ pub struct ServiceItem {
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_service_available` | `provider_addr, code, available: bool` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_capacity` | `provider_addr, max_outstanding: u32` | `()` | `provider_addr` | `ProviderNotFound` |
+| `set_provider_tags` | `provider_addr, tags: Vec<String>` | `()` | `provider_addr` | `ProviderNotFound`, `ProviderNotActive`, `TooManyTags`, `InvalidTag`, `DuplicateTag`, `TagCapacityReached` |
 | `add_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `remove_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `add_verifier` | `admin, verifier` | `()` | `admin` | `NotAuthorized` |
@@ -120,6 +121,8 @@ pub struct ServiceItem {
 | `list_providers` | `start, limit: u32` | `Vec<Provider>` | view | — |
 | `provider_counts` | — | `(u32, u32, u32)` | view | — |
 | `providers_in` | `country: String, start, limit: u32` | `Vec<Provider>` | view | — |
+| `get_provider_tags` | `provider_addr` | `Vec<String>` | view | — |
+| `providers_by_tag` | `tag: String, start, limit: u32` | `Vec<Provider>` | view | — |
 | `is_active_provider` | `provider_addr` | `bool` | view | — |
 | `get_service` | `provider_addr, code` | `ServiceItem` | view | `ServiceNotFound` |
 | `get_services` | `provider_addr, codes: Vec<u32>` | `Vec<ServiceItem>` | view | — |
@@ -207,6 +210,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
 | `update_provider_category` | `provider_addr` |
+| `set_provider_tags` | `provider_addr` |
 | `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
 | `schedule_service_price` | `provider_addr` |
@@ -225,6 +229,8 @@ Every public function, with the exact signer it demands — no signature that is
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
 | `providers_in` | none (view) |
+| `get_provider_tags` | none (view) |
+| `providers_by_tag` | none (view) |
 | `is_active_provider` | none (view) |
 | `get_service` | none (view) |
 | `get_services` | none (view) |
@@ -260,10 +266,14 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 15 | `LargePriceJumpNeedsConfirmation` |
 | 16 | `MissingReasonCode` |
 | 17 | `ValueTooLong` |
+| 93 | `TooManyTags` |
+| 94 | `InvalidTag` |
+| 95 | `DuplicateTag` |
+| 96 | `TagCapacityReached` |
 
 ### Events
 
-`provider_registered`, `provider_status_changed`, `service_upserted`, `service_removed`, `service_price_scheduled` (topics `provider`, `code`; data `price`, `effective_at`), `service_availability_changed` (topics `provider`, `code`; data `available`), `capacity_changed` (topic `provider`; data `max_outstanding`), `attester_added`, `attester_removed`, `verifier_added`, `verifier_removed`, `admin_changed`, `initialized`
+`provider_registered`, `provider_status_changed`, `provider_tags_updated` (topic `provider`; data `tags`), `service_upserted`, `service_removed`, `service_price_scheduled` (topics `provider`, `code`; data `price`, `effective_at`), `service_availability_changed` (topics `provider`, `code`; data `available`), `capacity_changed` (topic `provider`; data `max_outstanding`), `attester_added`, `attester_removed`, `verifier_added`, `verifier_removed`, `admin_changed`, `initialized`
 
 ---
 

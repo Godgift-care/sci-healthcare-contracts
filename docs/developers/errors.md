@@ -50,6 +50,10 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
+| 93 | `TooManyTags` | `set_provider_tags` received more than `MAX_TAGS_PER_PROVIDER` (5) tags. | Pass at most 5 tags. |
+| 94 | `InvalidTag` | A tag is empty, longer than `MAX_TAG_LEN` (32 bytes), or contains characters outside `[a-zA-Z0-9_-]`. | Pass 1–32 ASCII alphanumeric, `-`, or `_` characters per tag. |
+| 95 | `DuplicateTag` | Two tags in `set_provider_tags` normalized to the same string. | Remove duplicate tags (case-insensitive). |
+| 96 | `TagCapacityReached` | The reverse search index for a tag reached `MAX_PROVIDERS_PER_TAG`. | Choose a different tag or coordinate with maintainers. |
 
 ## voucher
 

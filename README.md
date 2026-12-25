@@ -292,6 +292,7 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `initialize(admin)` | once | Sets the administrator |
 | `register_provider(owner, name, country)` | owner | Self-registers a clinic as `Pending` |
 | `set_provider_status(caller, provider, status)` | admin or verifier | `Pending` → `Active` → `Suspended` |
+| `set_provider_tags(provider, tags)` | provider | Sets up to 5 searchable specialisation tags |
 | `upsert_service(provider, code, label, price)` | provider | Lists a billable service or lowers its price; requires `Active` |
 | `schedule_service_price(provider, code, price, effective_at, confirm_large_change)` | provider | Schedules a price change at least 24 h ahead; a 5× rise needs `confirm_large_change = true` |
 | `remove_service(provider, code)` | provider | Delists a service |
@@ -308,6 +309,8 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `get_upcoming_price(provider, code)` | view | Scheduled price and when it applies, or `(0, 0)` |
 | `is_attester(addr)` | view | Attester check |
 | `is_verifier(addr)` | view | Verifier check |
+| `get_provider_tags(provider)` | view | Normalized specialisation tags for a provider |
+| `providers_by_tag(tag, start, limit)` | view | Paginated `Active` providers matching a tag |
 
 ### `voucher`
 

@@ -18,6 +18,7 @@ mod attesters;
 mod listing;
 mod providers;
 mod services;
+mod tags;
 
 /// Reason codes as documented in `docs/protocol/trust.md`: codes are added,
 /// never renumbered. `1` is "verified" — the routine reason an admin
@@ -1120,6 +1121,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`provider_addr`", provider_addr),
     },
     AuthCase {
+        function: "set_provider_tags",
+        auth: signer("`provider_addr`", provider_addr),
+    },
+    AuthCase {
         function: "set_provider_status",
         auth: signer("`caller`", admin_addr),
     },
@@ -1177,6 +1182,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "providers_in",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_provider_tags",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "providers_by_tag",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -1310,6 +1323,13 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             activate(&f.f, &f.provider);
             client.update_provider_category(&f.provider, &ProviderCategory::Pharmacy);
         }
+        "set_provider_tags" => {
+            activate(&f.f, &f.provider);
+            client.set_provider_tags(
+                &f.provider,
+                &Vec::from_array(env, [String::from_str(env, "paediatrics")]),
+            );
+        }
         "set_provider_status" => {
             configure_deposit(&f.f, &f.provider, 5);
             client.register_provider(
@@ -1401,6 +1421,12 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "providers_in" => {
             activate(&f.f, &f.provider);
             client.providers_in(&String::from_str(env, "NG"), &0u32, &10u32);
+        }
+        "get_provider_tags" => {
+            client.get_provider_tags(&f.provider);
+        }
+        "providers_by_tag" => {
+            client.providers_by_tag(&String::from_str(env, "paediatrics"), &0u32, &10u32);
         }
         "get_admin" => {
             client.get_admin();
@@ -1846,6 +1872,35 @@ fn provider_category_changed_event_snapshot() {
         &["category"],
     );
     assert_eq!(field_u32(&e, "category"), 1);
+}
+
+#[test]
+fn provider_tags_updated_event_snapshot() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let tags = Vec::from_array(
+        &f.env,
+        [
+            String::from_str(&f.env, "Paediatrics"),
+            String::from_str(&f.env, "lab-services"),
+        ],
+    );
+
+    f.client.set_provider_tags(&provider, &tags);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "provider_tags_updated",
+        &[ScVal::from(&provider)],
+        &["tags"],
+    );
+    match field(&e, "tags") {
+        ScVal::Vec(Some(items)) => {
+            assert_eq!(items.len(), 2);
+        }
+        other => panic!("event field `tags` is {other:?}, want a vec"),
+    }
 }
 
 #[test]
