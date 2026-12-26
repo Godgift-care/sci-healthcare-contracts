@@ -54,6 +54,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         min_voucher_age_secs: 0,
         eligible_countries: soroban_sdk::Vec::new(env),
         eligible_service_codes: soroban_sdk::Vec::new(env),
+        eligible_providers: soroban_sdk::Vec::new(env),
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
@@ -159,29 +160,43 @@ pub(crate) fn reduce_committed_for_provider(
     amount: i128,
 ) -> Result<(), SponsorError> {
     let vec = &mut account.committed_per_provider;
-    // Soroban Vec does not support indexing or retain, so we drain and
-    // rebuild, reducing or dropping the matching entry as we go.
-    let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
-    for (p, a) in vec.iter() {
-        if p == *provider {
-            let new_amount = a.checked_sub(amount).unwrap_or(0);
-            if new_amount > 0 {
-                remaining.push_back((provider.clone(), new_amount));
+    let mut found = false;
+    for _i in (0..vec.len()).rev() {
+        let idx = vec.iter().position(|(p, _)| p == *provider);
+        if idx.is_some() {
+            // Soroban Vec does not support indexing, so we drain and rebuild.
+            let mut remaining: soroban_sdk::Vec<(Address, i128)> = soroban_sdk::Vec::new(env);
+            for entry in vec.iter() {
+                let (p, a) = entry.clone();
+                if p == *provider {
+                    found = true;
+                    let new_a = a.checked_sub(amount).unwrap_or(0);
+                    if new_a > 0 {
+                        remaining.push_back((provider.clone(), new_a));
+                    }
+                    // If new_a == 0, the entry is removed (not re-added)
+                } else {
+                    remaining.push_back(entry);
+                }
             }
-            // If `new_amount` is zero the entry is dropped, not re-added.
-        } else {
-            remaining.push_back((p, a));
+            *vec = remaining;
         }
     }
-    *vec = remaining;
-
-    // The sponsor's total committed balance decreases regardless of whether
-    // a per-provider entry existed: the per-provider tracking is only kept
-    // for callers that set `cap_per_provider`.
-    account.committed = account
-        .committed
-        .checked_sub(amount)
-        .ok_or(SponsorError::MathOverflow)?;
+    if found {
+        // Also decrease the total committed balance.
+        account.committed = account
+            .committed
+            .checked_sub(amount)
+            .ok_or(SponsorError::MathOverflow)?;
+    }
+    // If provider not found but amount > 0, still decrease total committed
+    // to avoid getting stuck (defensive).
+    if !found && amount > 0 {
+        account.committed = account
+            .committed
+            .checked_sub(amount)
+            .ok_or(SponsorError::MathOverflow)?;
+    }
     Ok(())
 }
 
@@ -250,4 +265,140 @@ pub(crate) fn record_movement(
         .checked_add(withdrawn)
         .ok_or(SponsorError::MathOverflow)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod per_provider_cap_coverage {
+    use super::*;
+    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::Vec;
+
+    fn blank_account(env: &Env, sponsor: Address) -> SponsorAccount {
+        SponsorAccount {
+            sponsor,
+            deposited: 0,
+            committed: 0,
+            refunded: 0,
+            withdrawn: 0,
+            rules: Rules {
+                match_bps: 0,
+                cap_per_voucher: 0,
+                min_voucher_amount: 0,
+                min_voucher_age_secs: 0,
+                eligible_countries: Vec::new(env),
+                eligible_service_codes: Vec::new(env),
+                eligible_providers: Vec::new(env),
+                starts_at: 0,
+                ends_at: 0,
+                cap_per_provider: 0,
+                max_match_share_bps: 0,
+            },
+            open_matches: Vec::new(env),
+            committed_per_provider: Vec::new(env),
+        }
+    }
+
+    #[test]
+    fn committed_for_provider_finds_an_existing_entry() {
+        let env = Env::default();
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let mut account = blank_account(&env, sponsor);
+        add_committed_for_provider(&mut account, &env, provider.clone(), 500);
+
+        assert_eq!(committed_for_provider(&account, &provider), 500);
+    }
+
+    #[test]
+    fn add_committed_for_provider_keeps_other_providers_and_updates_the_target() {
+        let env = Env::default();
+        let sponsor = Address::generate(&env);
+        let provider_a = Address::generate(&env);
+        let provider_b = Address::generate(&env);
+        let mut account = blank_account(&env, sponsor);
+
+        add_committed_for_provider(&mut account, &env, provider_a.clone(), 100);
+        add_committed_for_provider(&mut account, &env, provider_b.clone(), 200);
+        // Updating provider_a must leave provider_b's entry untouched.
+        add_committed_for_provider(&mut account, &env, provider_a.clone(), 150);
+
+        assert_eq!(committed_for_provider(&account, &provider_a), 150);
+        assert_eq!(committed_for_provider(&account, &provider_b), 200);
+        assert_eq!(account.committed_per_provider.len(), 2);
+    }
+
+    #[test]
+    fn reduce_committed_for_provider_removes_a_fully_reduced_entry() {
+        let env = Env::default();
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let mut account = blank_account(&env, sponsor);
+        account.committed = 300;
+        add_committed_for_provider(&mut account, &env, provider.clone(), 300);
+
+        reduce_committed_for_provider(&mut account, &env, &provider, 300).unwrap();
+
+        assert_eq!(committed_for_provider(&account, &provider), 0);
+        assert_eq!(account.committed_per_provider.len(), 0);
+        assert_eq!(account.committed, 0);
+    }
+
+    #[test]
+    fn reduce_committed_for_provider_leaves_a_partially_reduced_entry() {
+        let env = Env::default();
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let mut account = blank_account(&env, sponsor);
+        account.committed = 300;
+        add_committed_for_provider(&mut account, &env, provider.clone(), 300);
+
+        reduce_committed_for_provider(&mut account, &env, &provider, 100).unwrap();
+
+        assert_eq!(committed_for_provider(&account, &provider), 200);
+        assert_eq!(account.committed, 200);
+    }
+
+    #[test]
+    fn reduce_committed_for_provider_still_lowers_the_total_when_the_provider_is_unknown() {
+        let env = Env::default();
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let mut account = blank_account(&env, sponsor);
+        account.committed = 500;
+        // No per-provider entry exists for `provider` at all.
+
+        reduce_committed_for_provider(&mut account, &env, &provider, 100).unwrap();
+
+        assert_eq!(account.committed, 400);
+        assert_eq!(account.committed_per_provider.len(), 0);
+    }
+
+    #[test]
+    fn reduce_committed_for_provider_rejects_overflow() {
+        let env = Env::default();
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let mut account = blank_account(&env, sponsor);
+        account.committed = i128::MIN;
+        add_committed_for_provider(&mut account, &env, provider.clone(), 10);
+
+        let err = reduce_committed_for_provider(&mut account, &env, &provider, 1)
+            .err()
+            .unwrap();
+        assert_eq!(err, SponsorError::MathOverflow);
+    }
+
+    #[test]
+    fn reduce_committed_for_provider_unknown_provider_rejects_overflow() {
+        let env = Env::default();
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let mut account = blank_account(&env, sponsor);
+        account.committed = i128::MIN;
+
+        let err = reduce_committed_for_provider(&mut account, &env, &provider, 1)
+            .err()
+            .unwrap();
+        assert_eq!(err, SponsorError::MathOverflow);
+    }
 }

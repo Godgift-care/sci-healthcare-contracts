@@ -2,7 +2,7 @@
 // list as the contract, which is longer than clippy's default budget.
 #![allow(clippy::too_many_arguments)]
 
-use soroban_sdk::{contractclient, contracterror, Address, BytesN, Env};
+use soroban_sdk::{contractclient, Address, BytesN, Env};
 
 /// The slice of `sci-registry` this contract depends on.
 ///
@@ -16,6 +16,8 @@ pub trait RegistryInterface {
     fn get_service_price(env: Env, provider_addr: Address, code: u32) -> i128;
     fn is_service_available(env: Env, provider_addr: Address, code: u32) -> bool;
     fn get_capacity(env: Env, provider_addr: Address) -> u32;
+    fn record_attestation(env: Env, voucher: Address, attester: Address, voucher_id: u64);
+    fn record_dispute_upheld(env: Env, voucher: Address, attester: Address, voucher_id: u64);
 }
 
 /// The slice of `sci-receipt` this contract depends on.
@@ -32,18 +34,5 @@ pub trait ReceiptInterface {
         amount: i128,
         fee: i128,
         net: i128,
-    ) -> Result<(), ReceiptError>;
-}
-
-/// The receipt contract's error codes, mirrored so this contract can read the
-/// result of a cross-contract call without sharing types with it.
-///
-/// This contract only needs to know whether a mint failed, not why, so a
-/// single placeholder variant stands in for the whole set; anything the
-/// receipt book returns surfaces here as `VoucherError::ReceiptMintFailed`.
-#[contracterror]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ReceiptError {
-    MintFailed = 1,
+    );
 }

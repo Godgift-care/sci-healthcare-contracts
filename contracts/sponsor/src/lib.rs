@@ -276,6 +276,9 @@ impl SponsorDesk {
                 return Err(SponsorError::CountryNotEligible);
             }
         }
+        if !rules.eligible_providers.is_empty() && !rules.eligible_providers.contains(&provider) {
+            return Err(SponsorError::ProviderNotEligible);
+        }
         if !rules.eligible_service_codes.is_empty()
             && !rules.eligible_service_codes.contains(service_code)
         {
@@ -641,6 +644,10 @@ impl SponsorDesk {
         }
         // A campaign cannot start after it ends (when both are set).
         if rules.starts_at > 0 && rules.ends_at > 0 && rules.starts_at > rules.ends_at {
+            return Err(SponsorError::InvalidRules);
+        }
+        // eligible_providers is bounded; enforce a reasonable cap.
+        if rules.eligible_providers.len() > 20 {
             return Err(SponsorError::InvalidRules);
         }
         Ok(())

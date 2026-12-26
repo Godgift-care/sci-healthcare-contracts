@@ -66,6 +66,13 @@ pub struct Provider {
     pub category: ProviderCategory,
     /// Hash of the verification evidence bundle (e.g. licence, inspection report).
     pub verification_evidence: Option<BytesN<32>>,
+    /// When this provider's verification lapses, set by `set_verification_expiry`.
+    /// Zero means no expiry is tracked.
+    pub verification_expires_at: u64,
+    /// The `verification_expires_at` value a warning has already been fired
+    /// for, so `check_verification_expiry` warns at most once per cycle.
+    /// Zero means no warning has fired for the current expiry.
+    pub verification_warned_for: u64,
 }
 
 /// Category of a care provider in the registry.
@@ -142,31 +149,53 @@ pub enum DataKey {
     /// Address of the active provider at `index` in a country's list, in
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
-    Verifier(Address),
-    /// Number of providers currently in a given lifecycle status.
+    /// Number of providers in a given status.
     StatusCount(ProviderStatus),
-    /// The token, amount and rejection destination applied to registrations
-    /// made from now on. Absent means no deposit is required.
+    /// Admin-configured registration deposit terms.
     RegistrationDepositConfig,
-    /// The deposit terms a pending provider paid under, held until its
-    /// status leaves `Pending`.
+    /// Deposit held for a pending provider, with the original terms.
     RegistrationDeposit(Address),
+    /// Whether an address holds verifier rights.
+    Verifier(Address),
+    /// Contract code / schema version for migrations.
+    StorageVersion,
+    /// Admin-configured window before `verification_expires_at` in which
+    /// `check_verification_expiry` warns. Absent means
+    /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
+    ExpiryWarningWindow,
+    /// The voucher contract allowed to record attester outcomes.
+    VoucherContract,
+    /// An attester's `AttesterStats`.
+    AttesterStats(Address),
 }
 
-/// The terms a registration deposit was collected under: what token, how
-/// much, and where a rejected deposit is forwarded.
+/// An attester's track record, counted from voucher outcomes.
 #[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RegistrationDepositConfig {
-    pub token: Address,
-    pub amount: i128,
-    pub fee_account: Address,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttesterStats {
+    /// Attestations made.
+    pub attestations: u32,
+    /// Disputes the admin resolved fully in the funder's favour on a voucher
+    /// this attester had attested.
+    pub disputes_upheld: u32,
 }
 
-/// A coarse service category a provider's catalogue may be gated against.
+/// Instance-storage keys for the shared service-category catalogue.
 ///
-/// Gating is off until `CategoryKey::Gate` is set, so a registry that never
-/// turns it on behaves exactly as if categories did not exist.
+/// Kept in a dedicated enum (not `DataKey`) so the category feature's keys are
+/// grouped and the catalogue can be gated on and off without touching the
+/// per-provider registry keys. Stored in the contract instance because the
+/// catalogue is small, admin-managed config read on nearly every service call.
+#[contracttype]
+#[derive(Clone)]
+pub enum CategoryKey {
+    /// Whether category enforcement is switched on. Absent means off.
+    Gate,
+    /// Catalogue entry for a service category `code`.
+    Item(u32),
+}
+
+/// An entry in the shared catalogue of service categories.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Category {
@@ -175,15 +204,13 @@ pub struct Category {
     pub active: bool,
 }
 
-/// Storage keys for the category catalogue, kept separate from `DataKey` so
-/// the gate and the catalogue entries cannot collide with any other key.
+/// Token and destination used for refundable provider registration deposits.
 #[contracttype]
-#[derive(Clone)]
-pub enum CategoryKey {
-    /// Whether `upsert_service` checks a new service's code against the
-    /// catalogue. Absent or `false` means the catalogue is not enforced.
-    Gate,
-    Item(u32),
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegistrationDepositConfig {
+    pub token: Address,
+    pub amount: i128,
+    pub fee_account: Address,
 }
 
 #[contracterror]
@@ -206,27 +233,27 @@ pub enum RegistryError {
     /// `upsert_service` may lower a listed price at once, but a rise has to
     /// go through `schedule_service_price`.
     PriceIncreaseNeedsNotice = 13,
-    /// A registration deposit amount must not be negative.
-    InvalidDepositAmount = 14,
-    /// A name or label is longer than the protocol allows.
-    ValueTooLong = 15,
-    /// `set_provider_status` or `retire` was asked for a status change the
-    /// lifecycle does not allow.
-    InvalidTransition = 16,
-    /// A scheduled price is `MAX_PRICE_JUMP` times the current one or more
-    /// and `confirm_large_change` was not set.
-    LargePriceJumpNeedsConfirmation = 17,
-    /// A registration deposit transfer was refused by the token.
+    /// The requested provider status change is not one of the allowed
+    /// transitions, or would leave `Retired`.
+    InvalidTransition = 14,
+    /// A scheduled price of `MAX_PRICE_JUMP` times the current price or more
+    /// needs the explicit `confirm_large_change` flag. Large jumps are almost
+    /// always a typo, and a typo here overcharges every funder that day.
+    LargePriceJumpNeedsConfirmation = 15,
+    /// `set_provider_status` was called with `reason_code` 0. Code 0 means
+    /// "no status change yet" and is only ever written by registration, so a
+    /// real change — above all reinstating a suspended clinic — must say why.
+    MissingReasonCode = 16,
+    InvalidDepositAmount = 17,
     TokenTransferFailed = 18,
-    /// A registration deposit transfer moved a different amount than
-    /// expected.
     TokenAmountMismatch = 19,
-    /// `set_provider_status` was called with a reason code of `0`: every
-    /// admin status change must record why.
-    MissingReasonCode = 20,
+    /// A provider name or service label exceeds its maximum length.
+    ValueTooLong = 20,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
+    /// A verification expiry warning window must be positive.
+    InvalidExpiryWarningWindow = 93,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
