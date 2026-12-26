@@ -67,6 +67,7 @@ different payloads are distinct XDR vectors too.
 | `ExpiryWarningWindow` | unit | instance |
 | `VoucherContract` | unit | instance |
 | `AttesterStats(Address)` | address | persistent |
+| `ProviderRegion(Address)` | address | persistent |
 
 Registry also defines a separate `CategoryKey` enum for the service category
 catalogue: `Gate` and `Item(u32)`. It is a distinct Rust type used in the same
@@ -111,6 +112,7 @@ two key families visibly separate.
 | `ProviderCount(Address)` | provider | persistent |
 | `ProviderReceipt(Address, u32)` | provider, index | persistent |
 | `ProviderTotal(Address)` | provider | persistent |
+| `ProviderDuration(Address)` | provider | persistent |
 | `TotalCount` | unit | persistent |
 | `TotalAmount` | unit | persistent |
 | `StorageVersion` | unit | instance |
@@ -125,6 +127,18 @@ two key families visibly separate.
 | `Match(u64)` | original voucher id | persistent |
 | `OriginalOf(u64)` | matched voucher id | persistent |
 | `Totals` | unit | instance |
+| `GeoRules(Address)` | sponsor | persistent |
+| `EpochConfig` | unit | instance |
+| `CommitmentCount` | unit | instance |
+| `Commitment(u64)` | commitment id | persistent |
+| `SponsorCommitments(Address)` | sponsor | persistent |
+| `Reserved(Address)` | sponsor | persistent |
+| `ReservedTotal` | unit | instance |
+| `CommitmentLedgerCount(Address)` | sponsor | persistent |
+| `CommitmentLedger(Address, u32)` | sponsor, index | persistent |
+| `EpochStats(u32, Address)` | epoch, sponsor | persistent |
+| `EpochBeneficiary(u32, Address, BytesN<32>)` | epoch, sponsor, beneficiary | persistent |
+| `EpochRanking(u32)` | epoch | persistent |
 
 ### faucet — `contracts/faucet/src/lib.rs`
 

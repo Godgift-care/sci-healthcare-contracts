@@ -14,13 +14,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "function_name": "set_category_gate",
+              "function_name": "add_category",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "bool": true
+                  "u32": 1
+                },
+                {
+                  "string": "Consultation"
                 }
               ]
             }
@@ -71,12 +74,40 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "Gate"
+                            "symbol": "Item"
+                          },
+                          {
+                            "u32": 1
                           }
                         ]
                       },
                       "val": {
-                        "bool": true
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "active"
+                            },
+                            "val": {
+                              "bool": true
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "code"
+                            },
+                            "val": {
+                              "u32": 1
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "label"
+                            },
+                            "val": {
+                              "string": "Consultation"
+                            }
+                          }
+                        ]
                       }
                     }
                   ]

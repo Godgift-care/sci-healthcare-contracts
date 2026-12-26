@@ -1037,6 +1037,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "mint_with_created_at",
+        auth: signer("`minter`", minter_addr),
+    },
+    AuthCase {
+        function: "provider_settlement_stats",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "version",
         auth: Auth::Free("none (view)"),
     },
@@ -1123,6 +1131,20 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "mint" => {
             mint_one(&f.f);
         }
+        "mint_with_created_at" => {
+            f.f.env.ledger().with_mut(|li| li.timestamp = 1_700_000_000);
+            f.f.client.mint_with_created_at(
+                &f.f.minter,
+                &1u64,
+                &bref(&f.f.env, 7),
+                &Address::generate(&f.f.env),
+                &101u32,
+                &30_000_000i128,
+                &0i128,
+                &30_000_000i128,
+                &1_699_999_000u64,
+            );
+        }
         "propose_admin" => {
             client.propose_admin(&f.f.admin, &f.new_admin);
         }
@@ -1149,6 +1171,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "provider_stats" => {
             client.provider_stats(&f.f.minter);
+        }
+        "provider_settlement_stats" => {
+            client.provider_settlement_stats(&f.f.minter);
         }
         "totals" => {
             client.totals();
@@ -2185,9 +2210,9 @@ fn event_table_in_the_docs_matches_the_source() {
 
 // ----- stored-type upgrade safety -----
 //
-// The fixtures in `fixtures/stored_types/` are XDR of the values the latest
-// release writes. If a change to a `#[contracttype]` struct makes an old
-// fixture undecodable, every entry written by the previous release is
+// The fixtures in `fixtures/stored_types/` pin both historical layouts and
+// the current layout. If a change to a `#[contracttype]` struct makes a
+// historical fixture undecodable, every entry written by that release is
 // unreadable unless the change is handled deliberately. Regenerate only at
 // release time with `just stored-type-fixtures`.
 //
@@ -2286,11 +2311,30 @@ fn stored_type_fixtures_decode_against_current_code() {
         },
     );
 
-    // The current positional layout, pinned so a later field change has to be
-    // made deliberately and with a migration.
+    // The previous positional layout had eight fields. Keep decoding this
+    // historical fixture as that versioned type; it must not be overwritten
+    // with the current nine-field layout.
     check_stored_type(
         &env,
         "receipt_v2",
+        crate::storage::StoredReceiptV2(
+            42,
+            bref(&env, 7),
+            provider.clone(),
+            101,
+            30_000_000,
+            300_000,
+            29_700_000,
+            1_700_000_000,
+        ),
+    );
+
+    // The current nine-field positional layout gets a new fixture, so future
+    // changes cannot silently replace the record of what deployed releases
+    // wrote.
+    check_stored_type(
+        &env,
+        "receipt_v3",
         crate::storage::StoredReceipt::from_receipt(&crate::Receipt {
             voucher_id: 42,
             beneficiary_ref: bref(&env, 7),
@@ -2300,6 +2344,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             fee: 300_000,
             net: 29_700_000,
             settled_at: 1_700_000_000,
+            created_at: 1_699_000_000,
         }),
     );
 }
@@ -2365,6 +2410,50 @@ fn old_format_receipt_still_decodes() {
         .get_receipts(&soroban_sdk::Vec::from_array(&f.env, [id]));
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts.get(0).unwrap().net, 30_000_000);
+}
+
+#[test]
+fn eight_field_receipt_migrates_to_current_layout() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 42u64;
+    let old = crate::storage::StoredReceiptV2(
+        id,
+        bref(&f.env, 7),
+        provider.clone(),
+        101,
+        30_000_000,
+        300_000,
+        29_700_000,
+        1_700_000_000,
+    );
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    let receipt = f.client.get_receipt(&id);
+    assert_eq!(receipt.voucher_id, id);
+    assert_eq!(receipt.provider, provider);
+    assert_eq!(receipt.amount, 30_000_000);
+    assert_eq!(receipt.fee, 300_000);
+    assert_eq!(receipt.net, 29_700_000);
+    assert_eq!(receipt.settled_at, 1_700_000_000);
+    assert_eq!(receipt.created_at, 0, "the old layout had no funding time");
+
+    f.env.as_contract(&contract, || {
+        let current: crate::storage::StoredReceipt = f
+            .env
+            .storage()
+            .persistent()
+            .get(&DataKey::Receipt(id))
+            .expect("reading the old entry rewrites it in the current layout");
+        assert_eq!(current.into_receipt(), receipt);
+    });
+    assert_eq!(f.client.get_receipt(&id), receipt);
 }
 
 #[test]
@@ -2441,4 +2530,232 @@ fn migrate_then_read_transforms_a_legacy_receipt_in_place() {
     // A second read is unchanged and the version does not move on its own.
     assert_eq!(f.client.get_receipt(&id), r);
     assert_eq!(f.client.get_storage_version(), 1);
+}
+
+// ----- provider settlement statistics (#437) -----
+//
+// The average is the mean real elapsed time from voucher funding to
+// settlement, built only from receipts whose creation time is known.
+
+const FUNDED_AT: u64 = 1_700_000_000;
+const DAY: u64 = 24 * 60 * 60;
+
+/// Mints a receipt for `provider` as if the voucher was funded at
+/// `created_at` and settled `elapsed` seconds later.
+fn mint_after(f: &Fixture, id: u64, provider: &Address, elapsed: u64) {
+    let settled_at = FUNDED_AT + elapsed;
+    f.env.ledger().with_mut(|li| li.timestamp = settled_at);
+    f.client.mint_with_created_at(
+        &f.minter,
+        &id,
+        &bref(&f.env, 9),
+        provider,
+        &101u32,
+        &1_000i128,
+        &10i128,
+        &990i128,
+        &FUNDED_AT,
+    );
+}
+
+#[test]
+fn a_provider_with_no_receipts_has_zero_statistics() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let stats = f.client.provider_settlement_stats(&provider);
+    assert_eq!(stats.total_receipts, 0);
+    assert_eq!(stats.total_settled_amount, 0);
+    assert_eq!(stats.average_settlement_secs, 0);
+    assert_eq!(stats.timed_receipts, 0);
+    assert_eq!(stats.untimed_receipts, 0);
+}
+
+#[test]
+fn one_receipt_reports_its_own_settlement_time() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    mint_after(&f, 1, &provider, 3 * DAY);
+
+    let stats = f.client.provider_settlement_stats(&provider);
+    assert_eq!(stats.total_receipts, 1);
+    assert_eq!(stats.total_settled_amount, 1_000);
+    assert_eq!(stats.average_settlement_secs, 3 * DAY);
+    assert_eq!(stats.timed_receipts, 1);
+    assert_eq!(stats.untimed_receipts, 0);
+    // The receipt carries the funding time it was built from.
+    let receipt = f.client.get_receipt(&1);
+    assert_eq!(receipt.created_at, FUNDED_AT);
+    assert_eq!(receipt.settled_at, FUNDED_AT + 3 * DAY);
+}
+
+#[test]
+fn the_average_is_the_mean_of_the_real_elapsed_times() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    mint_after(&f, 1, &provider, DAY);
+    mint_after(&f, 2, &provider, 2 * DAY);
+    mint_after(&f, 3, &provider, 6 * DAY);
+
+    let stats = f.client.provider_settlement_stats(&provider);
+    assert_eq!(stats.total_receipts, 3);
+    assert_eq!(stats.timed_receipts, 3);
+    // (1 + 2 + 6) / 3 = 3 days.
+    assert_eq!(stats.average_settlement_secs, 3 * DAY);
+}
+
+#[test]
+fn a_receipt_without_a_funding_time_is_left_out_of_the_average() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+
+    // A legacy mint: no creation time, so the duration is unknown.
+    f.env.ledger().with_mut(|li| li.timestamp = FUNDED_AT);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 9),
+        &provider,
+        &101u32,
+        &1_000i128,
+        &10i128,
+        &990i128,
+    );
+    mint_after(&f, 2, &provider, 4 * DAY);
+
+    let stats = f.client.provider_settlement_stats(&provider);
+    assert_eq!(stats.total_receipts, 2);
+    assert_eq!(stats.timed_receipts, 1);
+    assert_eq!(stats.untimed_receipts, 1);
+    // The unknown duration is not counted as zero: the average is the one
+    // duration that was actually measured.
+    assert_eq!(stats.average_settlement_secs, 4 * DAY);
+    assert_eq!(f.client.get_receipt(&1).created_at, 0);
+}
+
+#[test]
+fn only_untimed_receipts_report_no_average_rather_than_zero_seconds() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.env.ledger().with_mut(|li| li.timestamp = FUNDED_AT);
+    f.client.mint(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 9),
+        &provider,
+        &101u32,
+        &1_000i128,
+        &10i128,
+        &990i128,
+    );
+
+    let stats = f.client.provider_settlement_stats(&provider);
+    assert_eq!(stats.total_receipts, 1);
+    assert_eq!(stats.timed_receipts, 0);
+    assert_eq!(stats.untimed_receipts, 1);
+    assert_eq!(
+        stats.average_settlement_secs, 0,
+        "there is nothing to average; `timed_receipts` says so"
+    );
+}
+
+#[test]
+fn a_funding_time_after_settlement_is_treated_as_unknown() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    f.env.ledger().with_mut(|li| li.timestamp = FUNDED_AT);
+    f.client.mint_with_created_at(
+        &f.minter,
+        &1u64,
+        &bref(&f.env, 9),
+        &provider,
+        &101u32,
+        &1_000i128,
+        &10i128,
+        &990i128,
+        // A time in the future cannot be a real funding time.
+        &(FUNDED_AT + 1),
+    );
+
+    let receipt = f.client.get_receipt(&1);
+    assert_eq!(receipt.created_at, 0);
+    let stats = f.client.provider_settlement_stats(&provider);
+    assert_eq!(stats.timed_receipts, 0);
+    assert_eq!(stats.untimed_receipts, 1);
+}
+
+#[test]
+fn settlement_statistics_are_per_provider() {
+    let f = setup();
+    let first = Address::generate(&f.env);
+    let second = Address::generate(&f.env);
+    mint_after(&f, 1, &first, 2 * DAY);
+    mint_after(&f, 2, &second, 9 * DAY);
+
+    assert_eq!(
+        f.client
+            .provider_settlement_stats(&first)
+            .average_settlement_secs,
+        2 * DAY
+    );
+    assert_eq!(
+        f.client
+            .provider_settlement_stats(&second)
+            .average_settlement_secs,
+        9 * DAY
+    );
+    assert_eq!(f.client.provider_settlement_stats(&first).total_receipts, 1);
+    assert_eq!(
+        f.client.provider_settlement_stats(&second).total_receipts,
+        1
+    );
+}
+
+#[test]
+fn the_original_provider_stats_view_still_works() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    mint_after(&f, 1, &provider, DAY);
+    // The older `(count, total)` view keeps its shape and its numbers.
+    assert_eq!(f.client.provider_stats(&provider), (1, 1_000));
+}
+
+#[test]
+fn an_eight_value_receipt_still_decodes_and_is_rewritten() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 42u64;
+    let old = crate::storage::StoredReceiptV2(
+        id,
+        bref(&f.env, 7),
+        provider.clone(),
+        101,
+        30_000_000,
+        0,
+        30_000_000,
+        FUNDED_AT,
+    );
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    let receipt = f.client.get_receipt(&id);
+    assert_eq!(receipt.created_at, 0, "the layout had no funding time");
+    assert_eq!(receipt.net, 30_000_000);
+
+    // It is rewritten in the current nine-value layout, so a second read still
+    // works and the entry has grown by one value.
+    let again = f.client.get_receipt(&id);
+    assert_eq!(again, receipt);
+    let stored: crate::storage::StoredReceipt = f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .get(&DataKey::Receipt(id))
+            .unwrap()
+    });
+    assert_eq!(stored.0, id);
 }

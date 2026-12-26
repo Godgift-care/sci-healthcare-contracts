@@ -24,6 +24,22 @@ pub trait RegistryInterface {
 #[allow(dead_code, clippy::too_many_arguments)]
 #[contractclient(name = "ReceiptClient")]
 pub trait ReceiptInterface {
+    /// Records a settled episode with the time its voucher was funded, so the
+    /// receipt book can report a real average settlement time.
+    #[allow(clippy::too_many_arguments)]
+    fn mint_with_created_at(
+        env: Env,
+        minter: Address,
+        voucher_id: u64,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        fee: i128,
+        net: i128,
+        created_at: u64,
+    );
+
     fn mint(
         env: Env,
         minter: Address,

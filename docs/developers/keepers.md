@@ -21,7 +21,8 @@ just makes things faster. Anyone can run one, and several can run at once.
 This page lists what a keeper may call, why each call is safe to leave open,
 how to find due vouchers, what it costs, and a minimal loop. The repository's
 own keeper, [`examples/keeper.ts`](../../examples/keeper.ts), is a complete
-implementation of this page.
+implementation of the voucher settlement, refund and sponsor reconciliation
+calls on this page.
 
 ## The permissionless functions
 
@@ -36,9 +37,19 @@ test would fail.
 | `voucher` | `settle(voucher_id)` | Status is `Attested` and `now ≥ dispute_deadline`. | Clinic (`amount - fee`), attester (its share), fee account (the rest), all as stored on the voucher. | Arguments are only the voucher id. Recipients and amounts come from storage, and timing comes from the ledger clock, so a caller can only make a payout happen at the moment it is already owed. Calling too early fails with `DisputeWindowOpen`. Calling twice fails with `InvalidStatus`, so a voucher cannot be paid twice. |
 | `voucher` | `refund(voucher_id)` | Status is `Funded` and either `now ≥ expires_at` or the clinic is no longer active, **or** status is `Claimed` and `now ≥ expires_at + 7 days`. `refundable_at(voucher_id)` returns the exact time. | The stored funder, in full, with no fee. | Same reasoning: no recipient, amount or timing can be chosen. Calling too early fails with `NotYetExpired`. A voucher that is `Attested`, `Disputed`, `Settled` or `Refunded` fails with `InvalidStatus`. A claimed voucher keeps its 7-day grace even if the clinic is suspended, because care may already have happened. |
 | `sponsor` | `reconcile_sponsor(sponsor)` | Any time. It is useful after a matched voucher settles or refunds. | No token moves. It updates the sponsor desk's books. | It only reads the matching vouchers' final status from the voucher contract and records it. A settled match stays spent, and a refunded match returns to the sponsor's available budget. It cannot move money, and calling it again changes nothing. `match_voucher` and `withdraw` call it themselves, so a keeper only makes the budget accurate sooner. |
+| `sponsor` | `process_commitment(commitment_id)` | After an epoch boundary, once the commitment has begun. Call again if it fell behind. | No token moves. It releases begun epochs from reserved budget into the sponsor's available budget. | It takes only a commitment id. It releases each begun epoch once, at most `MAX_EPOCHS_PER_PROCESS` (12) per call, and does nothing before the first epoch or once cancelled or completed. A caller cannot release future epochs, choose an amount, or redirect funds. |
 
 `initialize` also takes no signature, but it runs only once, at deployment. It
 is not a keeper call.
+
+**Recurring sponsor commitments need an external caller.** Soroban does not run
+contract code on a schedule. After each epoch begins, a keeper, the app or the
+sponsor must send `process_commitment(commitment_id)` to release that epoch's
+share. The call is permissionless and idempotent; a call before the commitment
+starts, or after it is cancelled or completed, returns `0`. A commitment that
+fell many epochs behind is caught up over repeated calls, up to 12 epochs per
+call. Reserved funds stay in the sponsor desk and become matchable or
+withdrawable only when released.
 
 Everything else that changes state needs a specific signer: the funder,
 clinic, attester, sponsor or admin. In particular, **matching** a voucher
@@ -113,6 +124,8 @@ The keeper account needs **XLM only**. It needs no USDC trustline, because
 - **Refunds** create no new entries, so a refund costs only the transaction
   fee.
 - **`reconcile_sponsor`** is a transaction fee only.
+- **`process_commitment`** costs a transaction fee per call. It moves no tokens
+  but writes the commitment and its ledger entries.
 - **Lost races.** Two keepers can submit the same voucher in the same ledger.
   One succeeds. The other fails with `InvalidStatus` and pays its fee. This
   costs a little money but is otherwise harmless. To make it rarer, add a
@@ -177,4 +190,5 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
   ([incident response](incident-response.md)) instead of spending fees on
   the same voucher every pass.
 - **Being late is safe.** If the keeper stops, nothing is lost. Settlement
-  and refund stay available to the clinic, the funder or any other keeper.
+  and refund stay available to the clinic, the funder or any other keeper, and
+  a missed commitment epoch can be released by anyone later.

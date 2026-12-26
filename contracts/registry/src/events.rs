@@ -38,6 +38,15 @@ pub struct ProviderUpdated {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderRegionSet {
+    #[topic]
+    pub provider: Address,
+    /// ISO 3166-2 subdivision code without the country prefix.
+    pub region: String,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderCategoryChanged {
     #[topic]
     pub provider: Address,
