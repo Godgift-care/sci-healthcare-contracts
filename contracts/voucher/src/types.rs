@@ -161,6 +161,17 @@ pub enum DataKey {
     PresenceThreshold,
     /// Contract code / schema version for migrations.
     StorageVersion,
+    /// Bond a funder posts to dispute, in basis points of the voucher
+    /// amount. Unset or 0 means disputing is free.
+    DisputeBondBps,
+    /// Bond held for a voucher's open dispute. Absent when none was posted.
+    DisputeBond(u64),
+    /// Seconds before a voucher expires at which `check_voucher_expiry`
+    /// warns. Absent means the default intervals.
+    ExpiryWarningIntervals,
+    /// Intervals already warned for a voucher. Written only after a warning
+    /// fires, so an un-warned voucher pays for no extra entry.
+    ExpiryWarned(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -272,6 +283,13 @@ pub enum VoucherError {
     InvalidCoFunderAmount = 50,
     /// The co-funder is the same address as the funder, or the provider.
     InvalidCoFunder = 51,
+    /// The receipt book refused to mint the care receipt. The payout is
+    /// rolled back with it, so the call can be retried.
+    ReceiptMintFailed = 52,
+    /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
+    InvalidDisputeBond = 53,
+    /// An expiry warning interval was zero.
+    InvalidExpiryWarningInterval = 54,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

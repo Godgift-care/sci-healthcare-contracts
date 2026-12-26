@@ -3,6 +3,10 @@ name: Documentation links
 on:
   pull_request:
     paths:
+
+permissions:
+  contents: read
+  actions: read
       - '**.md'
       - '**.mdx'
       - 'docs/**'

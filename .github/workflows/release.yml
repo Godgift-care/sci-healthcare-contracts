@@ -3,6 +3,9 @@ name: Release
 # Builds the contracts for a tag and attaches them to the GitHub release, so
 # integrators and auditors get the exact wasm that was released and a hash
 # they can check against the contract that is deployed.
+
+permissions:
+  contents: read
 #
 # Tagging is the trigger: push a v* tag and the release appears with the
 # wasm, a JSON interface spec per contract, SHA256SUMS and the notes below.

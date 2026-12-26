@@ -3,6 +3,10 @@ name: Label pull requests
 # Applies the labels in .github/labeler.yml from the files a pull request
 # changes: one per contract crate, and one per repository area (scripts, docs,
 # .github, examples, deployments).
+
+permissions:
+  contents: read
+  actions: read
 #
 # Runs as pull_request_target so the workflow and label rules always come from
 # the default branch: a pull request cannot change how it is labelled. There is
