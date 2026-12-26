@@ -2341,7 +2341,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             amount: 30_000_000,
             fee: 300_000,
             net: 29_700_000,
-            external_ref: Some(String::from_str(&env, "ehr-1234")),
+            external_ref: Some(String::from_str(&env, "record-1234")),
             settled_at: 1_700_000_000,
         }),
     );
