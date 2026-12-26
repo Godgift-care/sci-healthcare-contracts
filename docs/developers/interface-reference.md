@@ -15,7 +15,7 @@ Reference version: `0.2.0`.
 
 ## registry
 
-54 functions, 1 error enum, 23 events, 18 custom types.
+56 functions, 1 error enum, 24 events, 18 custom types.
 
 ### Functions
 
@@ -147,6 +147,21 @@ Reference version: `0.2.0`.
 > The check `sponsor` relies on before matching a voucher for a clinic
 > in one of its countries. Declared over primitives so the two
 > contracts share no types.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+
+#### `get_provider_region`
+
+`get_provider_region(provider_addr: Address) -> String`
+
+> The ISO 3166-2 subdivision code a provider declared, or an empty
+> string when it has not declared one.
+>
+> Empty rather than `Option` so the slice of this contract the sponsor
+> desk depends on stays over primitives. Read-only; the entry is
+> TTL-extended like every other persistent read.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -530,6 +545,30 @@ Reference version: `0.2.0`.
 | `admin` | `Address` | — |
 | `window` | `u64` | — |
 
+#### `set_provider_region`
+
+`set_provider_region(provider_addr: Address, region: String) -> Result<(), RegistryError>`
+
+> Declares the subdivision a provider operates in, inside its country.
+>
+> `region` is the ISO 3166-2 subdivision code *without* the country
+> prefix: `"LA"` for Lagos in Nigeria (`NG-LA`), `"NAIROBI"` for the
+> Kenyan county of Nairobi. One to six ASCII uppercase letters, digits or
+> hyphens, not starting or ending with a hyphen. The country itself stays
+> on `Provider.country`, so a region can never contradict it.
+>
+> Callable by the provider's own address, which is the anchor
+> `register_provider` records. The region is optional: a provider that
+> never sets one stays matchable by country, and a sponsor that targets
+> regions treats it as ineligible rather than guessing (see
+> `docs/developers/contracts.md`). Stored under its own key, so
+> providers registered before regions existed keep working.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+| `region` | `String` | — |
+
 #### `set_provider_status`
 
 `set_provider_status(caller: Address, provider_addr: Address, status: ProviderStatus, reason_code: u32) -> Result<(), RegistryError>`
@@ -818,6 +857,17 @@ Topics: `provider_category_changed`
 | `provider` | topic list | `Address` | — |
 | `category` | data | `ProviderCategory` | — |
 
+#### `provider_region_set`
+
+Struct `ProviderRegionSet`; data format `map`.
+
+Topics: `provider_region_set`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `region` | data | `String` | ISO 3166-2 subdivision code without the country prefix. |
+
 #### `provider_registered`
 
 Struct `ProviderRegistered`; data format `map`.
@@ -1013,6 +1063,7 @@ Topics: `voucher_contract_set`
 | 18 | `TokenTransferFailed` | — |
 | 19 | `TokenAmountMismatch` | — |
 | 20 | `ValueTooLong` | A provider name or service label exceeds its maximum length. |
+| 21 | `InvalidRegion` | A region code is not an ISO 3166-2 subdivision code: one to six ASCII uppercase letters, digits or a hyphen, and not starting or ending with a hyphen. |
 | 90 | `UnknownCategory` | — |
 | 91 | `CategoryDeprecated` | — |
 | 92 | `CategoryExists` | — |
@@ -1272,6 +1323,7 @@ Union.
 | `ExpiryWarningWindow` | `()` | Admin-configured window before `verification_expires_at` in which `check_verification_expiry` warns. Absent means `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`. |
 | `VoucherContract` | `()` | The voucher contract allowed to record attester outcomes. |
 | `AttesterStats` | `(Address)` | An attester's `AttesterStats`. |
+| `ProviderRegion` | `(Address)` | A provider's ISO 3166-2 subdivision code, e.g. `"LA"` for Lagos. Absent means the provider has not declared one. |
 
 #### `Executable`
 
@@ -3055,7 +3107,7 @@ Union.
 
 ## receipt
 
-24 functions, 1 error enum, 7 events, 13 custom types.
+26 functions, 1 error enum, 7 events, 16 custom types.
 
 ### Functions
 
@@ -3207,6 +3259,37 @@ Union.
 | `fee` | `i128` | — |
 | `net` | `i128` | — |
 
+#### `mint_with_created_at`
+
+`mint_with_created_at(minter: Address, voucher_id: u64, beneficiary_ref: BytesN<32>, provider: Address, service_code: u32, amount: i128, fee: i128, net: i128, created_at: u64) -> Result<(), ReceiptError>`
+
+> Records a settled care episode with the time the voucher was funded.
+>
+> Identical to `mint`, and the function the voucher contract calls, so a
+> receipt can say how long the money waited: `settled_at - created_at`.
+> The duration is added to the provider's accumulator with checked
+> arithmetic, which is what `provider_settlement_stats` reports as an
+> average.
+>
+> `created_at` of zero means unknown and is accepted: the receipt is
+> stored, and it is left out of the average instead of being counted as
+> a zero-second settlement. A `created_at` after `settled_at` is treated
+> the same way, so a clock that jumped backwards cannot corrupt a
+> clinic's statistics. `mint` remains for callers that have no creation
+> time to give.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `minter` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `beneficiary_ref` | `BytesN<32>` | — |
+| `provider` | `Address` | — |
+| `service_code` | `u32` | — |
+| `amount` | `i128` | — |
+| `fee` | `i128` | — |
+| `net` | `i128` | — |
+| `created_at` | `u64` | — |
+
 #### `name`
 
 `name() -> String`
@@ -3242,6 +3325,27 @@ Union.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 | `new_minter` | `Address` | — |
+
+#### `provider_settlement_stats`
+
+`provider_settlement_stats(provider: Address) -> ProviderStats`
+
+> A clinic's full track record: receipts, money and how long payment
+> took.
+>
+> `average_settlement_secs` is the mean of the real elapsed time between a
+> voucher being funded and being settled, in seconds, over the receipts
+> whose voucher creation time is known. Receipts written before that time
+> was recorded are reported in `untimed_receipts` and excluded from the
+> average: counting them as zero would claim instant settlement that
+> nobody measured.
+>
+> Exact and read-only: no signature, no indexer. A provider with no
+> receipts returns all zeros. Every entry read is TTL-extended.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider` | `Address` | — |
 
 #### `provider_stats`
 
@@ -3494,6 +3598,20 @@ Struct.
 | `executable` | `ContractExecutable` | — |
 | `salt` | `BytesN<32>` | — |
 
+#### `ProviderStats`
+
+Struct.
+
+> What `provider_settlement_stats` reports for one clinic.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `average_settlement_secs` | `u64` | Mean elapsed time from voucher funding to settlement, in seconds. Only receipts whose creation time is known are counted. `0` when there are none: read `timed_receipts` to tell "no measured receipts" from "measured, and they settled instantly". |
+| `timed_receipts` | `u32` | How many receipts the average is built from. Always at most `total_receipts`: receipts written before creation times were recorded are excluded, never counted as zero seconds. |
+| `total_receipts` | `u32` | Receipts minted for this provider. |
+| `total_settled_amount` | `i128` | Sum of their gross amounts, in the settlement token's smallest unit. |
+| `untimed_receipts` | `u32` | Receipts whose creation time is unknown and which are therefore left out of the average. `total_receipts - timed_receipts`. |
+
 #### `Receipt`
 
 Struct.
@@ -3509,12 +3627,27 @@ Struct.
 | --- | --- | --- |
 | `amount` | `i128` | The gross amount the voucher was worth when it settled. |
 | `beneficiary_ref` | `BytesN<32>` | — |
+| `created_at` | `u64` | Ledger time the voucher was funded, copied from the voucher at settlement. `settled_at - created_at` is the real elapsed time from funding to settlement, which is what a clinic's average settlement time is built from. Zero means the voucher's creation time was not recorded: the receipt was minted by a deployment that predates this field, or by a voucher contract that predates `mint_with_created_at`. Such a receipt is left out of the average rather than counted as settling instantly. |
 | `fee` | `i128` | The protocol fee taken from `amount` at settlement, in the same base units. Zero on receipts minted before the fee was recorded, which were written before the protocol recorded the split at all. |
 | `net` | `i128` | `amount - fee`: what the clinic actually received. A clinic's accounts read this rather than having to pair a receipt with a settlement event. On a receipt minted before the fee was recorded it is `amount`, the only amount that receipt knows. Always `net + fee == amount`. |
 | `provider` | `Address` | — |
 | `service_code` | `u32` | — |
 | `settled_at` | `u64` | — |
 | `voucher_id` | `u64` | — |
+
+#### `SettlementDuration`
+
+Struct.
+
+> A provider's settlement-duration accumulator.
+>
+> Stored as a sum and a count rather than a running average, so integer
+> division happens once, on read, and no rounding error accumulates.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `counted` | `u32` | How many receipts that sum covers. |
+| `total_secs` | `i128` | Sum of `settled_at - created_at` over receipts whose creation time is known, in seconds. |
 
 #### `StoredReceipt`
 
@@ -3523,7 +3656,7 @@ Struct.
 > How a receipt is laid out in storage.
 >
 > `Receipt` is a named struct, which the host encodes as an XDR map: every
-> field is stored with its name as a symbol key, so eight field names ride
+> field is stored with its name as a symbol key, so nine field names ride
 > along in every receipt entry and are paid for in rent for its whole life.
 > This tuple struct is encoded as an XDR vec \xe2\x80\x94 values only, in order.
 >
@@ -3542,6 +3675,7 @@ Struct.
 | `5` | `i128` | — |
 | `6` | `i128` | — |
 | `7` | `u64` | — |
+| `8` | `u64` | — |
 
 #### `StoredReceiptV1`
 
@@ -3563,6 +3697,29 @@ Struct.
 | `service_code` | `u32` | — |
 | `settled_at` | `u64` | — |
 | `voucher_id` | `u64` | — |
+
+#### `StoredReceiptV2`
+
+Struct.
+
+> The positional layout written before the voucher's creation time was
+> recorded.
+>
+> A receipt decoded from this layout reports `created_at = 0`, which means
+> "the settlement duration is unknown". It is left out of the average
+> rather than counted as zero, and is rewritten in the current layout the
+> first time it is read.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `u64` | — |
+| `1` | `BytesN<32>` | — |
+| `2` | `Address` | — |
+| `3` | `u32` | — |
+| `4` | `i128` | — |
+| `5` | `i128` | — |
+| `6` | `i128` | — |
+| `7` | `u64` | — |
 
 #### `SubContractInvocation`
 
@@ -3620,6 +3777,7 @@ Union.
 | `ProviderTotal` | `(Address)` | Running total of the amounts of a provider's receipts: the money side of the clinic's on-chain track record, read by `provider_stats`. |
 | `TotalCount` | `()` | Global number of receipts minted. |
 | `TotalAmount` | `()` | Global total amount paid for settled care. |
+| `ProviderDuration` | `(Address)` | A provider's settlement-duration sum and count, for `provider_settlement_stats`. |
 | `StorageVersion` | `()` | Contract storage layout version for upgrades. |
 
 #### `Executable`
@@ -3654,7 +3812,7 @@ Union.
 
 ## sponsor
 
-18 functions, 2 error enums, 9 events, 16 custom types.
+32 functions, 2 error enums, 15 events, 23 custom types.
 
 ### Functions
 
@@ -3693,6 +3851,87 @@ Union.
 >
 > No authorisation: anyone may run the check.
 
+#### `cancel_commitment`
+
+`cancel_commitment(sponsor: Address, commitment_id: u64) -> Result<(), SponsorError>`
+
+> Cancels a commitment and returns everything it still has reserved to
+> the sponsor's available budget. Sponsor only.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+| `commitment_id` | `u64` | — |
+
+#### `commitment_ledger`
+
+`commitment_ledger(sponsor: Address, start: u32, limit: u32) -> Result<Vec<CommitmentEntry>, SponsorError>`
+
+> A sponsor's commitment ledger, oldest first, paged by `start` and
+> `limit`.
+>
+> `limit` is capped at `MAX_LEDGER_PAGE` so one read cannot exceed the
+> host's limits. Page by calling again with `start += returned.len()`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+| `start` | `u32` | — |
+| `limit` | `u32` | — |
+
+#### `commitments_of`
+
+`commitments_of(sponsor: Address) -> Result<Vec<u64>, SponsorError>`
+
+> A sponsor's commitment ids, in creation order. Bounded to
+> `MAX_COMMITMENTS_PER_SPONSOR`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
+#### `create_commitment`
+
+`create_commitment(sponsor: Address, amount_per_epoch: i128, start_at: u64, end_at: u64) -> Result<u64, SponsorError>`
+
+> Creates a recurring commitment and reserves its whole schedule up
+> front.
+>
+> The sponsor reserves `amount_per_epoch * epochs` from its available
+> budget, where `epochs` is how many epochs fit between `start_at` and
+> `end_at`. Reserved money is not matchable and not withdrawable until
+> `process_commitment` releases the epoch it belongs to, so a commitment
+> can never spend money twice.
+>
+> **Nothing here runs on a schedule.** Soroban contracts do not execute
+> by themselves: an external caller has to invoke `process_commitment`
+> after each epoch boundary. It is permissionless and idempotent, so a
+> keeper, the app or the sponsor can all call it, as often as they like.
+>
+> Errors:
+>
+> - `RulesNotSet` \xe2\x80\x94 the sponsor has no matching rules yet.
+> - `InvalidAmount` \xe2\x80\x94 `amount_per_epoch` is not positive.
+> - `InvalidSchedule` \xe2\x80\x94 the span is in the past, empty, too long, or
+> covers more than `MAX_COMMITMENT_EPOCHS` epochs.
+> - `BudgetExhausted` \xe2\x80\x94 the reservation is larger than the unused budget.
+> - `TooManyCommitments` \xe2\x80\x94 the sponsor alread
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+| `amount_per_epoch` | `i128` | — |
+| `start_at` | `u64` | — |
+| `end_at` | `u64` | — |
+
+#### `current_epoch`
+
+`current_epoch() -> Result<u32, SponsorError>`
+
+> The epoch the current ledger time falls in.
+>
+> The leaderboard and the recurring commitments both use this index.
+
 #### `deposit`
 
 `deposit(sponsor: Address, amount: i128) -> Result<(), SponsorError>`
@@ -3708,9 +3947,51 @@ Union.
 | `sponsor` | `Address` | — |
 | `amount` | `i128` | — |
 
+#### `epoch_stats`
+
+`epoch_stats(epoch: u32, sponsor: Address) -> Result<EpochStats, SponsorError>`
+
+> One sponsor's leaderboard row for one epoch, without ranking it.
+>
+> A sponsor that matched nothing in the epoch reads as zeros.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `epoch` | `u32` | — |
+| `sponsor` | `Address` | — |
+
+#### `get_commitment`
+
+`get_commitment(commitment_id: u64) -> Result<Option<{"value_type":{"udt":{"name":"Commitment"}}}>, SponsorError>`
+
+> One commitment, if it exists.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `commitment_id` | `u64` | — |
+
 #### `get_config`
 
 `get_config() -> Result<Config, SponsorError>`
+
+#### `get_epoch_config`
+
+`get_epoch_config() -> Result<EpochConfig, SponsorError>`
+
+> The epoch length and start the desk uses.
+
+#### `get_geo_rules`
+
+`get_geo_rules(sponsor: Address) -> Result<Option<{"value_type":{"udt":{"name":"GeoRules"}}}>, SponsorError>`
+
+> The geographic targets a sponsor set, if any.
+>
+> `None` means the sponsor never set any, so matching is by country only.
+> An empty list means the restriction was deliberately cleared.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
 
 #### `get_match`
 
@@ -3777,6 +4058,26 @@ Union.
 | `voucher` | `Address` | — |
 | `token` | `Address` | — |
 
+#### `leaderboard`
+
+`leaderboard(epoch: u32, start: u32, limit: u32) -> Result<Vec<SponsorRank>, SponsorError>`
+
+> The leaderboard for one epoch, best first.
+>
+> Ranked by matched amount (descending), then by distinct beneficiaries
+> served (descending). Ties keep the order they first entered the epoch's
+> ranking, which is their first match of the epoch, so the order is
+> deterministic. `limit` is capped at `MAX_LEADERBOARD_PAGE`.
+>
+> Only sponsors seen in this epoch appear; a finished epoch keeps its
+> ranking, so last week's leaderboard stays readable.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `epoch` | `u32` | — |
+| `start` | `u32` | — |
+| `limit` | `u32` | — |
+
 #### `match_voucher`
 
 `match_voucher(sponsor: Address, voucher_id: u64) -> Result<u64, SponsorError>`
@@ -3810,6 +4111,25 @@ Union.
 | `sponsor` | `Address` | — |
 | `voucher_id` | `u64` | — |
 
+#### `process_commitment`
+
+`process_commitment(commitment_id: u64) -> Result<u32, SponsorError>`
+
+> Releases every epoch of a commitment that has already begun.
+>
+> Permissionless and idempotent: each epoch is released once, and a
+> second call in the same epoch releases nothing. At most
+> `MAX_EPOCHS_PER_PROCESS` epochs are released per call, so a commitment
+> that fell behind is caught up over several calls instead of one.
+> Returns how many epochs this call released.
+>
+> **A caller has to invoke this.** Soroban has no scheduled execution;
+> a keeper or the app calls it after each epoch boundary.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `commitment_id` | `u64` | — |
+
 #### `propose_admin`
 
 `propose_admin(admin: Address, new_admin: Address) -> Result<(), SponsorError>`
@@ -3839,6 +4159,54 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
+
+#### `reserved_budget`
+
+`reserved_budget(sponsor: Address) -> Result<i128, SponsorError>`
+
+> Money set aside for a sponsor's commitments: not matchable and not
+> withdrawable until the epoch that releases it.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
+#### `set_epoch_config`
+
+`set_epoch_config(admin: Address, epoch_secs: u64, epoch_start: u64) -> Result<(), SponsorError>`
+
+> Sets the length of one sponsorship epoch and when the first began.
+>
+> One definition, used by recurring commitments and by the leaderboard.
+> Changing it does not move money: a commitment records the epoch index
+> it starts at, and `process_commitment` keeps releasing the epochs it
+> has left. Admin only.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `epoch_secs` | `u64` | — |
+| `epoch_start` | `u64` | — |
+
+#### `set_geo_rules`
+
+`set_geo_rules(sponsor: Address, rules: GeoRules) -> Result<(), SponsorError>`
+
+> Sets the places a sponsor will match care in, down to a subdivision.
+>
+> Stored apart from `Rules`, so a sponsor whose rules were written before
+> region targeting existed keeps working: no `GeoRules` means "match by
+> country, as before". An empty list clears the geographic restriction.
+>
+> Each target is an ISO 3166-1 country code and either an ISO 3166-2
+> subdivision code (`"LA"` for `NG-LA`) or an empty string for the whole
+> country. A clinic qualifies when any target matches; a clinic that has
+> not declared a region never matches a region-specific target.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+| `rules` | `GeoRules` | — |
 
 #### `set_paused`
 
@@ -3943,6 +4311,84 @@ Topics: `budget_withdrawn`
 | `amount` | data | `i128` | What was withdrawn. |
 | `available` | data | `i128` | The sponsor's unused budget after the withdrawal. |
 
+#### `commitment_cancelled`
+
+Struct `CommitmentCancelled`; data format `map`.
+
+Topics: `commitment_cancelled`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `released` | data | `i128` | What came back to the sponsor's available budget. |
+
+#### `commitment_completed`
+
+Struct `CommitmentCompleted`; data format `map`.
+
+Topics: `commitment_completed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `epochs` | data | `u32` | How many epochs were released in total. |
+
+#### `commitment_created`
+
+Struct `CommitmentCreated`; data format `map`.
+
+Topics: `commitment_created`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `amount_per_epoch` | data | `i128` | What each epoch releases into the matching budget. |
+| `epochs` | data | `u32` | How many epochs the commitment covers. |
+| `reserved` | data | `i128` | Everything reserved up front, in the same base units. |
+| `start_at` | data | `u64` | — |
+| `end_at` | data | `u64` | — |
+
+#### `commitment_epoch_released`
+
+Struct `CommitmentEpochReleased`; data format `map`.
+
+Topics: `commitment_epoch_released`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `epoch` | data | `u32` | The epoch whose share was released. |
+| `amount` | data | `i128` | What was released into the matching budget. |
+| `reserved` | data | `i128` | What is still reserved for later epochs. |
+
+#### `epoch_config_set`
+
+Struct `EpochConfigSet`; data format `map`.
+
+Topics: `epoch_config_set`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `epoch_secs` | data | `u64` | Length of one epoch, in seconds. |
+| `epoch_start` | data | `u64` | Ledger time epoch 0 began at. |
+
+#### `geo_rules_set`
+
+Struct `GeoRulesSet`; data format `map`.
+
+Topics: `geo_rules_set`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `targets` | data | `u32` | How many `(country, region)` targets the sponsor now has. |
+| `eligible_regions` | data | `Vec<RegionTarget>` | The targets themselves, so an indexer can answer "who targets Lagos?" without reading storage. |
+
 #### `initialized`
 
 Struct `Initialized`; data format `map`.
@@ -4042,6 +4488,13 @@ Topics: `rules_set`
 | 25 | `MathOverflow` | A counter would have to exceed the largest amount the token can represent. |
 | 26 | `CapExceeded` | The sponsor has exceeded the per-provider cap set in rules. |
 | 27 | `NoPendingAdmin` | There is no admin nomination waiting to be accepted. |
+| 28 | `RegionNotEligible` | The clinic does not operate in one of the sponsor's target regions, or it has not declared a region at all. |
+| 29 | `InvalidGeoRules` | The geographic targets are outside what the desk accepts, or there are more of them than it will store. |
+| 30 | `InvalidEpochConfig` | The epoch length is zero, or longer than the desk allows. |
+| 31 | `CommitmentNotFound` | There is no such commitment. |
+| 32 | `InvalidSchedule` | The commitment schedule is invalid: a start in the past, an end before the start, or a span outside the limits. |
+| 33 | `CommitmentNotActive` | The commitment is cancelled or finished, so it cannot do that. |
+| 34 | `TooManyCommitments` | The sponsor has as many commitments as one account may hold. |
 
 #### `VoucherError`
 
@@ -4060,6 +4513,51 @@ Topics: `rules_set`
 | 18 | `ServiceUnavailable` | `ServiceUnavailable` in the voucher contract. |
 
 ### Types
+
+#### `Commitment`
+
+Struct.
+
+> A recurring commitment: a sponsor reserves money up front and the desk
+> releases one epoch's worth into its matching budget each epoch.
+>
+> Soroban contracts do not run on a schedule. A commitment is a reservation
+> plus an explicit, permissionless `process_commitment` call that releases
+> the epochs that have already begun; nothing here executes by itself.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `amount_per_epoch` | `i128` | What each epoch releases into the sponsor's matching budget. |
+| `cancelled` | `bool` | Set once the sponsor cancels; the rest of the reservation was released. |
+| `completed` | `bool` | Set once every epoch has been released. |
+| `created_at` | `u64` | When the commitment was created. |
+| `end_at` | `u64` | Ledger time the commitment ends, in seconds since the Unix epoch. Always after `start_at`. |
+| `epochs` | `u32` | How many epochs the commitment covers. |
+| `id` | `u64` | Commitment id, unique per desk. |
+| `next_epoch` | `u32` | The next epoch that has not been released yet. |
+| `reserved` | `i128` | Money still reserved for epochs that have not been released. |
+| `sponsor` | `Address` | The sponsor whose budget is reserved. |
+| `start_at` | `u64` | Ledger time the commitment starts, in seconds since the Unix epoch. |
+| `start_epoch` | `u32` | The epoch this commitment's first release belongs to. |
+
+#### `CommitmentEntry`
+
+Struct.
+
+> One entry in a sponsor's commitment ledger.
+>
+> Entries are append-only and record every meaningful move of reserved
+> money: the reservation, each epoch release, a cancellation and the final
+> completion.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `amount` | `i128` | — |
+| `at` | `u64` | Ledger time the entry was written. |
+| `commitment_id` | `u64` | — |
+| `epoch` | `u32` | The epoch the entry is about; 0 for a reservation or cancellation. |
+| `kind` | `u32` | Entry kind: 0 created, 1 epoch released, 2 cancelled, 3 completed. |
+| `sponsor` | `Address` | — |
 
 #### `Config`
 
@@ -4131,6 +4629,45 @@ Struct.
 | `executable` | `ContractExecutable` | — |
 | `salt` | `BytesN<32>` | — |
 
+#### `EpochConfig`
+
+Struct.
+
+> The length of one sponsorship epoch, and when the first one began.
+>
+> One definition, used by recurring commitments and by the leaderboard, so
+> "this epoch" means the same thing in both.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `epoch_secs` | `u64` | Length of one epoch in seconds. Never zero. |
+| `epoch_start` | `u64` | Ledger time at which epoch 0 began, in seconds since the Unix epoch. |
+
+#### `EpochStats`
+
+Struct.
+
+> What one sponsor matched in one epoch.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `beneficiaries` | `u32` | Distinct beneficiary references the sponsor matched for in the epoch. |
+| `matched` | `i128` | Total matched amount in the epoch, in the settlement token's smallest unit. |
+
+#### `GeoRules`
+
+Struct.
+
+> Geographic targeting stored apart from `Rules`.
+>
+> Kept in its own entry so sponsors whose rules were written before region
+> targeting existed keep decoding: their entry is simply absent, and a
+> sponsor with no `GeoRules` matches by country only, exactly as before.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `eligible_regions` | `Vec<RegionTarget>` | Places the matched clinic may operate in. Empty means no geographic restriction beyond `Rules.eligible_countries`. A clinic qualifies when any target matches: the same country and either the target names the whole country (empty `region`) or the clinic's declared region equals `region`. A clinic that has not declared a region never matches a region-specific target. |
+
 #### `MatchRecord`
 
 Struct.
@@ -4160,6 +4697,22 @@ Struct.
 | --- | --- | --- |
 | `amount` | `i128` | What the match cost the sponsor. |
 | `matched_voucher_id` | `u64` | The id of the matching voucher this contract funded. |
+
+#### `RegionTarget`
+
+Struct.
+
+> One geographic target: a country and, optionally, a subdivision inside
+> it.
+>
+> `country` is an ISO 3166-1 alpha-2 code (`"NG"`). `region` is the ISO
+> 3166-2 subdivision code without the country prefix (`"LA"` for Lagos,
+> `NG-LA`). An empty `region` targets the whole country.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `country` | `String` | — |
+| `region` | `String` | — |
 
 #### `Rules`
 
@@ -4200,6 +4753,19 @@ Struct.
 | `rules` | `Rules` | The rules the sponsor set. A `match_bps` of zero means no rules have been set yet: a ratio of zero is not a rule the desk accepts, so it can stand for "not set" without a second field. |
 | `sponsor` | `Address` | The sponsor this account belongs to. |
 | `withdrawn` | `i128` | Everything the sponsor has ever withdrawn. |
+
+#### `SponsorRank`
+
+Struct.
+
+> One row of the leaderboard.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `beneficiaries` | `u32` | — |
+| `matched` | `i128` | — |
+| `rank` | `u32` | Position, starting at 1. |
+| `sponsor` | `Address` | — |
 
 #### `SubContractInvocation`
 
@@ -4268,6 +4834,18 @@ Union.
 | `Match` | `(u64)` | The match a voucher received, keyed by the original voucher id. |
 | `OriginalOf` | `(u64)` | The original voucher id a matching voucher belongs to, keyed by the matching voucher id. |
 | `Totals` | `()` | Totals across every sponsor. |
+| `GeoRules` | `(Address)` | A sponsor's geographic targeting. Absent means country-only matching. |
+| `EpochConfig` | `()` | The shared epoch length and start. Absent means the defaults. |
+| `CommitmentCount` | `()` | Number of commitments created: the next id. |
+| `Commitment` | `(u64)` | One commitment. |
+| `SponsorCommitments` | `(Address)` | A sponsor's commitment ids, in creation order. |
+| `Reserved` | `(Address)` | Money reserved for a sponsor's commitments. |
+| `ReservedTotal` | `()` | Money reserved for every sponsor's commitments. |
+| `CommitmentLedgerCount` | `(Address)` | Number of commitment ledger entries a sponsor has. |
+| `CommitmentLedger` | `(Address, u32)` | One ledger entry, keyed by sponsor and index. |
+| `EpochStats` | `(u32, Address)` | One sponsor's stats for one epoch. |
+| `EpochBeneficiary` | `(u32, Address, BytesN<32>)` | Whether a beneficiary has been counted for a sponsor in an epoch. |
+| `EpochRanking` | `(u32)` | Sponsors ranked for one epoch, best first. |
 
 #### `Executable`
 
