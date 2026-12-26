@@ -3055,7 +3055,7 @@ Union.
 
 ## receipt
 
-24 functions, 1 error enum, 7 events, 13 custom types.
+24 functions, 1 error enum, 7 events, 14 custom types.
 
 ### Functions
 
@@ -3186,7 +3186,7 @@ Union.
 
 #### `mint`
 
-`mint(minter: Address, voucher_id: u64, beneficiary_ref: BytesN<32>, provider: Address, service_code: u32, amount: i128, fee: i128, net: i128) -> Result<(), ReceiptError>`
+`mint(minter: Address, voucher_id: u64, beneficiary_ref: BytesN<32>, provider: Address, service_code: u32, amount: i128, fee: i128, net: i128, external_ref: Option<{"value_type":"string"}>) -> Result<(), ReceiptError>`
 
 > Records a settled care episode. Callable only by the minter.
 >
@@ -3206,6 +3206,7 @@ Union.
 | `amount` | `i128` | — |
 | `fee` | `i128` | — |
 | `net` | `i128` | — |
+| `external_ref` | `Option<{"value_type":"string"}>` | — |
 
 #### `name`
 
@@ -3509,6 +3510,7 @@ Struct.
 | --- | --- | --- |
 | `amount` | `i128` | The gross amount the voucher was worth when it settled. |
 | `beneficiary_ref` | `BytesN<32>` | — |
+| `external_ref` | `Option<{"value_type":"string"}>` | Optional reference to an off-chain electronic health record identifier. Carries no patient health information: it is an opaque pointer supplied by the funder so a receipt can be linked to an external record. `None` when no external reference was supplied at funding time. |
 | `fee` | `i128` | The protocol fee taken from `amount` at settlement, in the same base units. Zero on receipts minted before the fee was recorded, which were written before the protocol recorded the split at all. |
 | `net` | `i128` | `amount - fee`: what the clinic actually received. A clinic's accounts read this rather than having to pair a receipt with a settlement event. On a receipt minted before the fee was recorded it is `amount`, the only amount that receipt knows. Always `net + fee == amount`. |
 | `provider` | `Address` | — |
@@ -3523,7 +3525,7 @@ Struct.
 > How a receipt is laid out in storage.
 >
 > `Receipt` is a named struct, which the host encodes as an XDR map: every
-> field is stored with its name as a symbol key, so eight field names ride
+> field is stored with its name as a symbol key, so nine field names ride
 > along in every receipt entry and are paid for in rent for its whole life.
 > This tuple struct is encoded as an XDR vec \xe2\x80\x94 values only, in order.
 >
@@ -3541,7 +3543,8 @@ Struct.
 | `4` | `i128` | — |
 | `5` | `i128` | — |
 | `6` | `i128` | — |
-| `7` | `u64` | — |
+| `7` | `Option<{"value_type":"string"}>` | — |
+| `8` | `u64` | — |
 
 #### `StoredReceiptV1`
 
@@ -3563,6 +3566,29 @@ Struct.
 | `service_code` | `u32` | — |
 | `settled_at` | `u64` | — |
 | `voucher_id` | `u64` | — |
+
+#### `StoredReceiptV2`
+
+Struct.
+
+> The positional layout written before `external_ref` was added: eight
+> fields, without the optional off-chain reference.
+>
+> Kept only so a receipt written by an earlier deployment still decodes.
+> New writes always use `StoredReceipt`; a read falls back to this and
+> reports `external_ref = None`. A lazy migration rewrites it in the current
+> layout the first time it is read.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `u64` | — |
+| `1` | `BytesN<32>` | — |
+| `2` | `Address` | — |
+| `3` | `u32` | — |
+| `4` | `i128` | — |
+| `5` | `i128` | — |
+| `6` | `i128` | — |
+| `7` | `u64` | — |
 
 #### `SubContractInvocation`
 
