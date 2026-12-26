@@ -186,7 +186,7 @@ pub struct EpochConfig {
 impl EpochConfig {
     /// The epoch a ledger time falls in.
     ///
-    /// A time before `epoch_start` belongs to epoch 0, so a mis-set start
+    /// A time before `epoch_start` belongs to epoch 0, so an incorrect start
     /// date cannot make the index wrap around.
     pub fn epoch_of(&self, at: u64) -> u32 {
         if self.epoch_secs == 0 {
