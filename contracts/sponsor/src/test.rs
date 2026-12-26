@@ -1683,6 +1683,30 @@ fn admin_events_snapshot() {
 // TTL on every sponsor account it reads or writes, and on every instance
 // write, so a sponsor that comes back after a quiet month finds its budget
 // and its rules where it left them.
+//
+// The tests below also jump past each entry's TTL outright — the persistent
+// `Sponsor`, `Match` and `OriginalOf` entries (90 days) and the whole
+// instance holding `Config`, `PendingAdmin` and `Totals` (30 days) — and
+// exercise the first access after archival. That access is an ordinary
+// contract call with no explicit restore step, which is the actual host
+// behaviour, in the test host and on chain alike: a lapsed persistent or
+// instance entry is archived, not deleted, and the host restores it when a
+// transaction's footprint touches it, so the contract never sees an
+// "archived" error and has no restore call to make. On chain the restore is
+// charged to that transaction, and a transaction whose footprint does not
+// declare the archived entry fails cleanly at the host level, before any
+// contract code runs, leaving state untouched; the caller resubmits with
+// the restore in the footprint. So access after archival cannot half-apply
+// inside this contract: it either restores-and-runs or does not run at all.
+// What the contract itself owes is the bump afterwards, so the restored
+// entry is pushed back out to a full TTL instead of lapsing again at the
+// host's minimum restored TTL — that is what each test asserts alongside
+// the intact value.
+//
+// What breaks if this is wrong: a sponsor whose budget, rules or match
+// record came back wrong (or not at all) after a quiet quarter loses money
+// it deposited or double-matches a voucher; totals that did not survive
+// archival break the solvency view the desk is audited by.
 
 const DAY_IN_LEDGERS: u32 = 17_280;
 const SEVEN_DAYS: u32 = 7 * DAY_IN_LEDGERS;
@@ -1707,6 +1731,76 @@ fn sponsor_ttl(f: &Fixture) -> u32 {
     let key = crate::DataKey::Sponsor(f.sponsor.clone());
     f.env
         .as_contract(&contract, || f.env.storage().persistent().get_ttl(&key))
+}
+
+fn persistent_ttl(f: &Fixture, key: &crate::DataKey) -> u32 {
+    let contract = f.desk.address.clone();
+    f.env
+        .as_contract(&contract, || f.env.storage().persistent().get_ttl(key))
+}
+
+/// Whether a persistent entry exists at all, live or archived. The test
+/// host's entry set includes archived entries, so this distinguishes a
+/// never-written entry from one that is present — it does not by itself say
+/// whether the entry is still live. Reading the entry set does not restore
+/// anything.
+fn persistent_entry_exists(f: &Fixture, key: &crate::DataKey) -> bool {
+    use soroban_sdk::IntoVal;
+
+    let contract = f.desk.address.clone();
+    let key = key.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .all()
+            .contains_key(key.into_val(&f.env))
+    })
+}
+
+/// The ledger sequence at which a persistent entry's TTL lapses, from its
+/// current TTL. Captured before advancing so archival can be asserted
+/// against the entry's own deadline rather than only inferred from the
+/// number of days advanced.
+fn persistent_live_until(f: &Fixture, key: &crate::DataKey) -> u32 {
+    f.env.ledger().sequence() + persistent_ttl(f, key)
+}
+
+/// Asserts a persistent entry is archived: the ledger has moved past the
+/// sequence its TTL ran to, yet the entry still exists — archived, not
+/// deleted — waiting for the host to restore it on first access.
+fn assert_persistent_archived(f: &Fixture, key: &crate::DataKey, live_until: u32) {
+    assert!(
+        f.env.ledger().sequence() > live_until,
+        "ledger {} has not passed the entry's live-until {live_until}",
+        f.env.ledger().sequence()
+    );
+    assert!(
+        persistent_entry_exists(f, key),
+        "the entry was deleted instead of archived"
+    );
+}
+
+/// The ledger sequence at which the instance's TTL lapses; see
+/// `persistent_live_until`. Every instance key (`Config`, `PendingAdmin`,
+/// `Totals`) shares this one deadline.
+fn instance_live_until(f: &Fixture) -> u32 {
+    f.env.ledger().sequence() + instance_ttl(f)
+}
+
+/// Asserts the instance is archived; see `assert_persistent_archived`.
+fn assert_instance_archived(f: &Fixture, live_until: u32) {
+    assert!(
+        f.env.ledger().sequence() > live_until,
+        "ledger {} has not passed the instance's live-until {live_until}",
+        f.env.ledger().sequence()
+    );
+    let contract = f.desk.address.clone();
+    assert!(
+        f.env
+            .as_contract(&contract, || !f.env.storage().instance().all().is_empty()),
+        "the instance was deleted instead of archived"
+    );
 }
 
 #[test]
@@ -1741,6 +1835,127 @@ fn writes_extend_the_contract_instance() {
 
     f.desk.deposit(&f.sponsor, &BUDGET);
 
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+}
+
+#[test]
+fn archived_sponsor_account_is_restored_intact_and_extended_on_read() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let sponsor_rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    f.desk.set_rules(&f.sponsor, &sponsor_rules);
+    let key = crate::DataKey::Sponsor(f.sponsor.clone());
+    assert_eq!(sponsor_ttl(&f), NINETY_DAYS);
+    let account_live_until = persistent_live_until(&f, &key);
+    let instance_deadline = instance_live_until(&f);
+
+    // The sponsor goes quiet for 95 days: past the account's 90-day TTL and
+    // the instance's 30, so both archive.
+    advance_days(&f, 95);
+    assert_persistent_archived(&f, &key, account_live_until);
+    assert_instance_archived(&f, instance_deadline);
+
+    // The first access is an ordinary read with no explicit restore: the
+    // host restores the archived entries, the budget and rules come back
+    // exactly as left, and the read path bumps the account back out to a
+    // full 90 days.
+    let account = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(account.sponsor, f.sponsor);
+    assert_eq!(account.deposited, BUDGET);
+    assert_eq!(account.committed, 0);
+    assert_eq!(account.refunded, 0);
+    assert_eq!(account.withdrawn, 0);
+    assert_eq!(account.rules, sponsor_rules);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET);
+    assert_eq!(sponsor_ttl(&f), NINETY_DAYS);
+
+    // A sponsor that never used the desk still reads as an empty account
+    // after the same silence, cleanly, and the read creates no entry.
+    let stranger = Address::generate(&f.env);
+    assert_eq!(f.desk.available_budget(&stranger), 0);
+    assert!(!persistent_entry_exists(
+        &f,
+        &crate::DataKey::Sponsor(stranger)
+    ));
+}
+
+#[test]
+fn archived_match_and_original_of_are_restored_intact_and_extended_on_read() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+    let original = fund(&f);
+    let matched = f.desk.match_voucher(&f.sponsor, &original);
+    let record = f.desk.get_match(&original).unwrap();
+    let match_key = crate::DataKey::Match(original);
+    let original_of_key = crate::DataKey::OriginalOf(matched);
+    assert_eq!(persistent_ttl(&f, &match_key), NINETY_DAYS);
+    assert_eq!(persistent_ttl(&f, &original_of_key), NINETY_DAYS);
+    let live_until = persistent_live_until(&f, &match_key);
+
+    // Nobody looks the match up for 95 days, so both link entries (and the
+    // sponsor account and instance) archive.
+    advance_days(&f, 95);
+    assert_persistent_archived(&f, &match_key, live_until);
+    assert_persistent_archived(&f, &original_of_key, live_until);
+
+    // Looking the match up from the matching voucher is the first access,
+    // with no explicit restore: it walks `OriginalOf` then `Match`, both
+    // come back intact, and each read bumps its entry back out to 90 days.
+    // The link surviving archival is what stops the original being matched
+    // a second time after a quiet quarter.
+    assert_eq!(f.desk.get_match_of(&matched), Some(record.clone()));
+    assert_eq!(persistent_ttl(&f, &original_of_key), NINETY_DAYS);
+    assert_eq!(persistent_ttl(&f, &match_key), NINETY_DAYS);
+    assert_eq!(f.desk.get_match(&original), Some(record));
+
+    // A voucher that was never matched still reads as no match, cleanly,
+    // from either direction, and creates no entry.
+    assert_eq!(f.desk.get_match(&999u64), None);
+    assert_eq!(f.desk.get_match_of(&999u64), None);
+    assert!(!persistent_entry_exists(&f, &crate::DataKey::Match(999)));
+    assert!(!persistent_entry_exists(
+        &f,
+        &crate::DataKey::OriginalOf(999)
+    ));
+}
+
+#[test]
+fn archived_instance_restores_config_pending_admin_and_totals_intact_and_write_bumps_ttl() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let nominee = Address::generate(&f.env);
+    f.desk.propose_admin(&f.admin, &nominee);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+    let instance_deadline = instance_live_until(&f);
+
+    // Forty days of silence: past the instance's 30-day TTL, so `Config`,
+    // `PendingAdmin` and `Totals` archive together — but inside the sponsor
+    // account's 90 days, so only the instance is being exercised here.
+    advance_days(&f, 40);
+    assert_instance_archived(&f, instance_deadline);
+    assert_eq!(sponsor_ttl(&f), NINETY_DAYS - 40 * DAY_IN_LEDGERS);
+
+    // Ordinary views, with no explicit restore, bring every key back
+    // exactly as it was left: the config still names the admin and the
+    // contracts it works with, the handover is still pending, and the
+    // totals still account for the deposit, so the solvency view agrees
+    // with the money actually held.
+    let config = f.desk.get_config();
+    assert_eq!(config.admin, f.admin);
+    assert_eq!(config.registry, f.registry_addr);
+    assert_eq!(config.voucher, f.voucher_addr);
+    assert_eq!(config.token, f.token_addr);
+    assert!(!config.paused);
+    assert_eq!(f.desk.get_pending_admin(), Some(nominee.clone()));
+    assert_eq!(f.desk.budget_summary(), (BUDGET, BUDGET));
+
+    // The pending handover is still usable, and accepting it is a write
+    // that bumps the restored instance back out to a full 30 days.
+    f.desk.accept_admin(&nominee);
+    assert_eq!(f.desk.get_config().admin, nominee);
+    assert_eq!(f.desk.get_pending_admin(), None);
     assert_eq!(instance_ttl(&f), THIRTY_DAYS);
 }
 
@@ -2170,5 +2385,63 @@ fn stored_type_fixtures_decode_against_current_code() {
             service_code: CONSULT,
             matched_at: START_TIME,
         },
+    );
+}
+
+// ----- per-clinic rules -----
+
+#[test]
+fn per_clinic_and_campaign_rules_are_validated() {
+    let f = setup();
+    let refused = |bad: &Rules| {
+        assert_eq!(
+            f.desk.try_set_rules(&f.sponsor, bad),
+            Err(Ok(SponsorError::InvalidRules))
+        );
+    };
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.cap_per_provider = -1;
+    refused(&bad);
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    for _ in 0..21 {
+        bad.eligible_providers.push_back(Address::generate(&f.env));
+    }
+    refused(&bad);
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, CAP);
+    bad.starts_at = 2;
+    bad.ends_at = 1;
+    refused(&bad);
+}
+
+#[test]
+fn a_clinic_outside_the_sponsors_list_does_not_qualify() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.eligible_providers = vec![&f.env, Address::generate(&f.env)];
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::ProviderNotEligible))
+    );
+}
+
+#[test]
+fn a_match_over_the_per_clinic_cap_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.cap_per_provider = 1;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::CapExceeded))
     );
 }

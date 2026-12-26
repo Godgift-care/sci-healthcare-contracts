@@ -73,6 +73,13 @@ pub struct Provider {
     /// `set_region`, never by `register_provider`, so a client that does not
     /// yet collect it is unaffected.
     pub region: Option<String>,
+    /// When this provider's verification lapses, set by `set_verification_expiry`.
+    /// Zero means no expiry is tracked.
+    pub verification_expires_at: u64,
+    /// The `verification_expires_at` value a warning has already been fired
+    /// for, so `check_verification_expiry` warns at most once per cycle.
+    /// Zero means no warning has fired for the current expiry.
+    pub verification_warned_for: u64,
 }
 
 /// Category of a care provider in the registry.
@@ -149,13 +156,35 @@ pub enum DataKey {
     /// Address of the active provider at `index` in a country's list, in
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
-    Verifier(Address),
-    /// Number of providers in a given lifecycle status.
+    /// Number of providers in a given status.
     StatusCount(ProviderStatus),
     /// Admin-configured registration deposit terms.
     RegistrationDepositConfig,
     /// Deposit held for a pending provider, with the original terms.
     RegistrationDeposit(Address),
+    /// Whether an address holds verifier rights.
+    Verifier(Address),
+    /// Contract code / schema version for migrations.
+    StorageVersion,
+    /// Admin-configured window before `verification_expires_at` in which
+    /// `check_verification_expiry` warns. Absent means
+    /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
+    ExpiryWarningWindow,
+    /// The voucher contract allowed to record attester outcomes.
+    VoucherContract,
+    /// An attester's `AttesterStats`.
+    AttesterStats(Address),
+}
+
+/// An attester's track record, counted from voucher outcomes.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttesterStats {
+    /// Attestations made.
+    pub attestations: u32,
+    /// Disputes the admin resolved fully in the funder's favour on a voucher
+    /// this attester had attested.
+    pub disputes_upheld: u32,
 }
 
 /// Instance-storage keys for the shared service-category catalogue.
@@ -171,6 +200,15 @@ pub enum CategoryKey {
     Gate,
     /// Catalogue entry for a service category `code`.
     Item(u32),
+}
+
+/// An entry in the shared catalogue of service categories.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Category {
+    pub code: u32,
+    pub label: String,
+    pub active: bool,
 }
 
 /// Token and destination used for refundable provider registration deposits.
@@ -224,6 +262,8 @@ pub enum RegistryError {
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
+    /// A verification expiry warning window must be positive.
+    InvalidExpiryWarningWindow = 93,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

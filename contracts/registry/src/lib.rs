@@ -23,25 +23,26 @@ mod types;
 mod test;
 
 use sci_common as common;
-use soroban_sdk::{contract, contractimpl, contracttype, token, Address, BytesN, Env, String, Vec};
+use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
 
 pub use events::{
-    AdminChanged, AdminProposed, AttesterAdded, AttesterRemoved, CapacityChanged, Initialized,
-    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
-    RegionChanged, ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved,
-    ServiceUpserted, VerificationEvidenceSet, VerifierAdded, VerifierRemoved,
+    AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
+    CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
+    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, RegionChanged,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
-use types::CategoryKey;
 pub use types::{
-    DataKey, Provider, ProviderCategory, ProviderStatus, RegistrationDepositConfig, RegistryError,
-    ServiceItem,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
+    RegistrationDepositConfig, RegistryError, ServiceItem,
 };
 
 use storage::{
     extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
-    read_capacity, read_pending_admin, read_provider, read_service, read_verifier,
-    remove_service as storage_remove_service, write_admin, write_attester, write_capacity,
-    write_provider, write_service, write_verifier,
+    read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
+    read_verifier, remove_service as storage_remove_service, write_admin, write_attester,
+    write_capacity, write_expiry_warning_window, write_provider, write_service, write_verifier,
 };
 
 /// Least notice a clinic must give before a scheduled price takes effect.
@@ -76,16 +77,13 @@ pub use storage::MAX_PROVIDERS_PAGE;
 /// price to call a change off, never needs the flag.
 pub const MAX_PRICE_JUMP: u32 = 5;
 
+/// Default window before `verification_expires_at` in which
+/// `check_verification_expiry` warns, until the admin sets another with
+/// `set_expiry_warning_window`. Seven days.
+pub const DEFAULT_EXPIRY_WARNING_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
+
 #[contract]
 pub struct Registry;
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Category {
-    pub code: u32,
-    pub label: String,
-    pub active: bool,
-}
 
 #[contractimpl]
 impl Registry {
@@ -192,6 +190,8 @@ impl Registry {
             category,
             verification_evidence: None,
             region: None,
+            verification_expires_at: 0,
+            verification_warned_for: 0,
         };
         write_provider(&env, &owner, &provider);
         extend_instance(&env);
@@ -441,6 +441,93 @@ impl Registry {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Sets, or clears with `0`, when a provider's verification lapses.
+    /// Admin or verifier.
+    ///
+    /// Setting a new (non-zero) expiry starts a fresh warning cycle: a
+    /// warning already fired for a previous expiry does not carry over, so
+    /// a renewed provider gets warned again before the new date.
+    pub fn set_verification_expiry(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        expires_at: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin_or_verifier(&env, &caller)?;
+
+        let mut provider = read_provider(&env, &provider_addr)?;
+        provider.verification_expires_at = expires_at;
+        provider.verification_warned_for = 0;
+        write_provider(&env, &provider_addr, &provider);
+        extend_instance(&env);
+
+        VerificationExpirySet {
+            provider: provider_addr,
+            expires_at,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets the window before `verification_expires_at` in which
+    /// `check_verification_expiry` warns. Admin only.
+    pub fn set_expiry_warning_window(
+        env: Env,
+        admin: Address,
+        window: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        if window == 0 {
+            return Err(RegistryError::InvalidExpiryWarningWindow);
+        }
+        write_expiry_warning_window(&env, window);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    /// Permissionless: fires `VerificationExpiringSoon` once per
+    /// `verification_expires_at` cycle if `now` falls inside the configured
+    /// warning window before it lapses.
+    ///
+    /// Returns whether a warning fired on this call. Callers (off-chain
+    /// schedulers, or anyone) can poll this cheaply; no harm comes from
+    /// calling it early, late, or more than once a cycle.
+    pub fn check_verification_expiry(
+        env: Env,
+        provider_addr: Address,
+    ) -> Result<bool, RegistryError> {
+        let mut provider = read_provider(&env, &provider_addr)?;
+        let expires_at = provider.verification_expires_at;
+        if expires_at == 0 {
+            return Ok(false);
+        }
+
+        let now = env.ledger().timestamp();
+        if now >= expires_at {
+            return Ok(false);
+        }
+        let window = read_expiry_warning_window(&env, DEFAULT_EXPIRY_WARNING_WINDOW_SECS);
+        let warn_from = expires_at.saturating_sub(window);
+        if now < warn_from {
+            return Ok(false);
+        }
+        if provider.verification_warned_for == expires_at {
+            return Ok(false);
+        }
+
+        provider.verification_warned_for = expires_at;
+        write_provider(&env, &provider_addr, &provider);
+        extend_instance(&env);
+
+        VerificationExpiringSoon {
+            provider: provider_addr,
+            expires_at,
+            now,
+        }
+        .publish(&env);
+        Ok(true)
     }
 
     /// Lets a provider withdraw from the registry. Its own owner only.
@@ -754,6 +841,123 @@ impl Registry {
         Ok(())
     }
 
+    /// Adds an active service category. Admin only.
+    pub fn add_category(
+        env: Env,
+        admin: Address,
+        code: u32,
+        label: String,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        if label.is_empty() {
+            return Err(RegistryError::EmptyName);
+        }
+        let key = CategoryKey::Item(code);
+        if env.storage().instance().has(&key) {
+            return Err(RegistryError::CategoryExists);
+        }
+        env.storage().instance().set(
+            &key,
+            &Category {
+                code,
+                label,
+                active: true,
+            },
+        );
+        extend_instance(&env);
+        Ok(())
+    }
+
+    /// Marks a category inactive, so new services can no longer use it. Admin only.
+    pub fn deprecate_category(env: Env, admin: Address, code: u32) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        let key = CategoryKey::Item(code);
+        let mut cat: Category = env
+            .storage()
+            .instance()
+            .get(&key)
+            .ok_or(RegistryError::UnknownCategory)?;
+        cat.active = false;
+        env.storage().instance().set(&key, &cat);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    /// Turns category enforcement on or off. Off by default. Admin only.
+    pub fn set_category_gate(env: Env, admin: Address, enabled: bool) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        env.storage().instance().set(&CategoryKey::Gate, &enabled);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    pub fn get_category(env: Env, code: u32) -> Option<Category> {
+        env.storage().instance().get(&CategoryKey::Item(code))
+    }
+
+    pub fn is_category_active(env: Env, code: u32) -> bool {
+        Self::get_category(env, code).is_some_and(|c| c.active)
+    }
+
+    /// Names the voucher contract that may record attester outcomes. Admin only.
+    ///
+    /// Until this is set nothing is counted: `record_attestation` and
+    /// `record_dispute_upheld` refuse every caller.
+    pub fn set_voucher_contract(
+        env: Env,
+        admin: Address,
+        voucher: Address,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        storage::write_voucher_contract(&env, &voucher);
+        extend_instance(&env);
+        VoucherContractSet { admin, voucher }.publish(&env);
+        Ok(())
+    }
+
+    /// Counts an attestation. Only the voucher contract, from `attest`.
+    pub fn record_attestation(
+        env: Env,
+        voucher: Address,
+        attester: Address,
+        voucher_id: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_voucher_contract(&env, &voucher)?;
+        let mut stats = storage::read_attester_stats(&env, &attester);
+        stats.attestations = stats.attestations.saturating_add(1);
+        storage::write_attester_stats(&env, &attester, &stats);
+        extend_instance(&env);
+        AttestationRecorded {
+            attester,
+            voucher_id,
+            attestations: stats.attestations,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Counts a dispute upheld against an attester. Only the voucher contract,
+    /// when the admin refunds the funder of an attested voucher in full.
+    pub fn record_dispute_upheld(
+        env: Env,
+        voucher: Address,
+        attester: Address,
+        voucher_id: u64,
+    ) -> Result<(), RegistryError> {
+        Self::require_voucher_contract(&env, &voucher)?;
+        let mut stats = storage::read_attester_stats(&env, &attester);
+        stats.disputes_upheld = stats.disputes_upheld.saturating_add(1);
+        storage::write_attester_stats(&env, &attester, &stats);
+        extend_instance(&env);
+        DisputeUpheldRecorded {
+            attester,
+            voucher_id,
+            disputes_upheld: stats.disputes_upheld,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Grants verifier rights. Admin only.
     pub fn add_verifier(env: Env, admin: Address, verifier: Address) -> Result<(), RegistryError> {
         Self::require_admin(&env, &admin)?;
@@ -924,6 +1128,18 @@ impl Registry {
         read_attester(&env, &addr)
     }
 
+    /// An attester's track record: attestations made and disputes upheld
+    /// against them. All zero for an address with no record. Kept after the
+    /// attester is removed.
+    pub fn attester_stats(env: Env, attester: Address) -> AttesterStats {
+        storage::read_attester_stats(&env, &attester)
+    }
+
+    /// The voucher contract allowed to record attester outcomes, if set.
+    pub fn get_voucher_contract(env: Env) -> Option<Address> {
+        storage::read_voucher_contract(&env)
+    }
+
     /// Attesters in addition order, paged by `start` and `limit`.
     pub fn list_attesters(env: Env, start: u32, limit: u32) -> Vec<Address> {
         storage::list_attesters(&env, start, limit)
@@ -1013,70 +1229,47 @@ impl Registry {
         read_verifier(&env, &addr)
     }
 
+    /// Storage layout version, or 0 if not yet set.
+    pub fn get_storage_version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::StorageVersion)
+            .unwrap_or(0)
+    }
+
+    /// Upgrades the contract's Wasm byte-code in place. Admin only.
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        new_wasm_hash: BytesN<32>,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        #[allow(deprecated)]
+        env.deployer()
+            .update_current_contract_wasm(new_wasm_hash.clone());
+        extend_instance(&env);
+        Upgraded { new_wasm_hash }.publish(&env);
+        Ok(())
+    }
+
+    /// Migrates the contract storage layout after an upgrade. Admin only.
+    pub fn migrate(env: Env, admin: Address) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        let current_version = Self::get_storage_version(env.clone());
+        let new_version = current_version.saturating_add(1);
+        env.storage()
+            .instance()
+            .set(&DataKey::StorageVersion, &new_version);
+        extend_instance(&env);
+        Ok(())
+    }
+
     /// Crate version this contract was built from, e.g. `"0.2.0"`.
     ///
     /// Lets integrators and the indexer tell deployments apart without
     /// comparing wasm hashes.
     pub fn version(env: Env) -> String {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
-    }
-
-    /// Adds an active service category. Admin only.
-    pub fn add_category(
-        env: Env,
-        admin: Address,
-        code: u32,
-        label: String,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        if label.is_empty() {
-            return Err(RegistryError::EmptyName);
-        }
-        let key = CategoryKey::Item(code);
-        if env.storage().instance().has(&key) {
-            return Err(RegistryError::CategoryExists);
-        }
-        env.storage().instance().set(
-            &key,
-            &Category {
-                code,
-                label,
-                active: true,
-            },
-        );
-        extend_instance(&env);
-        Ok(())
-    }
-
-    /// Marks a category inactive, so new services can no longer use it. Admin only.
-    pub fn deprecate_category(env: Env, admin: Address, code: u32) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        let key = CategoryKey::Item(code);
-        let mut cat: Category = env
-            .storage()
-            .instance()
-            .get(&key)
-            .ok_or(RegistryError::UnknownCategory)?;
-        cat.active = false;
-        env.storage().instance().set(&key, &cat);
-        extend_instance(&env);
-        Ok(())
-    }
-
-    /// Turns category enforcement on or off. Off by default. Admin only.
-    pub fn set_category_gate(env: Env, admin: Address, enabled: bool) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        env.storage().instance().set(&CategoryKey::Gate, &enabled);
-        extend_instance(&env);
-        Ok(())
-    }
-
-    pub fn get_category(env: Env, code: u32) -> Option<Category> {
-        env.storage().instance().get(&CategoryKey::Item(code))
-    }
-
-    pub fn is_category_active(env: Env, code: u32) -> bool {
-        Self::get_category(env, code).is_some_and(|c| c.active)
     }
 
     // ----- internal -----
@@ -1171,6 +1364,14 @@ impl Registry {
             Some(moved) if moved == expected => Ok(()),
             _ => Err(RegistryError::TokenAmountMismatch),
         }
+    }
+
+    fn require_voucher_contract(env: &Env, voucher: &Address) -> Result<(), RegistryError> {
+        if storage::read_voucher_contract(env).as_ref() != Some(voucher) {
+            return Err(RegistryError::NotAuthorized);
+        }
+        voucher.require_auth();
+        Ok(())
     }
 
     fn require_admin(env: &Env, admin: &Address) -> Result<(), RegistryError> {
