@@ -47,6 +47,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
 | 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 21 | `InvalidRegion` | The region is empty, longer than `MAX_REGION_LEN`, or contains a character outside the geohash base32 alphabet. | Pass 1–12 characters from `0123456789bcdefghjkmnpqrstuvwxyz`, or `None`. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |

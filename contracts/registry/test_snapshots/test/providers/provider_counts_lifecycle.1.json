@@ -411,6 +411,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "region"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -517,6 +523,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "region"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -620,6 +632,12 @@
                     "val": {
                       "u32": 5
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "region"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

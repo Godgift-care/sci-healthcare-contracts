@@ -1193,6 +1193,18 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
+        function: "set_region",
+        auth: signer("`owner`", provider_addr),
+    },
+    AuthCase {
+        function: "get_region",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "providers_in_region",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "get_admin",
         auth: Auth::Free("none (view)"),
     },
@@ -1523,6 +1535,22 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "providers_in" => {
             activate(&f.f, &f.provider);
             client.providers_in(&String::from_str(env, "NG"), &0u32, &10u32);
+        }
+        "set_region" => {
+            activate(&f.f, &f.provider);
+            client.set_region(&f.provider, &Some(label("ss0y")));
+        }
+        "get_region" => {
+            client.get_region(&f.provider);
+        }
+        "providers_in_region" => {
+            activate(&f.f, &f.provider);
+            client.providers_in_region(
+                &String::from_str(env, "NG"),
+                &String::from_str(env, "ss"),
+                &0u32,
+                &10u32,
+            );
         }
         "get_admin" => {
             client.get_admin();
@@ -2561,6 +2589,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             verification_evidence: None,
             verification_expires_at: 0,
             verification_warned_for: 0,
+            region: None,
         },
     );
     check_stored_type(
