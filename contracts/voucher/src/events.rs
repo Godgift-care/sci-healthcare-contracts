@@ -296,6 +296,30 @@ pub struct PresenceThresholdChanged {
     pub threshold: i128,
 }
 
+/// The admin changed the escrow-cap warning threshold, in basis points of
+/// `EscrowCap`. `bps` is 0 when the warning is disabled.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowCapWarnBpsChanged {
+    #[topic]
+    pub admin: Address,
+    pub bps: u32,
+}
+
+/// A clinic's open escrow crossed `EscrowCapWarnBps` of its escrow cap.
+/// Fires once per crossing: it stays silent on every further funding call
+/// while the clinic remains above the threshold, and can fire again only
+/// after the clinic's exposure drops back below it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowCapWarning {
+    #[topic]
+    pub provider: Address,
+    pub exposure: i128,
+    pub cap: i128,
+    pub bps: u32,
+}
+
 /// Fired by `check_voucher_expiry` once per configured interval before a
 /// live voucher expires, so the indexer can trigger a reminder.
 #[contractevent]
