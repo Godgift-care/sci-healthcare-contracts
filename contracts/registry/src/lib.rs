@@ -181,6 +181,7 @@ impl Registry {
             verification_evidence: None,
             verification_expires_at: 0,
             verification_warned_for: 0,
+            cooldown_until: 0,
         };
         write_provider(&env, &owner, &provider);
         extend_instance(&env);

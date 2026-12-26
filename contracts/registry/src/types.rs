@@ -73,6 +73,9 @@ pub struct Provider {
     /// for, so `check_verification_expiry` warns at most once per cycle.
     /// Zero means no warning has fired for the current expiry.
     pub verification_warned_for: u64,
+    /// After a failed or cancelled registration, the address must wait until
+    /// this ledger time before it may register again. Zero means unlimited.
+    pub cooldown_until: u64,
 }
 
 /// Category of a care provider in the registry.
@@ -167,6 +170,8 @@ pub enum DataKey {
     VoucherContract,
     /// An attester's `AttesterStats`.
     AttesterStats(Address),
+    /// Cooldown until which an address may re-register, to resist spam.
+    RegistrationCooldown(Address),
 }
 
 /// An attester's track record, counted from voucher outcomes.
