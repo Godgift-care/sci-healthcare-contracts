@@ -1,7 +1,7 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
+use crate::types::{AttesterStats, DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
 
 /// Most providers one `list_providers` call may return.
 ///
@@ -27,6 +27,19 @@ pub(crate) fn has_admin(env: &Env) -> bool {
 
 pub(crate) fn read_pending_admin(env: &Env) -> Option<Address> {
     common::read_pending_admin(env, &DataKey::PendingAdmin)
+}
+
+pub(crate) fn read_expiry_warning_window(env: &Env, default: u64) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ExpiryWarningWindow)
+        .unwrap_or(default)
+}
+
+pub(crate) fn write_expiry_warning_window(env: &Env, window: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ExpiryWarningWindow, &window);
 }
 
 pub(crate) fn read_provider(env: &Env, addr: &Address) -> Result<Provider, RegistryError> {
@@ -117,6 +130,56 @@ pub(crate) fn write_capacity(env: &Env, addr: &Address, capacity: u32) {
 
 pub(crate) fn write_attester(env: &Env, addr: &Address, enabled: bool) {
     let key = DataKey::Attester(addr.clone());
+    env.storage().persistent().set(&key, &enabled);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn read_voucher_contract(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&DataKey::VoucherContract)
+}
+
+pub(crate) fn write_voucher_contract(env: &Env, voucher: &Address) {
+    env.storage()
+        .instance()
+        .set(&DataKey::VoucherContract, voucher);
+}
+
+/// An attester's track record; all zero when nothing has been recorded.
+pub(crate) fn read_attester_stats(env: &Env, attester: &Address) -> AttesterStats {
+    let key = DataKey::AttesterStats(attester.clone());
+    match env.storage().persistent().get(&key) {
+        Some(stats) => {
+            common::extend_persistent(env, &key);
+            stats
+        }
+        None => AttesterStats::default(),
+    }
+}
+
+pub(crate) fn write_attester_stats(env: &Env, attester: &Address, stats: &AttesterStats) {
+    let key = DataKey::AttesterStats(attester.clone());
+    env.storage().persistent().set(&key, stats);
+    common::extend_persistent(env, &key);
+}
+
+/// Whether `addr` currently holds verifier rights.
+///
+/// Extends the entry on every read, like providers, services and attesters, so
+/// a verifier who keeps checking clinic credentials never has their role
+/// archived out from under them.
+pub(crate) fn read_verifier(env: &Env, addr: &Address) -> bool {
+    let key = DataKey::Verifier(addr.clone());
+    match env.storage().persistent().get::<_, bool>(&key) {
+        Some(enabled) => {
+            common::extend_persistent(env, &key);
+            enabled
+        }
+        None => false,
+    }
+}
+
+pub(crate) fn write_verifier(env: &Env, addr: &Address, enabled: bool) {
+    let key = DataKey::Verifier(addr.clone());
     env.storage().persistent().set(&key, &enabled);
     common::extend_persistent(env, &key);
 }

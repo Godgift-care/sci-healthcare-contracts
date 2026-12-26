@@ -25,10 +25,10 @@ pub enum RoundingPolicy {
 ///     │ refund                │ dispute          │ dispute
 ///     │ (expired or           ▼                  ▼
 ///     │  clinic inactive)  Disputed <────────────┘
-///     ▼                       │
+///     ▼                       │                       │
 ///  Refunded  <──── resolve ───┴──── resolve ────> Settled
-///     ▲
-///     └── refund (claimed, never attested, past expiry + claim grace)
+///     ▲                       │
+///     └── refund (claimed grace or disputed for 30 days)
 /// ```
 ///
 /// `Settled` and `Refunded` are terminal.
@@ -65,6 +65,9 @@ pub struct Voucher {
     pub attested_at: u64,
     /// Earliest ledger time at which `settle` may run. Zero until attested.
     pub dispute_deadline: u64,
+    /// Ledger time when `dispute` moved this voucher to `Disputed`. Zero
+    /// until disputed.
+    pub disputed_at: u64,
     /// Attester who confirmed delivery, recorded by `attest`.
     ///
     /// `None` until attestation. Settlement pays this address its share of
@@ -78,6 +81,21 @@ pub struct Voucher {
     /// which is only approximate. Vouchers written before this field existed
     /// decode with `0`, meaning the ledger is unknown.
     pub updated_ledger: u32,
+    /// Clinic's response to a dispute; zero means no response was submitted.
+    pub response_code: u32,
+    /// Clinical outcome code recorded by the attester alongside attestation;
+    /// zero (`OUTCOME_UNSPECIFIED`) means `attest` was used instead of
+    /// `attest_with_outcome`, or no outcome was given.
+    pub outcome_code: u32,
+    /// A second funder who topped up this voucher with `add_co_funder`
+    /// while it was still `Funded`. `None` until one does.
+    pub co_funder: Option<Address>,
+    /// The co-funder's share of `amount`, set once by `add_co_funder` and
+    /// never afterwards. Zero while `co_funder` is `None`. On refund, this
+    /// much goes back to `co_funder` and `amount - co_funder_share` to
+    /// `funder`; on settlement the clinic is paid against the combined
+    /// `amount` as always.
+    pub co_funder_share: i128,
 }
 
 /// Optional terms a funder can attach to a voucher with
@@ -105,6 +123,9 @@ pub struct Config {
     pub receipt_book: Address,
     /// Settlement token. USDC on Stellar in production.
     pub token: Address,
+    /// Maximum amount accepted for one voucher, in the settlement token's
+    /// smallest unit.
+    pub max_amount: i128,
     /// Seconds a funder has to dispute after attestation.
     pub dispute_window: u64,
     /// Protocol fee in basis points. 100 = 1%.
@@ -125,9 +146,14 @@ pub struct Config {
 pub enum DataKey {
     Config,
     NextId,
+    /// How basis-point arithmetic rounds its remainder. Absent means
+    /// `RoundingPolicy::Down` (the pre-configuration default).
+    RoundingPolicy,
     Voucher(u64),
     /// Address nominated by `propose_admin`, awaiting `accept_admin`.
     PendingAdmin,
+    /// The pending voucher amount cap and the earliest time it may be activated.
+    PendingMaxAmount,
     /// Most attestations one attester may make per UTC day. Unset means
     /// `DEFAULT_MAX_ATTESTATIONS_PER_DAY`.
     AttestationCap,
@@ -152,9 +178,31 @@ pub enum DataKey {
     /// Value above which a voucher must carry a presence commitment. Unset
     /// or 0 means no protocol-level requirement.
     PresenceThreshold,
-    /// How fractional stroops are rounded in fee calculations. Unset means
-    /// `RoundingPolicy::Down` (the pre-configuration default).
-    RoundingPolicy,
+    /// Fraction of `EscrowCap`, in basis points, at which a clinic crossing
+    /// it fires `EscrowCapWarning`. Unset or 0 disables the warning.
+    EscrowCapWarnBps,
+    /// Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so
+    /// the warning fires once per crossing instead of on every funding call
+    /// while it stays above the threshold.
+    ExposureWarned(Address),
+    /// Running `(count, total amount)` of every voucher currently in this
+    /// status. One entry per `VoucherStatus` variant, maintained incrementally
+    /// on every status transition, so an indexer can cross-check its own
+    /// projection cheaply instead of only trusting a full event replay.
+    StatusTotals(VoucherStatus),
+    /// Contract code / schema version for migrations.
+    StorageVersion,
+    /// Bond a funder posts to dispute, in basis points of the voucher
+    /// amount. Unset or 0 means disputing is free.
+    DisputeBondBps,
+    /// Bond held for a voucher's open dispute. Absent when none was posted.
+    DisputeBond(u64),
+    /// Seconds before a voucher expires at which `check_voucher_expiry`
+    /// warns. Absent means the default intervals.
+    ExpiryWarningIntervals,
+    /// Intervals already warned for a voucher. Written only after a warning
+    /// fires, so an un-warned voucher pays for no extra entry.
+    ExpiryWarned(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -167,6 +215,17 @@ pub enum DataKey {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Exposure {
     pub vouchers: u32,
+    pub value: i128,
+}
+
+/// Aggregate count and total amount of every voucher currently in `status`.
+/// Returned by `voucher_totals_by_status`, one entry per `VoucherStatus`
+/// variant, so an indexer can reconcile its own event-scan projection against
+/// a cheap on-chain read instead of only trusting a full replay.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StatusTotals {
+    pub count: u32,
     pub value: i128,
 }
 
@@ -230,22 +289,65 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
-    /// This voucher is above the admin-set presence threshold, so it must be
-    /// funded with a `presence_commitment`.
-    PresenceCommitmentRequired = 32,
-    /// The presence threshold cannot be negative.
-    InvalidPresenceThreshold = 33,
-    /// The settlement token moved a different amount than requested: the
-    /// escrow received less (or more) than a funder paid in, or a payout
-    /// debited the escrow or credited the recipient by something other than
-    /// the amount sent. Happens only with a token that charges transfer fees
-    /// or runs hooks; USDC on Stellar never does. The whole call reverts.
-    TokenAmountMismatch = 34,
-    /// The rounding policy value is not one of the recognised variants.
-    InvalidRoundingPolicy = 35,
-    /// The registry price changed between the quote the funder saw and this
-    /// call. Nothing was escrowed; re-quote before signing.
-    PriceChanged = 42,
+    /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
+    AmountAboveMaxPrice = 35,
+    /// A configured maximum voucher amount was zero or negative.
+    InvalidMaxAmount = 36,
+    /// A scheduled maximum-amount change gave less than the required notice.
+    MaxAmountNoticeTooShort = 37,
+    /// `apply_max_amount` ran with no maximum-amount change pending.
+    NoPendingMaxAmount = 38,
+    /// A pending maximum-amount change has not yet reached its effective time.
+    MaxAmountChangeNotReady = 39,
+    /// The clinic already responded to this dispute; a dispute is answered once.
+    DisputeAlreadyResponded = 40,
+    /// A dispute response code was zero; zero means "no response".
+    InvalidResponseCode = 41,
+    /// A voucher was funded by the clinic that would be paid for it.
+    SelfFunded = 42,
+    /// The service requires a presence commitment that was not supplied.
+    PresenceCommitmentRequired = 43,
+    /// The funded amount is above the configured maximum voucher amount.
+    AmountExceedsMax = 44,
+    /// The listed service price changed between funding and settlement.
+    PriceChanged = 45,
+    /// A token transfer moved a different amount than the contract expected.
+    TokenAmountMismatch = 46,
+    /// A configured presence-commitment threshold was negative.
+    InvalidPresenceThreshold = 47,
+    /// An outcome code given to `attest_with_outcome` is not one of the
+    /// allowed values.
+    InvalidOutcomeCode = 48,
+    /// `add_co_funder` on a voucher that already has one: only a single
+    /// co-funder is supported per voucher.
+    CoFunderAlreadySet = 49,
+    /// A co-funder contribution was zero or negative.
+    InvalidCoFunderAmount = 50,
+    /// The co-funder is the same address as the funder, or the provider.
+    InvalidCoFunder = 51,
+    /// The receipt book refused to mint the care receipt. The payout is
+    /// rolled back with it, so the call can be retried.
+    ReceiptMintFailed = 52,
+    /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
+    InvalidDisputeBond = 53,
+    /// An expiry warning interval was zero.
+    InvalidExpiryWarningInterval = 54,
+    /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
+    InvalidEscrowCapWarnBps = 55,
+    /// `set_rounding_policy` was given a value outside `RoundingPolicy`.
+    InvalidRoundingPolicy = 57,
+}
+
+/// Clinical outcome recorded alongside an attestation, bounded to a known
+/// set so the indexer and any downstream reporting can trust the value.
+pub const OUTCOME_UNSPECIFIED: u32 = 0;
+pub const OUTCOME_TREATED: u32 = 1;
+pub const OUTCOME_REFERRED: u32 = 2;
+pub const OUTCOME_NO_SHOW: u32 = 3;
+
+/// Whether `code` is one of the allowed outcome codes.
+pub fn is_valid_outcome_code(code: u32) -> bool {
+    matches!(code, OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW)
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

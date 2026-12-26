@@ -266,7 +266,7 @@ fn setup(token_choice: TokenChoice, receipt_choice: ReceiptChoice) -> Fixture {
         &CONSULT,
         &String::from_str(&env, "Outpatient consult"),
         &CONSULT_PRICE,
-    );
+     &None::<String>);
     registry.add_attester(&admin, &attester);
 
     Fixture {

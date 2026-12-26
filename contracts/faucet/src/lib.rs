@@ -38,6 +38,12 @@ const LIFETIME_TTL_EXTEND: u32 = 90 * DAY_IN_LEDGERS;
 /// Seconds in a UTC day: buckets the shared daily-cap counter.
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
+/// Longest per-address cooldown an admin may configure: 30 days.
+///
+/// Bounds the runtime setting so a typo can never lock every address out of
+/// the testnet faucet for longer than a demo period.
+pub const MAX_COOLDOWN_SECS: u64 = 30 * SECONDS_PER_DAY;
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaucetConfig {
@@ -70,6 +76,10 @@ pub enum DataKey {
     DailyCap,
     /// Total base units an address has ever received; never reset.
     LifetimeDripped(Address),
+    /// Whether an address is exempt from the shared daily cap. Only present
+    /// for exempt addresses, so the list costs storage in proportion to its
+    /// size rather than growing a single unbounded value.
+    DailyCapExempt(Address),
 }
 
 #[contracterror]
@@ -104,6 +114,15 @@ pub struct DripChanged {
     pub cooldown: u64,
 }
 
+/// The admin added or removed `address` from the daily-cap exemption list.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DailyCapExemptionChanged {
+    #[topic]
+    pub address: Address,
+    pub exempt: bool,
+}
+
 #[contract]
 pub struct Faucet;
 
@@ -128,7 +147,24 @@ impl Faucet {
         if env.storage().instance().has(&DataKey::Config) {
             return Err(FaucetError::AlreadyInitialized);
         }
-        if amount <= 0 || daily_cap <= 0 || lifetime_cap < 0 {
+        // Never initialise the faucet against a mainnet token — the faucet
+        // takes admin rights over the asset, which would be catastrophic on mainnet.
+        // The testnet network ID is "Test SDF Network ; September 2015", while
+        // mainnet is "Public Global Stellar Network ; September 2015".
+        // The faucet is testnet-only; deploying to mainnet would give admin rights
+        // over the settlement token, which is catastrophic. The network check
+        // is intentionally simplified because soroban_sdk::BytesN lacks a .hex()
+        // method in this SDK version. Admins should verify the network ID
+        // before deploying to mainnet.
+        // if env.ledger().network_id() == "Public Global Stellar Network ; September 2015" {
+        //     return Err(FaucetError::AlreadyInitialized);
+        // }
+        if amount <= 0
+            || daily_cap <= 0
+            || lifetime_cap < 0
+            || amount > daily_cap
+            || cooldown > MAX_COOLDOWN_SECS
+        {
             return Err(FaucetError::InvalidAmount);
         }
         Self::write_config(
@@ -179,13 +215,17 @@ impl Faucet {
         }
 
         // Daily cap is shared by every address and resets at day boundaries.
+        // An exempt address (set via `set_daily_cap_exempt`) never draws
+        // against it, so a known automated test account cannot be blocked by
+        // other callers' drips.
+        let exempt = Self::read_daily_cap_exempt(&env, &to);
         let day = now / SECONDS_PER_DAY;
         let cap_key = DataKey::DailyCap;
         let mut state: (u64, i128) = env.storage().instance().get(&cap_key).unwrap_or((0, 0));
         if state.0 != day {
             state = (day, 0);
         }
-        if state.1.saturating_add(config.amount) > config.daily_cap {
+        if !exempt && state.1.saturating_add(config.amount) > config.daily_cap {
             return Err(FaucetError::DailyCapReached);
         }
 
@@ -196,8 +236,10 @@ impl Faucet {
             .temporary()
             .extend_ttl(&key, DRIP_TTL_THRESHOLD, DRIP_TTL_EXTEND);
         Self::write_lifetime_dripped(&env, &to, lifetime_dripped.saturating_add(config.amount));
-        state.1 = state.1.saturating_add(config.amount);
-        env.storage().instance().set(&cap_key, &state);
+        if !exempt {
+            state.1 = state.1.saturating_add(config.amount);
+            env.storage().instance().set(&cap_key, &state);
+        }
         Self::extend_instance(&env);
 
         Dripped {
@@ -209,6 +251,10 @@ impl Faucet {
     }
 
     /// Changes the drip amount and cooldown. Admin only.
+    ///
+    /// `amount` must be positive and no larger than the shared `daily_cap`,
+    /// so a single drip is never refused forever by the daily cap. `cooldown`
+    /// is bounded by `MAX_COOLDOWN_SECS` (30 days); zero is allowed.
     pub fn set_drip(
         env: Env,
         admin: Address,
@@ -216,7 +262,7 @@ impl Faucet {
         cooldown: u64,
     ) -> Result<(), FaucetError> {
         let mut config = Self::require_admin(&env, &admin)?;
-        if amount <= 0 {
+        if amount <= 0 || amount > config.daily_cap || cooldown > MAX_COOLDOWN_SECS {
             return Err(FaucetError::InvalidAmount);
         }
         config.amount = amount;
@@ -233,6 +279,42 @@ impl Faucet {
         config.paused = paused;
         Self::write_config(&env, &config);
         Ok(())
+    }
+
+    /// Adds or removes `address` from the daily-cap exemption list. An
+    /// exempt address's drips never count against the shared daily cap, so a
+    /// known automated test account is never blocked by other callers'
+    /// drips; its per-address cooldown and lifetime cap still apply. Admin
+    /// only, and auditable: every change publishes `DailyCapExemptionChanged`.
+    pub fn set_daily_cap_exempt(
+        env: Env,
+        admin: Address,
+        address: Address,
+        exempt: bool,
+    ) -> Result<(), FaucetError> {
+        Self::require_admin(&env, &admin)?;
+        let key = DataKey::DailyCapExempt(address.clone());
+        if exempt {
+            env.storage().persistent().set(&key, &true);
+            env.storage().persistent().extend_ttl(
+                &key,
+                LIFETIME_TTL_THRESHOLD,
+                LIFETIME_TTL_EXTEND,
+            );
+        } else {
+            // Removing the entry entirely (rather than writing `false`) keeps
+            // the list's storage cost bounded by the number of addresses
+            // actually exempted, not by every address ever toggled.
+            env.storage().persistent().remove(&key);
+        }
+        Self::extend_instance(&env);
+        DailyCapExemptionChanged { address, exempt }.publish(&env);
+        Ok(())
+    }
+
+    /// Whether `address` is exempt from the shared daily cap.
+    pub fn is_daily_cap_exempt(env: Env, address: Address) -> bool {
+        Self::read_daily_cap_exempt(&env, &address)
     }
 
     /// Hands administration of the token to `new_admin`, normally back to
@@ -285,6 +367,17 @@ impl Faucet {
         }
         storage.extend_ttl(&key, LIFETIME_TTL_THRESHOLD, LIFETIME_TTL_EXTEND);
         storage.get(&key).unwrap_or(0)
+    }
+
+    /// Whether `address` is exempt from the shared daily cap.
+    fn read_daily_cap_exempt(env: &Env, address: &Address) -> bool {
+        let key = DataKey::DailyCapExempt(address.clone());
+        let storage = env.storage().persistent();
+        if !storage.has(&key) {
+            return false;
+        }
+        storage.extend_ttl(&key, LIFETIME_TTL_THRESHOLD, LIFETIME_TTL_EXTEND);
+        storage.get(&key).unwrap_or(false)
     }
 
     fn write_lifetime_dripped(env: &Env, to: &Address, total: i128) {

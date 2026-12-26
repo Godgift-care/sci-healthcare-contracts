@@ -53,6 +53,7 @@ pub struct MinterChanged {
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
+pub use sci_common_upgrade::Upgraded;
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,6 +73,8 @@ pub struct ReceiptMinted {
 /// Caps the response so a clinic with a long history cannot make a single
 /// read exceed the host's resource limits; callers page with `start`.
 pub const MAX_RECEIPTS_PAGE: u32 = 50;
+/// Maximum receipt ids one `bump` call may extend.
+pub const MAX_RECEIPTS_PER_BUMP: u32 = 50;
 
 /// Most receipts one `get_receipts` call may read.
 ///
@@ -135,6 +138,12 @@ pub enum DataKey {
     /// Running total of the amounts of a provider's receipts: the money side
     /// of the clinic's on-chain track record, read by `provider_stats`.
     ProviderTotal(Address),
+    /// Global number of receipts minted.
+    TotalCount,
+    /// Global total amount paid for settled care.
+    TotalAmount,
+    /// Contract storage layout version for upgrades.
+    StorageVersion,
 }
 
 #[contracterror]
@@ -149,14 +158,16 @@ pub enum ReceiptError {
     InvalidAmount = 6,
     NoPendingAdmin = 7,
     NoPendingMinter = 8,
-    /// A provider's receipt count or running total would have overflowed.
-    /// Wrapping either one would understate a clinic's track record, so the
-    /// mint is refused instead.
+    /// A global or provider receipt count or total would have overflowed.
+    /// Wrapping one would understate settled care, so the mint is refused.
     MathOverflow = 9,
     /// `fee + net` did not equal `amount`. A receipt whose split does not add
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
+    /// A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so
+    /// it cannot exceed the host's resource limits; split the ids and retry.
+    BatchTooLarge = 11,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -271,6 +282,23 @@ impl ReceiptBook {
             return Err(ReceiptError::ReceiptExists);
         }
 
+        let total_count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalCount)
+            .unwrap_or(0);
+        let next_total_count = total_count
+            .checked_add(1)
+            .ok_or(ReceiptError::MathOverflow)?;
+        let total_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalAmount)
+            .unwrap_or(0);
+        let next_total_amount = total_amount
+            .checked_add(amount)
+            .ok_or(ReceiptError::MathOverflow)?;
+
         let settled_at = env.ledger().timestamp();
         let receipt = Receipt {
             voucher_id,
@@ -327,6 +355,13 @@ impl ReceiptBook {
             .persistent()
             .set(&provider_total_key, &next_provider_total);
         common::extend_persistent(&env, &provider_total_key);
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalCount, &next_total_count);
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalAmount, &next_total_amount);
+        common::extend_instance(&env);
 
         ReceiptMinted {
             beneficiary_ref,
@@ -393,6 +428,28 @@ impl ReceiptBook {
         receipts
     }
 
+    /// Extends the storage lifetime of a batch of receipts without touching
+    /// their fields.
+    ///
+    /// Permissionless maintenance: anyone may pay the ledger cost to keep a
+    /// clinic's receipts alive, so a long-lived track record is never archived
+    /// for want of a signer. Unknown ids are skipped, exactly like
+    /// `get_receipts`. A batch larger than `MAX_RECEIPTS_PER_BUMP` is refused
+    /// with `BatchTooLarge` so one call cannot exceed the host's resource
+    /// limits; split the ids and call again.
+    pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for voucher_id in voucher_ids.iter() {
+            let key = DataKey::Receipt(voucher_id);
+            if env.storage().persistent().has(&key) {
+                common::extend_persistent(&env, &key);
+            }
+        }
+        Ok(())
+    }
+
     /// How many settled care episodes this beneficiary reference has.
     ///
     /// Extends the counter's TTL like every other persistent read: a patient
@@ -437,6 +494,25 @@ impl ReceiptBook {
         };
 
         (count, total)
+    }
+
+    /// Protocol-wide settled receipt count and total amount.
+    ///
+    /// Both values are maintained on every successful mint with checked
+    /// arithmetic. Reading them extends the contract instance TTL.
+    pub fn totals(env: Env) -> (u32, i128) {
+        common::extend_instance(&env);
+        let count = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalCount)
+            .unwrap_or(0);
+        let amount = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalAmount)
+            .unwrap_or(0);
+        (count, amount)
     }
 
     /// A clinic's receipts in mint order, newest last.
@@ -515,6 +591,41 @@ impl ReceiptBook {
             .instance()
             .get(&DataKey::Admin)
             .ok_or(ReceiptError::NotInitialized)
+    }
+
+    /// Storage layout version, or 0 if not yet set.
+    pub fn get_storage_version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::StorageVersion)
+            .unwrap_or(0)
+    }
+
+    /// Upgrades the contract's Wasm byte-code in place. Admin only.
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        new_wasm_hash: BytesN<32>,
+    ) -> Result<(), ReceiptError> {
+        Self::require_admin(&env, &admin)?;
+        #[allow(deprecated)]
+        env.deployer()
+            .update_current_contract_wasm(new_wasm_hash.clone());
+        common::extend_instance(&env);
+        Upgraded { new_wasm_hash }.publish(&env);
+        Ok(())
+    }
+
+    /// Migrates the contract storage layout after an upgrade. Admin only.
+    pub fn migrate(env: Env, admin: Address) -> Result<(), ReceiptError> {
+        Self::require_admin(&env, &admin)?;
+        let current_version = Self::get_storage_version(env.clone());
+        let new_version = current_version.saturating_add(1);
+        env.storage()
+            .instance()
+            .set(&DataKey::StorageVersion, &new_version);
+        common::extend_instance(&env);
+        Ok(())
     }
 
     /// Crate version this contract was built from, e.g. `"0.2.0"`.

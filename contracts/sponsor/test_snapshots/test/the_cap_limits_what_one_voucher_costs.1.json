@@ -272,10 +272,18 @@
                   "map": [
                     {
                       "key": {
+                        "symbol": "cap_per_provider"
+                      },
+                      "val": {
+                        "i128": "0"
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "cap_per_voucher"
                       },
                       "val": {
-                        "i128": "4000000"
+                        "i128": "3500000"
                       }
                     },
                     {
@@ -288,10 +296,26 @@
                     },
                     {
                       "key": {
+                        "symbol": "eligible_providers"
+                      },
+                      "val": {
+                        "vec": []
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "eligible_service_codes"
                       },
                       "val": {
                         "vec": []
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "ends_at"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     },
                     {
@@ -316,6 +340,14 @@
                       },
                       "val": {
                         "i128": "0"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "starts_at"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -894,6 +926,22 @@
                       "symbol": "verification_evidence"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_expires_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "verification_warned_for"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }
@@ -1255,7 +1303,7 @@
                       "symbol": "value"
                     },
                     "val": {
-                      "i128": "7000000"
+                      "i128": "6500000"
                     }
                   },
                   {
@@ -1330,6 +1378,19 @@
                   "void",
                   {
                     "u32": 0
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
                   }
                 ]
               }
@@ -1372,7 +1433,7 @@
                     "u32": 101
                   },
                   {
-                    "i128": "4000000"
+                    "i128": "3500000"
                   },
                   {
                     "u32": 0
@@ -1395,6 +1456,19 @@
                   "void",
                   {
                     "u32": 0
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  {
+                    "u32": 0
+                  },
+                  {
+                    "u32": 0
+                  },
+                  "void",
+                  {
+                    "i128": "0"
                   }
                 ]
               }
@@ -1471,6 +1545,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "max_amount"
+                            },
+                            "val": {
+                              "i128": "170141183460469231731687303715884105727"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "receipt_book"
                             },
                             "val": {
@@ -1517,7 +1599,39 @@
                         ]
                       },
                       "val": {
-                        "i128": "7000000"
+                        "i128": "6500000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "StatusTotals"
+                          },
+                          {
+                            "u32": 0
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "count"
+                            },
+                            "val": {
+                              "u32": 2
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "value"
+                            },
+                            "val": {
+                              "i128": "6500000"
+                            }
+                          }
+                        ]
                       }
                     }
                   ]
@@ -1602,7 +1716,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "4000000"
+                      "i128": "3500000"
                     }
                   },
                   {
@@ -1713,7 +1827,26 @@
                       "symbol": "committed"
                     },
                     "val": {
-                      "i128": "4000000"
+                      "i128": "3500000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "committed_per_provider"
+                    },
+                    "val": {
+                      "vec": [
+                        {
+                          "vec": [
+                            {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
+                            },
+                            {
+                              "i128": "3500000"
+                            }
+                          ]
+                        }
+                      ]
                     }
                   },
                   {
@@ -1737,7 +1870,7 @@
                                 "symbol": "amount"
                               },
                               "val": {
-                                "i128": "4000000"
+                                "i128": "3500000"
                               }
                             },
                             {
@@ -1769,10 +1902,18 @@
                       "map": [
                         {
                           "key": {
+                            "symbol": "cap_per_provider"
+                          },
+                          "val": {
+                            "i128": "0"
+                          }
+                        },
+                        {
+                          "key": {
                             "symbol": "cap_per_voucher"
                           },
                           "val": {
-                            "i128": "4000000"
+                            "i128": "3500000"
                           }
                         },
                         {
@@ -1785,10 +1926,26 @@
                         },
                         {
                           "key": {
+                            "symbol": "eligible_providers"
+                          },
+                          "val": {
+                            "vec": []
+                          }
+                        },
+                        {
+                          "key": {
                             "symbol": "eligible_service_codes"
                           },
                           "val": {
                             "vec": []
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "ends_at"
+                          },
+                          "val": {
+                            "u64": "0"
                           }
                         },
                         {
@@ -1813,6 +1970,14 @@
                           },
                           "val": {
                             "i128": "0"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "starts_at"
+                          },
+                          "val": {
+                            "u64": "0"
                           }
                         }
                       ]
@@ -1925,7 +2090,7 @@
                               "symbol": "committed"
                             },
                             "val": {
-                              "i128": "4000000"
+                              "i128": "3500000"
                             }
                           },
                           {
@@ -2093,7 +2258,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "7000000"
+                      "i128": "6500000"
                     }
                   },
                   {
@@ -2145,7 +2310,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "6000000"
+                      "i128": "6500000"
                     }
                   },
                   {
