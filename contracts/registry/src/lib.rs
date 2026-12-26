@@ -334,31 +334,25 @@ impl Registry {
 
     /// Moves a provider between lifecycle states. Admin or verifier.
     ///
-    /// Only the four informative transitions are accepted — `Pending →
-    /// Active`, `Pending → Suspended`, `Active → Suspended` and
-    /// `Suspended → Active`. Setting the same status again, or moving a
-    /// provider backwards to `Pending`, is refused with `InvalidTransition`
-    /// instead of emitting an event that misleads the indexer and anyone
-    /// auditing the registry's history. Entering `Retired` is likewise not
-    /// the admin's call: the provider's own owner leaves with `retire`.
+    /// Only the four informative transitions are accepted: `Pending →
+    /// Active`, `Pending → Suspended`, `Active → Suspended` and `Suspended
+    /// → Active`. Re-setting the same status, or moving back to `Pending`,
+    /// is refused with `InvalidTransition` rather than emitting a
+    /// misleading event. Entering `Retired` is the provider's own call,
+    /// through `retire`.
     ///
-    /// `reason_code` is the documented reason for the change (see
-    /// `docs/protocol/trust.md`); it is stored on the provider and emitted
-    /// with the status, so a suspended clinic knows why and a funder can
-    /// tell a fraud suspension from a paperwork one. Code `0` is reserved for
-    /// "no status change yet" (written by registration) and is refused with
-    /// `MissingReasonCode`, so every change — reinstating a suspended clinic
-    /// included — records a real reason. Only the stored admin, signing, can
-    /// call this; the check runs before anything else is read.
+    /// `reason_code` is the documented reason (see
+    /// `docs/protocol/trust.md`), stored and emitted with the status. Code
+    /// `0` means "no status change yet" and is refused with
+    /// `MissingReasonCode`. Only the stored admin, signing, may call this.
     ///
-    /// When a provider becomes `Active`, they are added to the per-country
-    /// index so `providers_in` can find them. When they become non-`Active`
-    /// (e.g. `Suspended`), they are removed from the index using swap-and-pop
-    /// so the index stays consistent and reads remain O(1) amortized.
+    /// Becoming `Active` adds the provider to the per-country index that
+    /// `providers_in` reads; becoming non-`Active` removes it by
+    /// swap-and-pop, keeping reads O(1) amortized.
     ///
-    /// A pending provider's deposit is returned on activation and forwarded to
-    /// the saved fee account on rejection (`Pending → Suspended`). If that
-    /// transfer fails, the status change reverts and the deposit remains held.
+    /// A pending provider's deposit is returned on activation and forwarded
+    /// to the fee account on rejection (`Pending → Suspended`); if that
+    /// transfer fails the status change reverts and the deposit stays held.
     pub fn set_provider_status(
         env: Env,
         caller: Address,

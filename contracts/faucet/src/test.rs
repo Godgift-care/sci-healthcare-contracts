@@ -219,6 +219,89 @@ fn zero_drip_is_rejected() {
 }
 
 #[test]
+fn drip_amount_is_bounded_by_the_shared_daily_cap() {
+    let f = setup();
+    // Exactly the daily cap is allowed: one drip can spend the whole day.
+    f.faucet.set_drip(&f.admin, &DAILY_CAP, &COOLDOWN);
+    assert_eq!(f.faucet.get_config().amount, DAILY_CAP);
+
+    let err = f
+        .faucet
+        .try_set_drip(&f.admin, &(DAILY_CAP + 1), &COOLDOWN)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, FaucetError::InvalidAmount);
+    assert_eq!(f.faucet.get_config().amount, DAILY_CAP);
+}
+
+#[test]
+fn cooldown_is_bounded() {
+    let f = setup();
+    // The configured maximum works and takes effect without redeploy.
+    f.faucet
+        .set_drip(&f.admin, &DRIP, &crate::MAX_COOLDOWN_SECS);
+    let user = Address::generate(&f.env);
+    f.faucet.drip(&user);
+    assert_eq!(
+        f.faucet.next_drip_at(&user),
+        START_TIME + crate::MAX_COOLDOWN_SECS
+    );
+    let err = f.faucet.try_drip(&user).err().unwrap().unwrap();
+    assert_eq!(err, FaucetError::CoolingDown);
+
+    // One second beyond the bound is refused and leaves the config intact.
+    let err = f
+        .faucet
+        .try_set_drip(&f.admin, &DRIP, &(crate::MAX_COOLDOWN_SECS + 1))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, FaucetError::InvalidAmount);
+    assert_eq!(f.faucet.get_config().cooldown, crate::MAX_COOLDOWN_SECS);
+}
+
+#[test]
+fn initialize_rejects_out_of_bounds_drip_settings() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let issuer = Address::generate(&env);
+    let admin = Address::generate(&env);
+    let asset = env.register_stellar_asset_contract_v2(issuer);
+    let token_addr = asset.address();
+    let faucet_addr = env.register(Faucet, ());
+    let faucet = FaucetClient::new(&env, &faucet_addr);
+
+    let too_large = faucet
+        .try_initialize(
+            &admin,
+            &token_addr,
+            &(DAILY_CAP + 1),
+            &COOLDOWN,
+            &DAILY_CAP,
+            &0i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(too_large, FaucetError::InvalidAmount);
+
+    let too_slow = faucet
+        .try_initialize(
+            &admin,
+            &token_addr,
+            &DRIP,
+            &(crate::MAX_COOLDOWN_SECS + 1),
+            &DAILY_CAP,
+            &0i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(too_slow, FaucetError::InvalidAmount);
+}
+
+#[test]
 fn token_admin_can_be_handed_back() {
     let f = setup();
     f.faucet.release_token_admin(&f.admin, &f.issuer);
@@ -522,6 +605,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_daily_cap_exempt",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "is_daily_cap_exempt",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "release_token_admin",
         auth: signer("`admin`", admin_addr),
     },
@@ -596,6 +687,12 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "set_paused" => {
             faucet.set_paused(&f.f.admin, &true);
+        }
+        "set_daily_cap_exempt" => {
+            faucet.set_daily_cap_exempt(&f.f.admin, &f.user, &true);
+        }
+        "is_daily_cap_exempt" => {
+            faucet.is_daily_cap_exempt(&f.user);
         }
         "release_token_admin" => {
             faucet.release_token_admin(&f.f.admin, &f.new_admin);
