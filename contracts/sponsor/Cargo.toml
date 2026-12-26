@@ -16,6 +16,7 @@ sci-common = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+sci-common = { workspace = true, features = ["testutils"] }
 sci-registry = { workspace = true }
 sci-receipt = { workspace = true }
 sci-voucher = { workspace = true }

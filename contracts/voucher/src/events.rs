@@ -6,7 +6,7 @@
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
 pub use sci_common_upgrade::Upgraded;
-use soroban_sdk::{contractevent, Address, BytesN};
+use soroban_sdk::{contractevent, Address, BytesN, String};
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,6 +30,9 @@ pub struct VoucherCreated {
     pub amount: i128,
     pub created_at: u64,
     pub expires_at: u64,
+    /// Appended: the funder's optional accounting tag
+    /// (`VoucherOptions.purpose_tag`), or `None` when not set.
+    pub purpose_tag: Option<String>,
 }
 
 #[contractevent]
@@ -155,6 +158,10 @@ pub struct VoucherSettled {
     /// Appended: the part of `fee` routed to the attester. The fee account
     /// received `fee - attester_share`, so `net + fee == amount`.
     pub attester_share: i128,
+    /// Appended: the same accounting tag the voucher was funded with
+    /// (`VoucherOptions.purpose_tag`), or `None` when not set. Echoed here
+    /// too so a settlement can be grouped without looking the voucher up.
+    pub purpose_tag: Option<String>,
 }
 
 #[contractevent]

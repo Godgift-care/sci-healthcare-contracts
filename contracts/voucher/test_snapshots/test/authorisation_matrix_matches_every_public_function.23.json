@@ -188,13 +188,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_escrow_cap_warn_bps",
+              "function_name": "set_max_escrow_per_provider",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "u32": 8000
+                  "i128": "30000000"
                 }
               ]
             }
@@ -980,12 +980,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "EscrowCapWarnBps"
+                            "symbol": "EscrowCap"
                           }
                         ]
                       },
                       "val": {
-                        "u32": 8000
+                        "i128": "30000000"
                       }
                     }
                   ]
@@ -1254,7 +1254,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "escrow_cap_warn_bps_changed"
+                "symbol": "escrow_cap_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1264,10 +1264,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "bps"
+                    "symbol": "max"
                   },
                   "val": {
-                    "u32": 8000
+                    "i128": "30000000"
                   }
                 }
               ]

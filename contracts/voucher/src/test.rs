@@ -11,7 +11,7 @@ use crate::{
     Exposure, StatusTotals, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions,
     VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
     DEFAULT_MAX_VOUCHER_AMOUNT, DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS,
-    MAX_DISPUTE_BOND_BPS, MAX_STATUSES_PER_CALL,
+    MAX_DISPUTE_BOND_BPS, MAX_PURPOSE_TAG_LEN, MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -642,6 +642,7 @@ fn redirect_moves_a_funded_voucher_and_emits_event() {
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_u32(&e, "service_code"), CONSULT);
     assert_eq!(field(&e, "previous_provider"), ScVal::from(&f.provider));
+    golden("voucher_redirected", &e);
 
     let voucher = f.voucher.get_voucher(&id);
     assert_eq!(voucher.provider, new_provider);
@@ -963,6 +964,7 @@ fn reassign_changes_the_beneficiary_ref_and_emits_event() {
         &["voucher_id", "old_ref", "new_ref"],
     );
     assert_eq!(field_u64(&e, "voucher_id"), id);
+    golden("voucher_reassigned", &e);
 
     let voucher = f.voucher.get_voucher(&id);
     assert_eq!(voucher.beneficiary_ref, fixed);
@@ -1284,6 +1286,7 @@ fn amount_reduced_event_snapshot() {
     assert_eq!(field_i128(&e, "previous_amount"), overpaid);
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(field_i128(&e, "refunded"), overpaid - CONSULT_PRICE);
+    golden("voucher_amount_reduced", &e);
 }
 
 // ----- happy path -----
@@ -1639,6 +1642,7 @@ fn release_claim_resets_voucher_to_funded_and_clears_claimed_at() {
     assert_name_and_topic(&e, "claim_released");
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_names(&e), ["voucher_id"]);
+    golden("claim_released", &e);
 
     let released = f.voucher.get_voucher(&id);
     assert_eq!(released.status, VoucherStatus::Funded);
@@ -1748,6 +1752,7 @@ fn released_voucher_with_presence_commitment_can_be_reclaimed_with_proof() {
         &VoucherOptions {
             presence_commitment: Some(commit(&f.env, &secret)),
             dispute_window: None,
+            purpose_tag: None,
         },
     );
     f.voucher.claim_with_proof(&f.provider, &id, &secret);
@@ -2878,6 +2883,17 @@ fn one_event(f: &Fixture) -> ContractEvent {
     list[0].clone()
 }
 
+/// Golden-checks `event`'s XDR against the committed fixture at
+/// `fixtures/event_xdr/<name>.hex`. Regenerate with
+/// `UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p sci-voucher`.
+fn golden(name: &str, event: &ContractEvent) {
+    sci_common::testutils::event_xdr_fixture::check_event_xdr(
+        env!("CARGO_MANIFEST_DIR"),
+        name,
+        event,
+    );
+}
+
 /// Topics of the event, as published (topic 0 is the event name).
 fn topics(e: &ContractEvent) -> &[ScVal] {
     match &e.body {
@@ -2945,6 +2961,28 @@ fn field_i128(e: &ContractEvent, name: &str) -> i128 {
     }
 }
 
+/// Asserts an `Option<String>` field against its expected value. A `None`
+/// option is omitted from the data map entirely, not present as `Void`:
+/// `#[contractevent]` only serialises the fields that are `Some`.
+fn assert_field_opt_string(e: &ContractEvent, name: &str, want: Option<&String>) {
+    let entries = data(e).unwrap_or_else(|| panic!("event data is not a map: {e:?}"));
+    let got = entries
+        .iter()
+        .find(|entry| symbol(&entry.key) == Some(name))
+        .map(|entry| entry.val.clone());
+    match want {
+        Some(s) => assert_eq!(
+            got,
+            Some(ScVal::from(s)),
+            "event field {name} did not match"
+        ),
+        None => assert_eq!(
+            got, None,
+            "event field {name} is present but was expected to be omitted"
+        ),
+    }
+}
+
 /// The declared fields present on the event, in the order the data map
 /// carries them (an XDR map is sorted by key, so this is stable).
 fn field_names(e: &ContractEvent) -> Vec<&str> {
@@ -2990,6 +3028,7 @@ fn claim_event_snapshot_carries_service_and_amount() {
         field_names(&e),
         ["amount", "claimed_at", "service_code", "voucher_id"],
     );
+    golden("voucher_claimed", &e);
 }
 
 #[test]
@@ -3017,6 +3056,7 @@ fn decline_event_snapshot_carries_reason_and_amount() {
     assert_eq!(field_u32(&e, "reason_code"), 7);
     assert_eq!(field_u32(&e, "service_code"), CONSULT);
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
+    golden("voucher_declined", &e);
 }
 
 #[test]
@@ -3053,6 +3093,7 @@ fn attest_event_snapshot_carries_service_and_amount() {
             "voucher_id",
         ],
     );
+    golden("voucher_attested", &e);
 }
 
 #[test]
@@ -3074,6 +3115,7 @@ fn dispute_event_snapshot_carries_service_and_amount() {
         field_names(&e),
         ["amount", "reason_code", "service_code", "voucher_id"],
     );
+    golden("voucher_disputed", &e);
 }
 
 #[test]
@@ -3090,6 +3132,7 @@ fn dispute_responded_event_snapshot_carries_response_code() {
     assert_eq!(field_u64(&e, "voucher_id"), id);
     assert_eq!(field_u32(&e, "response_code"), 2);
     assert_eq!(field_names(&e), ["response_code", "voucher_id"]);
+    golden("dispute_responded", &e);
 }
 
 #[test]
@@ -3130,6 +3173,9 @@ fn settle_event_snapshot_carries_service_and_amount() {
             "voucher_id",
         ],
     );
+    // `fund()` sets no purpose_tag: the field is omitted entirely.
+    assert_field_opt_string(&e, "purpose_tag", None);
+    golden("voucher_settled", &e);
 }
 
 #[test]
@@ -3147,6 +3193,7 @@ fn refund_event_snapshot_carries_service_and_amount() {
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(field_u32(&e, "service_code"), CONSULT);
     assert_eq!(field_names(&e), ["amount", "service_code", "voucher_id"],);
+    golden("voucher_refunded", &e);
 }
 
 // ----- authorisation matrix -----
@@ -3282,6 +3329,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "claim_with_proof",
+        auth: signer("`provider`", provider_addr),
+    },
+    AuthCase {
+        function: "release_claim",
         auth: signer("`provider`", provider_addr),
     },
     AuthCase {
@@ -3584,6 +3635,7 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &VoucherOptions {
                     presence_commitment: Some(commit(env, &secret)),
                     dispute_window: None,
+                    purpose_tag: None,
                 },
             );
             voucher.claim_with_proof(&f.f.provider, &id, &secret);
@@ -4201,6 +4253,7 @@ fn archived_options_are_restored_intact_and_extended_on_read() {
     let options = VoucherOptions {
         presence_commitment: Some(commit(&f.env, &secret)),
         dispute_window: Some(5 * 24 * 60 * 60),
+        purpose_tag: None,
     };
     let id = fund_with(&f, &options);
     let plain = fund(&f);
@@ -4560,6 +4613,7 @@ fn initialized_event_snapshot() {
 
     assert_layout(&e, "initialized", &[], &["admin"]);
     assert_eq!(field_address(&env, &e, "admin"), a);
+    golden("initialized", &e);
 }
 
 #[test]
@@ -4591,6 +4645,11 @@ fn voucher_created_event_snapshot() {
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(field_u64(&e, "created_at"), START_TIME);
     assert_eq!(field_u64(&e, "expires_at"), expires_at);
+    // `fund()` sets no purpose_tag: the field is omitted entirely, not
+    // present as `Void`. See `purpose_tag_is_echoed_in_voucher_created_and_settled`
+    // for a voucher that sets one.
+    assert_field_opt_string(&e, "purpose_tag", None);
+    golden("voucher_created", &e);
 }
 
 #[test]
@@ -4634,6 +4693,7 @@ fn dispute_resolved_event_snapshot() {
     assert_eq!(field_i128(&e, "to_provider"), 0);
     assert_eq!(field_i128(&e, "fee"), 0);
     assert_eq!(field_i128(&e, "to_funder"), CONSULT_PRICE);
+    golden("dispute_resolved_full_refund", &e);
 }
 
 #[test]
@@ -4683,6 +4743,7 @@ fn split_dispute_resolved_event_snapshot() {
         field_i128(&e, "to_provider") + field_i128(&e, "to_funder"),
         CONSULT_PRICE
     );
+    golden("dispute_resolved_split", &e);
 }
 
 #[test]
@@ -4700,6 +4761,7 @@ fn admin_proposed_event_snapshot() {
         &["pending_admin"],
     );
     assert_eq!(field_address(&f.env, &e, "pending_admin"), nominee);
+    golden("admin_proposed", &e);
 }
 
 #[test]
@@ -4716,6 +4778,7 @@ fn attestation_cap_changed_event_snapshot() {
         &["cap"],
     );
     assert_eq!(field_u32(&e, "cap"), 25);
+    golden("attestation_cap_changed", &e);
 }
 
 #[test]
@@ -4731,6 +4794,7 @@ fn admin_changed_event_snapshot() {
     // list gets undefined, so the layout is pinned here.
     assert_layout(&e, "admin_changed", &[], &["new_admin"]);
     assert_eq!(field_address(&f.env, &e, "new_admin"), nominee);
+    golden("admin_changed", &e);
 }
 
 // ----- voucher options: presence proof and per-voucher dispute window -----
@@ -4758,6 +4822,7 @@ fn committed(f: &Fixture, secret: &[u8]) -> u64 {
         &VoucherOptions {
             presence_commitment: Some(commit(&f.env, &secret)),
             dispute_window: None,
+            purpose_tag: None,
         },
     )
 }
@@ -4768,6 +4833,7 @@ fn windowed(f: &Fixture, window: u64) -> u64 {
         &VoucherOptions {
             presence_commitment: None,
             dispute_window: Some(window),
+            purpose_tag: None,
         },
     )
 }
@@ -4862,6 +4928,7 @@ fn options_are_readable_and_plain_vouchers_have_none() {
     let options = VoucherOptions {
         presence_commitment: Some(commit(&f.env, &secret)),
         dispute_window: Some(5 * 24 * 60 * 60),
+        purpose_tag: Some(String::from_str(&f.env, "program-a")),
     };
     let id = fund_with(&f, &options);
     assert_eq!(f.voucher.get_voucher_options(&id), options);
@@ -4870,6 +4937,87 @@ fn options_are_readable_and_plain_vouchers_have_none() {
         f.voucher.try_get_voucher_options(&99),
         Err(Ok(VoucherError::VoucherNotFound))
     );
+}
+
+#[test]
+fn purpose_tag_at_the_length_limit_is_accepted() {
+    let f = setup();
+    let tag = String::from_str(&f.env, &"x".repeat(MAX_PURPOSE_TAG_LEN as usize));
+    let options = VoucherOptions {
+        presence_commitment: None,
+        dispute_window: None,
+        purpose_tag: Some(tag.clone()),
+    };
+    let id = fund_with(&f, &options);
+    assert_eq!(f.voucher.get_voucher_options(&id).purpose_tag, Some(tag));
+}
+
+#[test]
+fn purpose_tag_above_the_length_limit_is_rejected() {
+    let f = setup();
+    let tag = String::from_str(&f.env, &"x".repeat(MAX_PURPOSE_TAG_LEN as usize + 1));
+    let options = VoucherOptions {
+        presence_commitment: None,
+        dispute_window: None,
+        purpose_tag: Some(tag),
+    };
+    assert_eq!(
+        f.voucher.try_create_voucher_with_options(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 30 * 24 * 60 * 60),
+            &options,
+        ),
+        Err(Ok(VoucherError::PurposeTagTooLong))
+    );
+    // Nothing was escrowed: a rejected tag must not move money.
+    assert_eq!(f.voucher.escrow_summary().0, 0);
+}
+
+#[test]
+fn purpose_tag_is_echoed_in_voucher_created_and_settled() {
+    let f = setup();
+    let tag = String::from_str(&f.env, "grant-2026-maternal-health");
+    let options = VoucherOptions {
+        presence_commitment: None,
+        dispute_window: None,
+        purpose_tag: Some(tag.clone()),
+    };
+    let id = fund_with(&f, &options);
+
+    let created = one_event(&f);
+    assert_field_opt_string(&created, "purpose_tag", Some(&tag));
+    golden("voucher_created_with_purpose_tag", &created);
+
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+
+    let settled = one_event(&f);
+    assert_name_and_topic(&settled, "voucher_settled");
+    assert_field_opt_string(&settled, "purpose_tag", Some(&tag));
+    golden("voucher_settled_with_purpose_tag", &settled);
+}
+
+#[test]
+fn a_voucher_without_a_purpose_tag_echoes_none() {
+    let f = setup();
+    let id = fund(&f);
+
+    let created = one_event(&f);
+    assert_field_opt_string(&created, "purpose_tag", None);
+
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+
+    let settled = one_event(&f);
+    assert_field_opt_string(&settled, "purpose_tag", None);
 }
 
 #[test]
@@ -4925,6 +5073,16 @@ fn presence_threshold_requires_a_commitment_above_it() {
         &55_000_000,
     );
     let threshold = 2 * CONSULT_PRICE;
+    // Raise the listed price to match, so funding near the threshold does
+    // not also trip the unrelated overpayment cap.
+    f.registry.schedule_service_price(
+        &f.provider,
+        &CONSULT,
+        &(threshold - 1),
+        &(START_TIME + MIN_PRICE_NOTICE_SECS),
+        &false,
+    );
+    advance(&f.env, MIN_PRICE_NOTICE_SECS);
     f.voucher.set_presence_threshold(&f.admin, &threshold);
     assert_eq!(f.voucher.get_presence_threshold(), threshold);
 
@@ -4967,6 +5125,7 @@ fn presence_threshold_requires_a_commitment_above_it() {
     let options = VoucherOptions {
         presence_commitment: Some(commit(&f.env, &secret)),
         dispute_window: None,
+        purpose_tag: None,
     };
     let id = f.voucher.create_voucher_with_options(
         &f.funder,
@@ -5013,6 +5172,7 @@ fn presence_threshold_changed_event_snapshot() {
         &["threshold"],
     );
     assert_eq!(field_i128(&e, "threshold"), 5 * CONSULT_PRICE);
+    golden("presence_threshold_changed", &e);
 }
 
 #[test]
@@ -5077,6 +5237,7 @@ fn dispute_window_outside_the_bounds_is_rejected() {
             &VoucherOptions {
                 presence_commitment: None,
                 dispute_window: Some(window),
+                purpose_tag: None,
             },
         )
     };
@@ -5148,6 +5309,7 @@ fn dispute_window_bounds_changed_event_snapshot() {
     );
     assert_eq!(field_u64(&e, "min"), 3600);
     assert_eq!(field_u64(&e, "max"), 86_400);
+    golden("dispute_window_bounds_changed", &e);
 }
 
 // ----- storage footprint -----
@@ -6133,6 +6295,7 @@ fn escrow_cap_changed_event_snapshot() {
     let e = one_event(&f);
     assert_layout(&e, "escrow_cap_changed", &[ScVal::from(&f.admin)], &["max"]);
     assert_eq!(field_i128(&e, "max"), 5 * CONSULT_PRICE);
+    golden("escrow_cap_changed", &e);
 }
 
 #[test]

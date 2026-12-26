@@ -15,3 +15,9 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+
+[features]
+# Exposes `event_xdr_fixture`, used by every contract's own test suite to
+# golden-check the XDR of its emitted events. Never enabled for the wasm
+# build; each contract turns it on only in `[dev-dependencies]`.
+testutils = ["soroban-sdk/testutils"]

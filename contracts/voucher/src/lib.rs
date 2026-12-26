@@ -127,6 +127,10 @@ pub const DEFAULT_DISPUTE_WINDOW_BOUNDS: (u64, u64) = (SECONDS_PER_DAY, 30 * SEC
 /// Most voucher ids `statuses` reads in one call. A wallet refreshing a large
 /// list pages through it, so one call cannot scan unbounded storage.
 pub const MAX_STATUSES_PER_CALL: u32 = 50;
+/// Longest `VoucherOptions.purpose_tag`, in bytes. Long enough for a program
+/// code or a short grant reference, short enough that it cannot be used to
+/// stash arbitrary data in an event.
+pub const MAX_PURPOSE_TAG_LEN: u32 = 64;
 /// Default intervals before expiry at which `check_voucher_expiry` warns:
 /// seven days and one day.
 pub const DEFAULT_EXPIRY_WARNING_INTERVALS: (u64, u64) = (7 * 24 * 60 * 60, 24 * 60 * 60);
@@ -1572,6 +1576,11 @@ impl VoucherEscrow {
                 return Err(VoucherError::InvalidDisputeWindow);
             }
         }
+        if let Some(tag) = &options.purpose_tag {
+            if tag.len() > MAX_PURPOSE_TAG_LEN {
+                return Err(VoucherError::PurposeTagTooLong);
+            }
+        }
         // Above the admin-set value, the patient's secret is mandatory: a
         // clinic cannot take a high-value voucher without the patient present.
         let presence_threshold = read_presence_threshold(env);
@@ -1674,6 +1683,7 @@ impl VoucherEscrow {
             co_funder_share: 0,
         };
         write_voucher(env, &mut voucher);
+        let purpose_tag = options.purpose_tag.clone();
         write_options(env, id, &options);
         move_status_totals(env, None, VoucherStatus::Funded, amount);
 
@@ -1686,6 +1696,7 @@ impl VoucherEscrow {
             amount,
             created_at: now,
             expires_at,
+            purpose_tag,
         }
         .publish(env);
         Ok(id)
@@ -1985,6 +1996,7 @@ impl VoucherEscrow {
             attester_share,
             service_code: voucher.service_code,
             amount: voucher.amount,
+            purpose_tag: read_options(env, voucher.id).purpose_tag,
         }
         .publish(env);
         Ok(())

@@ -223,6 +223,12 @@
                       "val": {
                         "bytes": "fad33a9d5b26b20b311d7cef30ca8cc31a3e59647022ab15d9f7958d42178e26"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "purpose_tag"
+                      },
+                      "val": "void"
                     }
                   ]
                 }
@@ -1005,6 +1011,12 @@
                     "val": {
                       "bytes": "fad33a9d5b26b20b311d7cef30ca8cc31a3e59647022ab15d9f7958d42178e26"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "purpose_tag"
+                    },
+                    "val": "void"
                   }
                 ]
               }

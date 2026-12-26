@@ -155,6 +155,7 @@ fn rules(env: &Env, match_bps: u32, cap: i128) -> Rules {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     }
 }
 
@@ -225,6 +226,7 @@ fn rules_are_stored_and_read_back() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     };
     f.desk.set_rules(&f.sponsor, &rules);
 
@@ -265,6 +267,13 @@ fn rules_outside_what_the_desk_accepts_are_rejected() {
 
     let mut bad = rules(&f.env, ONE_FOR_ONE, 1_000);
     bad.eligible_countries = vec![&f.env, String::from_str(&f.env, "NGA")];
+    assert_eq!(
+        f.desk.try_set_rules(&f.sponsor, &bad),
+        Err(Ok(SponsorError::InvalidRules))
+    );
+
+    let mut bad = rules(&f.env, ONE_FOR_ONE, 1_000);
+    bad.max_match_share_bps = MAX_MATCH_BPS + 1;
     assert_eq!(
         f.desk.try_set_rules(&f.sponsor, &bad),
         Err(Ok(SponsorError::InvalidRules))
@@ -356,6 +365,55 @@ fn the_ratio_decides_how_much_is_added() {
         CONSULT_PRICE * 6 / 5,
         "1.2 times the funded amount"
     );
+}
+
+#[test]
+fn max_match_share_bps_rejects_a_match_above_it() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // 1.2 to 1, the most the voucher contract accepts above the price, but
+    // capped at matching the voucher's own amount one-for-one: the match
+    // would be 3,600,000 and the cap only allows 3,000,000.
+    let mut rules = rules(&f.env, 12_000, CAP);
+    rules.max_match_share_bps = ONE_FOR_ONE;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &original),
+        Err(Ok(SponsorError::MatchExceedsShareCap))
+    );
+}
+
+#[test]
+fn max_match_share_bps_allows_a_match_at_or_under_it() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // The same 1.2x match, but the cap is now 150% of the voucher's own
+    // amount (4,500,000), well above the 3,600,000 match.
+    let mut rules = rules(&f.env, 12_000, CAP);
+    rules.max_match_share_bps = 15_000;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let original = fund(&f);
+    let matched = f.desk.match_voucher(&f.sponsor, &original);
+
+    let summary = f.voucher.voucher_summary(&matched).unwrap();
+    assert_eq!(summary.4, CONSULT_PRICE * 6 / 5);
+}
+
+#[test]
+fn max_match_share_bps_zero_means_no_percentage_cap() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // The default from `rules()`: no percentage cap, only the ratio and the
+    // absolute cap apply.
+    f.desk.set_rules(&f.sponsor, &rules(&f.env, 12_000, CAP));
+
+    let original = fund(&f);
+    let matched = f.desk.match_voucher(&f.sponsor, &original);
+    let summary = f.voucher.voucher_summary(&matched).unwrap();
+    assert_eq!(summary.4, CONSULT_PRICE * 6 / 5);
 }
 
 #[test]
@@ -751,6 +809,136 @@ fn a_withdrawal_of_nothing_is_refused() {
     );
 }
 
+// ----- reclaiming expired budget -----
+
+#[test]
+fn reclaim_without_a_configured_expiry_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // `rules()` leaves `ends_at` at its default, `0`.
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::NoExpiryConfigured))
+    );
+}
+
+#[test]
+fn reclaim_before_the_sponsors_own_rules_have_ever_been_set_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    // No `set_rules` call at all: `ends_at` reads as `0`, same as an
+    // explicit but unset campaign.
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::NoExpiryConfigured))
+    );
+}
+
+#[test]
+fn reclaim_before_the_expiry_is_refused() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::CampaignNotExpired))
+    );
+
+    // Still refused exactly at the expiry: it must have passed, not merely
+    // arrived.
+    advance(&f.env, DAY);
+    assert_eq!(
+        f.desk.try_reclaim_expired_budget(&f.sponsor),
+        Err(Ok(SponsorError::CampaignNotExpired))
+    );
+}
+
+#[test]
+fn reclaim_after_the_expiry_returns_all_unmatched_budget() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    advance(&f.env, DAY + 1);
+    let reclaimed = f.desk.reclaim_expired_budget(&f.sponsor);
+
+    assert_eq!(reclaimed, BUDGET);
+    assert_eq!(f.desk.available_budget(&f.sponsor), 0);
+    assert_eq!(f.token.balance(&f.sponsor), 1_000_000_000);
+}
+
+#[test]
+fn reclaim_leaves_an_already_matched_voucher_untouched() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    // Matched before the campaign expires.
+    let original = fund(&f);
+    let matched = f.desk.match_voucher(&f.sponsor, &original);
+
+    advance(&f.env, DAY + 1);
+    let reclaimed = f.desk.reclaim_expired_budget(&f.sponsor);
+
+    // Only the unmatched remainder came back; the match itself, and its
+    // escrow, are untouched.
+    assert_eq!(reclaimed, BUDGET - CONSULT_PRICE);
+    assert_eq!(f.desk.available_budget(&f.sponsor), 0);
+    let account = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(account.committed, CONSULT_PRICE);
+    let summary = f.voucher.voucher_summary(&matched).unwrap();
+    assert_eq!(
+        summary.4, CONSULT_PRICE,
+        "the matching voucher is unaffected"
+    );
+
+    // The clinic can still claim, be attested and settled normally.
+    f.voucher.claim(&f.provider, &matched);
+    f.voucher.attest(&f.attester, &matched);
+    advance(&f.env, 72 * 60 * 60 + 1);
+    f.voucher.settle(&matched);
+}
+
+#[test]
+fn reclaiming_twice_in_a_row_reclaims_nothing_the_second_time() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    advance(&f.env, DAY + 1);
+    f.desk.reclaim_expired_budget(&f.sponsor);
+    let second = f.desk.reclaim_expired_budget(&f.sponsor);
+
+    assert_eq!(second, 0, "there is nothing left to reclaim");
+    assert_eq!(f.token.balance(&f.sponsor), 1_000_000_000);
+}
+
+#[test]
+fn reclaim_needs_the_sponsors_signature() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+    advance(&f.env, DAY + 1);
+
+    f.env.mock_auths(&[]);
+    let err = f.desk.try_reclaim_expired_budget(&f.sponsor);
+    assert!(err.is_err(), "an unsigned reclaim must not go through");
+}
+
 // ----- refunds and settlement -----
 
 #[test]
@@ -1016,6 +1204,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`sponsor`", sponsor_addr),
     },
     AuthCase {
+        function: "reclaim_expired_budget",
+        auth: signer("`sponsor`", sponsor_addr),
+    },
+    AuthCase {
         function: "reconcile_sponsor",
         auth: Auth::Free("none (permissionless)"),
     },
@@ -1128,6 +1320,14 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "withdraw" => {
             desk.deposit(&f.f.sponsor, &BUDGET);
             desk.withdraw(&f.f.sponsor, &BUDGET);
+        }
+        "reclaim_expired_budget" => {
+            desk.deposit(&f.f.sponsor, &BUDGET);
+            let mut r = rules(env, ONE_FOR_ONE, CAP);
+            r.ends_at = f.f.env.ledger().timestamp() + 1;
+            desk.set_rules(&f.f.sponsor, &r);
+            advance(&f.f.env, 2);
+            desk.reclaim_expired_budget(&f.f.sponsor);
         }
         "reconcile_sponsor" => {
             desk.reconcile_sponsor(&f.f.sponsor);
@@ -1473,6 +1673,17 @@ fn desk_events(f: &Fixture) -> std::vec::Vec<ContractEvent> {
     events.events().to_vec()
 }
 
+/// Golden-checks `event`'s XDR against the committed fixture at
+/// `fixtures/event_xdr/<name>.hex`. Regenerate with
+/// `UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p sci-sponsor`.
+fn golden(name: &str, event: &ContractEvent) {
+    sci_common::testutils::event_xdr_fixture::check_event_xdr(
+        env!("CARGO_MANIFEST_DIR"),
+        name,
+        event,
+    );
+}
+
 #[test]
 fn initialized_event_snapshot() {
     let env = Env::default();
@@ -1488,6 +1699,7 @@ fn initialized_event_snapshot() {
 
     assert_layout(&e, "initialized", &[], &["admin"]);
     assert_eq!(field_address(&env, &e, "admin"), a);
+    golden("initialized", &e);
 }
 
 #[test]
@@ -1507,6 +1719,7 @@ fn budget_deposited_event_snapshot() {
     );
     assert_eq!(field_i128(&e, "amount"), BUDGET);
     assert_eq!(field_i128(&e, "available"), BUDGET);
+    golden("budget_deposited", &e);
 }
 
 #[test]
@@ -1530,12 +1743,15 @@ fn rules_set_event_snapshot() {
             "min_voucher_age_secs",
             "starts_at",
             "ends_at",
+            "max_match_share_bps",
         ],
     );
     assert_eq!(field_u32(&e, "match_bps"), ONE_FOR_ONE);
     assert_eq!(field_i128(&e, "cap_per_voucher"), CAP);
     assert_eq!(field_i128(&e, "min_voucher_amount"), 0);
     assert_eq!(field_u64(&e, "min_voucher_age_secs"), 0);
+    assert_eq!(field_u32(&e, "max_match_share_bps"), 0);
+    golden("rules_set", &e);
 }
 
 #[test]
@@ -1568,6 +1784,7 @@ fn match_created_event_snapshot() {
     assert_eq!(field_u32(&e, "service_code"), CONSULT);
     assert_eq!(field_i128(&e, "amount"), CONSULT_PRICE);
     assert_eq!(field_u64(&e, "matched_at"), START_TIME);
+    golden("match_created", &e);
 }
 
 #[test]
@@ -1598,6 +1815,7 @@ fn match_settled_and_refunded_event_snapshots() {
     );
     assert_eq!(field_u64(refunded, "matched_voucher_id"), matched);
     assert_eq!(field_i128(refunded, "amount"), CONSULT_PRICE);
+    golden("match_refunded", refunded);
 
     // A settled match publishes the other event.
     let f = setup();
@@ -1625,6 +1843,7 @@ fn match_settled_and_refunded_event_snapshots() {
     );
     assert_eq!(field_u64(settled, "matched_voucher_id"), matched);
     assert_eq!(field_i128(settled, "amount"), CONSULT_PRICE);
+    golden("match_settled", settled);
 }
 
 #[test]
@@ -1646,6 +1865,33 @@ fn budget_withdrawn_event_snapshot() {
     );
     assert_eq!(field_i128(withdrawn, "amount"), 1_000);
     assert_eq!(field_i128(withdrawn, "available"), BUDGET - 1_000);
+    golden("budget_withdrawn", withdrawn);
+}
+
+#[test]
+fn budget_reclaimed_event_snapshot() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.ends_at = START_TIME + DAY;
+    f.desk.set_rules(&f.sponsor, &rules);
+    advance(&f.env, DAY + 1);
+    f.desk.reclaim_expired_budget(&f.sponsor);
+
+    let list = desk_events(&f);
+    let reclaimed = list
+        .iter()
+        .find(|e| symbol(&topics(e)[0]) == Some("budget_reclaimed"))
+        .expect("the reclaim publishes an event");
+    assert_layout(
+        reclaimed,
+        "budget_reclaimed",
+        &[ScVal::from(&f.sponsor)],
+        &["amount", "available"],
+    );
+    assert_eq!(field_i128(reclaimed, "amount"), BUDGET);
+    assert_eq!(field_i128(reclaimed, "available"), 0);
+    golden("budget_reclaimed", reclaimed);
 }
 
 #[test]
@@ -1666,6 +1912,7 @@ fn admin_events_snapshot() {
         &["pending_admin"],
     );
     assert_eq!(field_address(&f.env, proposed, "pending_admin"), new_admin);
+    golden("admin_proposed", proposed);
 
     f.desk.accept_admin(&new_admin);
     let list = desk_events(&f);
@@ -1675,6 +1922,7 @@ fn admin_events_snapshot() {
         .expect("the handover publishes an event");
     assert_layout(changed, "admin_changed", &[], &["new_admin"]);
     assert_eq!(field_address(&f.env, changed, "new_admin"), new_admin);
+    golden("admin_changed", changed);
 }
 
 // ----- storage lifetime (TTL) -----
@@ -2321,6 +2569,7 @@ fn stored_type_fixtures_decode_against_current_code() {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     };
 
     check_stored_type(

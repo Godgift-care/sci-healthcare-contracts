@@ -23,6 +23,18 @@ mod admin;
 mod paging;
 mod ttl;
 
+// Golden-file XDR fixtures for emitted events (test support, every contract's
+// test suite). Lives in `test.rs` rather than here: the CI coverage job's
+// `--ignore-filename-regex '/(tests?/.*|src/test\.rs)$'` excludes that file,
+// and this is test infrastructure, not contract logic to hold to the
+// coverage bar.
+// Declared under the name `testutils` so it does not collide with this
+// crate's own `#[cfg(test)] mod test`, while keeping the `test.rs` file name
+// the coverage regex above excludes.
+#[cfg(feature = "testutils")]
+#[path = "test.rs"]
+pub mod testutils;
+
 pub use admin::{
     propose_admin, read_admin, read_pending_admin, require_admin, take_pending_admin, write_admin,
     AdminChanged, AdminProposed,

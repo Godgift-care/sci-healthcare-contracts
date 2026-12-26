@@ -110,6 +110,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
+| 56 | `PurposeTagTooLong` | `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`. | Shorten the tag, or leave it unset. |
 
 ## receipt
 
@@ -177,3 +178,6 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
 | 26 | `CapExceeded` | The sponsor has exceeded the per-provider cap set in its rules. | Wait for matches to settle, or raise `cap_per_provider`. |
 | 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
+| 28 | `MatchExceedsShareCap` | The match would exceed `max_match_share_bps` of the matched voucher's own amount. | Lower `max_match_share_bps`, raise it, or match a larger voucher. |
+| 29 | `NoExpiryConfigured` | `reclaim_expired_budget` was called but `rules.ends_at` is `0`. | Set a campaign end time with `set_rules` first. |
+| 30 | `CampaignNotExpired` | `reclaim_expired_budget` was called before `rules.ends_at`. | Wait until the configured end time, or call `withdraw` instead. |

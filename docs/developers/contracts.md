@@ -380,6 +380,7 @@ pub struct Config {
 pub struct VoucherOptions {                       // create_voucher_with_options
     pub presence_commitment: Option<BytesN<32>>,  // sha256 of the patient's secret
     pub dispute_window: Option<u64>,              // per-voucher window, within the bounds
+    pub purpose_tag: Option<String>,              // funder's accounting tag, <= MAX_PURPOSE_TAG_LEN bytes
 }
 
 pub struct Exposure {            // a clinic's open vouchers
@@ -388,7 +389,7 @@ pub struct Exposure {            // a clinic's open vouchers
 }
 ```
 
-`Voucher` is what every function takes and returns. In storage it is kept positionally — an XDR vec of its values, without the id, which is already in the key — rather than as a map carrying every field name; for an attested voucher that is 276 bytes instead of 552, exactly half, and rent is charged on entry size (`stored_voucher_is_smaller_than_the_named_layout` prints both). Appending `updated_ledger` added 8 bytes to the stored entry (268 → 276); a voucher written before the field existed still decodes and reports `updated_ledger = 0`, meaning the ledger is unknown. `VoucherOptions` lives in its own entry, written only for a voucher that sets one.
+`Voucher` is what every function takes and returns. In storage it is kept positionally — an XDR vec of its values, without the id, which is already in the key — rather than as a map carrying every field name; for an attested voucher that is 276 bytes instead of 552, exactly half, and rent is charged on entry size (`stored_voucher_is_smaller_than_the_named_layout` prints both). Appending `updated_ledger` added 8 bytes to the stored entry (268 → 276); a voucher written before the field existed still decodes and reports `updated_ledger = 0`, meaning the ledger is unknown. `VoucherOptions` lives in its own entry, written only for a voucher that sets one. `purpose_tag` is a funder-set accounting tag — a program code or grant reference — bounded to `MAX_PURPOSE_TAG_LEN` (64) bytes (`PurposeTagTooLong` otherwise) and echoed verbatim in `voucher_created` and `voucher_settled` so downstream accounting can group vouchers without an off-chain lookup. It carries no protocol meaning: the contract never reads it to make a decision.
 
 ### Functions
 
@@ -469,6 +470,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `reassign` | `funder` |
 | `claim` | `provider` |
 | `claim_with_proof` | `provider` |
+| `release_claim` | `provider` |
 | `decline` | `provider` |
 | `release_claim` | `provider` |
 | `attest` | `attester` |
@@ -531,7 +533,7 @@ rejects the voucher's own provider even if it holds that role.
 
 **`reduce_amount`** — caller is the funder of this voucher (`NotAuthorized`); status is `Funded` (`InvalidStatus`); `new_amount` > 0 (`InvalidAmount`) and strictly below the escrowed amount (`AmountNotReduced`); the service is still listed (`ServiceNotOffered`); and `new_amount` ≥ the price the registry lists **at call time** (`AmountBelowPrice`). The difference goes straight back to the funder and the escrow keeps the rest; no fee is taken on money that never became care, and the `open_escrow` total follows the difference down. The price at call time is the floor, not the price at funding time: a clinic that has raised its price cannot have a funded voucher reduced below that price, and a clinic that has lowered it frees the funder to reduce further. A voucher whose service has been delisted cannot be reduced at all — there is no floor to reduce towards — and is refunded at expiry instead. Once the clinic has claimed the voucher the amount is what the clinic expects to be paid, so the reduction is closed.
 
-**`create_voucher_with_options`** — everything `create_voucher` checks, plus: a `dispute_window`, when set, lies within `get_dispute_window_bounds()` (`InvalidDisputeWindow`). A voucher whose amount is above the presence threshold must set `presence_commitment` (`PresenceCommitmentRequired`). With both options unset and the threshold at 0 it is exactly `create_voucher`.
+**`create_voucher_with_options`** — everything `create_voucher` checks, plus: a `dispute_window`, when set, lies within `get_dispute_window_bounds()` (`InvalidDisputeWindow`). A voucher whose amount is above the presence threshold must set `presence_commitment` (`PresenceCommitmentRequired`). A `purpose_tag`, when set, is at most `MAX_PURPOSE_TAG_LEN` (64) bytes (`PurposeTagTooLong` otherwise); it carries no protocol meaning and is only ever echoed back in `voucher_created` and `voucher_settled` for downstream accounting. With every option unset and the threshold at 0 it is exactly `create_voucher`.
 
 **`claim`** — caller is the named provider; provider is still `Active` in the registry; status is `Funded`; not expired; the voucher has no presence commitment (`PresenceProofRequired`).
 
@@ -624,19 +626,20 @@ rejects the voucher's own provider even if it holds that role.
 | 52 | `ReceiptMintFailed` |
 | 53 | `InvalidDisputeBond` |
 | 54 | `InvalidExpiryWarningInterval` |
+| 56 | `PurposeTagTooLong` |
 
 ### Events
 
 | Event | Topics | Data |
 | --- | --- | --- |
 | `initialized` | — | `admin` |
-| `voucher_created` | `funder`, `provider`, `beneficiary_ref` | `voucher_id`, `service_code`, `amount`, `created_at`, `expires_at` |
+| `voucher_created` | `funder`, `provider`, `beneficiary_ref` | `voucher_id`, `service_code`, `amount`, `created_at`, `expires_at`, `purpose_tag` |
 | `voucher_claimed` | `provider` | `voucher_id`, `claimed_at`, `service_code`, `amount` |
 | `voucher_declined` | `provider` | `voucher_id`, `reason_code`, `service_code`, `amount` |
 | `voucher_attested` | `attester` | `voucher_id`, `attested_at`, `dispute_deadline`, `service_code`, `amount`, `remaining_today` |
 | `voucher_disputed` | `funder` | `voucher_id`, `reason_code`, `service_code`, `amount` |
 | `dispute_responded` | `provider` | `voucher_id`, `response_code` |
-| `voucher_settled` | `provider` | `voucher_id`, `net`, `fee`, `service_code`, `amount`, `attester_share` |
+| `voucher_settled` | `provider` | `voucher_id`, `net`, `fee`, `service_code`, `amount`, `attester_share`, `purpose_tag` |
 | `voucher_refunded` | `funder` | `voucher_id`, `amount`, `service_code` |
 | `voucher_amount_reduced` | `funder` | `voucher_id`, `service_code`, `previous_amount`, `amount`, `refunded` |
 | `voucher_redirected` | `funder`, `new_provider` | `voucher_id`, `previous_provider`, `service_code` |
@@ -891,6 +894,10 @@ open and refunded ones return to the budget.
 | `min_voucher_age_secs` | How long a voucher must have been funded before it qualifies (the anti-farming wait). |
 | `eligible_countries` | ISO 3166-1 alpha-2 codes the clinic must be registered in. Empty means any country. |
 | `eligible_service_codes` | Service codes that qualify. Empty means any service. |
+| `starts_at` | The campaign start time, in ledger seconds since the epoch. `0` means unbounded in the past. |
+| `ends_at` | The campaign end time, in ledger seconds since the epoch. `0` means unbounded in the future. |
+| `cap_per_provider` | The most the sponsor will commit, in total, to matches for one clinic. `0` means no cap. |
+| `max_match_share_bps` | The most a match may be, as a share of the *matched voucher's own amount*, in basis points. `10_000` caps the match at one-for-one with the voucher. `0` means no percentage cap. Exceeded matches are refused (`MatchExceedsShareCap`), not clamped. |
 
 **`match_voucher`** - caller is the sponsor. The desk is not paused; the
 sponsor has rules; the voucher exists, is `Funded`, is not expired and has not
@@ -898,14 +905,25 @@ been matched; the sponsor did not fund it and neither did the desk (no
 self-matching, no matching a match); it is old enough and large enough; the
 clinic's country (`registry.get_provider_country`) and the service code are
 eligible; the match (`amount * match_bps / 10_000`, capped at
-`cap_per_voucher`) is not zero and fits the available budget; and the sponsor
-has fewer than `MAX_OPEN_MATCHES` (20) open matches. The voucher contract then
+`cap_per_voucher`) is not zero, does not exceed `max_match_share_bps` of the
+voucher's own amount (when set), and fits the available budget; and the
+sponsor has fewer than `MAX_OPEN_MATCHES` (20) open matches. The voucher contract then
 creates the matching voucher and applies its own checks (clinic active,
 service listed and not paused, amount between the service price and 20% above
 it); a refusal comes back as `VoucherCallFailed`. So a match larger than 1.2
 times the service price, whatever the ratio, is refused. The voucher contract exposes
 `voucher_summary` for this check, declared over primitives so the two
 contracts share no types.
+
+**`reclaim_expired_budget`** - caller is the sponsor. `rules.ends_at` is set
+(not `0`, `NoExpiryConfigured`) and has passed (`CampaignNotExpired`
+otherwise). Reconciles the sponsor's books the same way `withdraw` does, then
+transfers out whatever is left unmatched (`available_of`) and publishes
+`budget_reclaimed`. Money already committed to an open or settled match is
+untouched, since `available_of` never counts it. It is `withdraw` narrowed to
+a single, auditable sweep for a finished campaign, with its own event so the
+indexer can tell the two apart; a sponsor can still call `withdraw` for the
+same money at any time, expiry or not.
 
 ### Authorisation matrix
 
@@ -918,6 +936,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_rules` | `sponsor` |
 | `match_voucher` | `sponsor` |
 | `withdraw` | `sponsor` |
+| `reclaim_expired_budget` | `sponsor` |
 | `reconcile_sponsor` | none (permissionless) |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
@@ -948,7 +967,11 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 10 | `AlreadyMatched` | 23 | `ServiceUnavailable` |
 | 11 | `SelfMatchNotAllowed` | 24 | `MatchTooSmall` |
 | 12 | `CountryNotEligible` | 25 | `MathOverflow` |
-| 13 | `ServiceNotEligible` | 26 | `NoPendingAdmin` |
+| 13 | `ServiceNotEligible` | 26 | `CapExceeded` |
+| | | 27 | `NoPendingAdmin` |
+| | | 28 | `MatchExceedsShareCap` |
+| | | 29 | `NoExpiryConfigured` |
+| | | 30 | `CampaignNotExpired` |
 
 ### Events
 
@@ -956,10 +979,11 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- | --- |
 | `initialized` | - | `admin` |
 | `budget_deposited` | `sponsor` | `amount`, `available` |
-| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at` |
+| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at`, `max_match_share_bps` |
 | `match_created` | `sponsor`, `original_voucher_id` | `matched_voucher_id`, `provider`, `service_code`, `amount`, `matched_at` |
 | `match_settled` | `sponsor` | `matched_voucher_id`, `amount` |
 | `match_refunded` | `sponsor` | `matched_voucher_id`, `amount` |
+| `budget_reclaimed` | `sponsor` | `amount`, `available` |
 | `budget_withdrawn` | `sponsor` | `amount`, `available` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
@@ -1107,6 +1131,37 @@ just stored-type-fixtures
 
 The same tests honour `UPDATE_STORAGE_COUNTS=1` and
 `UPDATE_STORED_TYPE_FIXTURES=1` when run directly with `cargo test`.
+
+### Event XDR golden files
+
+Every `#[contractevent]` the contracts publish — one topic naming it, the rest
+of its `#[topic]` fields, and its data map — is the shape the indexer in
+sci-healthcare-backend decodes. A field added, renamed, reordered or moved
+between the topic list and the data map changes that shape, often silently,
+since Rust alone does not fail a struct literal that merely gained a field with
+a sensible default.
+
+Each contract's own test suite golden-checks the exact XDR of a representative
+instance of every event it emits against a committed fixture under
+`contracts/<crate>/fixtures/event_xdr/<event>.hex`, via the shared
+`sci_common::test::event_xdr_fixture::check_event_xdr` helper, defined in
+`contracts/common/src/test.rs` so the coverage job's own exclusion of
+`src/test.rs` applies to it too (gated behind the `testutils` Cargo feature,
+enabled only in each contract's `[dev-dependencies]`, so it never reaches the
+wasm build). The test fails with
+a byte-level diff the moment an event's encoding changes, whether or not any
+other assertion in the same test would have caught it.
+
+Regenerate intentionally, after confirming the new shape is the one you meant,
+with:
+
+```bash
+just event-xdr-fixtures
+# or: ./scripts/refresh-event-xdr-fixtures.sh
+```
+
+The same tests honour `UPDATE_EVENT_XDR_FIXTURES=1` when run directly with
+`cargo test -p <crate>`.
 
 ---
 
