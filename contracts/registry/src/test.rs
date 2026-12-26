@@ -1687,6 +1687,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             verification_evidence: None,
             verification_expires_at: 0,
             verification_warned_for: 0,
+            cooldown_until: 0,
         },
     );
     check_stored_type(
