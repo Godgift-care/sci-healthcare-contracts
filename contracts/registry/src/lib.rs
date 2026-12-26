@@ -15,10 +15,12 @@
 //! No patient-identifying data is stored here, or anywhere else in this
 //! protocol. Services are coarse categories, never diagnoses.
 
+
 mod events;
 mod storage;
 mod types;
-
+pub mod command;
+pub mod query;
 #[cfg(test)]
 mod test;
 
@@ -39,8 +41,8 @@ pub use types::{
 };
 
 use storage::{
-    extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
-    read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
+    extend_instance, has_admin, has_provider, read_admin, read_attester,
+    read_capacity, read_expiry_warning_window, read_provider, read_service,
     read_verifier, remove_service as storage_remove_service, write_admin, write_attester,
     write_capacity, write_expiry_warning_window, write_provider, write_service, write_verifier,
 };
@@ -77,6 +79,137 @@ pub struct Registry;
 
 #[contractimpl]
 impl Registry {
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_provider_status(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        status: ProviderStatus,
+        reason_code: u32,
+    ) -> Result<(), RegistryError> {
+        command::Registry::set_provider_status(env, caller, provider_addr, status, reason_code)
+    }
+
+    pub fn set_verification_evidence(
+        env: Env,
+        admin: Address,
+        provider_addr: Address,
+        evidence_hash: BytesN<32>,
+    ) -> Result<(), RegistryError> {
+        command::Registry::set_verification_evidence(env, admin, provider_addr, evidence_hash)
+    }
+
+    pub fn set_verification_expiry(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        expires_at: u64,
+    ) -> Result<(), RegistryError> {
+        command::Registry::set_verification_expiry(env, caller, provider_addr, expires_at)
+    }
+
+    pub fn retire(env: Env, owner: Address, reason_code: u32) -> Result<(), RegistryError> {
+        command::Registry::retire(env, owner, reason_code)
+    }
+
+    pub fn upsert_service(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+        label: String,
+        price: i128,
+    ) -> Result<(), RegistryError> {
+        command::Registry::upsert_service(env, provider_addr, code, label, price)
+    }
+
+    pub fn remove_service(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+    ) -> Result<(), RegistryError> {
+        command::Registry::remove_service(env, provider_addr, code)
+    }
+
+    pub fn schedule_service_price(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+        price: i128,
+        effective_at: u64,
+        confirm_large_change: bool,
+    ) -> Result<(), RegistryError> {
+        command::Registry::schedule_service_price(env, provider_addr, code, price, effective_at, confirm_large_change)
+    }
+
+    pub fn set_service_available(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+        available: bool,
+    ) -> Result<(), RegistryError> {
+        command::Registry::set_service_available(env, provider_addr, code, available)
+    }
+
+    pub fn set_capacity(
+        env: Env,
+        provider_addr: Address,
+        max_outstanding: u32,
+    ) -> Result<(), RegistryError> {
+        command::Registry::set_capacity(env, provider_addr, max_outstanding)
+    }
+
+    pub fn add_attester(env: Env, admin: Address, attester: Address) -> Result<(), RegistryError> {
+        command::Registry::add_attester(env, admin, attester)
+    }
+
+    pub fn remove_attester(env: Env, admin: Address, attester: Address) -> Result<(), RegistryError> {
+        command::Registry::remove_attester(env, admin, attester)
+    }
+
+    pub fn add_verifier(env: Env, admin: Address, verifier: Address) -> Result<(), RegistryError> {
+        command::Registry::add_verifier(env, admin, verifier)
+    }
+
+    pub fn remove_verifier(env: Env, admin: Address, verifier: Address) -> Result<(), RegistryError> {
+        command::Registry::remove_verifier(env, admin, verifier)
+    }
+
+    pub fn set_voucher_contract(env: Env, admin: Address, voucher: Address) -> Result<(), RegistryError> {
+        command::Registry::set_voucher_contract(env, admin, voucher)
+    }
+
+    pub fn get_voucher_contract(env: Env) -> Option<Address> {
+        query::Registry::get_voucher_contract(env)
+    }
+
+    pub fn attester_stats(env: Env, attester: Address) -> AttesterStats {
+        query::Registry::attester_stats(env, attester)
+    }
+
+    pub fn get_service(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+    ) -> Result<ServiceItem, RegistryError> {
+        query::Registry::get_service(env, provider_addr, code)
+    }
+
+    pub fn get_capacity(env: Env, provider_addr: Address) -> u32 {
+        query::Registry::get_capacity(env, provider_addr)
+    }
+
+    pub fn is_attester(env: Env, addr: Address) -> bool {
+        query::Registry::is_attester(env, addr)
+    }
+
+    pub fn providers_in(env: Env, country: String, start: u32, limit: u32) -> Vec<Provider> {
+        query::Registry::providers_in(env, country, start, limit)
+    }
+
+    pub fn is_verifier(env: Env, addr: Address) -> bool {
+        query::Registry::is_verifier(env, addr)
+    }
+
     /// Sets the administrator. Callable exactly once.
     pub fn initialize(env: Env, admin: Address) -> Result<(), RegistryError> {
         if has_admin(&env) {
@@ -296,169 +429,11 @@ impl Registry {
         Ok(())
     }
 
-    /// Moves a provider between lifecycle states. Admin or verifier.
-    ///
-    /// Only the four informative transitions are accepted — `Pending →
-    /// Active`, `Pending → Suspended`, `Active → Suspended` and
-    /// `Suspended → Active`. Setting the same status again, or moving a
-    /// provider backwards to `Pending`, is refused with `InvalidTransition`
-    /// instead of emitting an event that misleads the indexer and anyone
-    /// auditing the registry's history. Entering `Retired` is likewise not
-    /// the admin's call: the provider's own owner leaves with `retire`.
-    ///
-    /// `reason_code` is the documented reason for the change (see
-    /// `docs/protocol/trust.md`); it is stored on the provider and emitted
-    /// with the status, so a suspended clinic knows why and a funder can
-    /// tell a fraud suspension from a paperwork one. Code `0` is reserved for
-    /// "no status change yet" (written by registration) and is refused with
-    /// `MissingReasonCode`, so every change — reinstating a suspended clinic
-    /// included — records a real reason. Only the stored admin, signing, can
-    /// call this; the check runs before anything else is read.
-    ///
-    /// When a provider becomes `Active`, they are added to the per-country
-    /// index so `providers_in` can find them. When they become non-`Active`
-    /// (e.g. `Suspended`), they are removed from the index using swap-and-pop
-    /// so the index stays consistent and reads remain O(1) amortized.
-    ///
-    /// A pending provider's deposit is returned on activation and forwarded to
-    /// the saved fee account on rejection (`Pending → Suspended`). If that
-    /// transfer fails, the status change reverts and the deposit remains held.
-    pub fn set_provider_status(
-        env: Env,
-        caller: Address,
-        provider_addr: Address,
-        status: ProviderStatus,
-        reason_code: u32,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin_or_verifier(&env, &caller)?;
-        if reason_code == 0 {
-            return Err(RegistryError::MissingReasonCode);
-        }
+    // delegated to command module
 
-        let mut provider = read_provider(&env, &provider_addr)?;
-        if !ProviderStatus::is_transition_allowed(provider.status, status) {
-            return Err(RegistryError::InvalidTransition);
-        }
-        let prev_status = provider.status;
-        if prev_status == ProviderStatus::Pending {
-            Self::release_registration_deposit(
-                &env,
-                &provider_addr,
-                status == ProviderStatus::Suspended,
-            )?;
-        }
-        provider.status = status;
-        provider.reason_code = reason_code;
-        write_provider(&env, &provider_addr, &provider);
-        extend_instance(&env);
+    // delegated to command module
 
-        // Update the per-country index when crossing the Active boundary.
-        if prev_status != status {
-            storage::decrement_status_count(&env, prev_status);
-            storage::increment_status_count(&env, status);
-            let country = &provider.country;
-            match (prev_status, status) {
-                // Provider just became active: add to country index.
-                (_, ProviderStatus::Active) => {
-                    let count = storage::read_country_count(&env, country);
-                    storage::write_country_at(&env, country, count, &provider_addr);
-                    storage::write_country_count(&env, country, &(count + 1));
-                }
-                // Provider just became non-active: remove from country index
-                // using swap-and-pop.
-                (ProviderStatus::Active, _) => {
-                    // Find the provider's index in the country list.
-                    let total = storage::read_country_count(&env, country);
-                    let mut idx = None;
-                    for i in 0..total {
-                        if let Some(addr) = storage::read_country_at(&env, country, i) {
-                            if addr == provider_addr {
-                                idx = Some(i);
-                                break;
-                            }
-                        }
-                    }
-                    if let Some(i) = idx {
-                        // Swap with the last element and pop.
-                        let last_idx = total.saturating_sub(1);
-                        if i != last_idx {
-                            if let Some(last_addr) =
-                                storage::read_country_at(&env, country, last_idx)
-                            {
-                                storage::write_country_at(&env, country, i, &last_addr);
-                            }
-                        }
-                        storage::write_country_count(&env, country, &(total - 1));
-                    }
-                }
-                // Reactivation (Pending -> Active or Suspended -> Active) is
-                // handled above; no double-add because we only act on the
-                // transition from non-Active to Active.
-                _ => {}
-            }
-        }
-
-        ProviderStatusChanged {
-            provider: provider_addr,
-            status,
-            reason_code,
-        }
-        .publish(&env);
-        Ok(())
-    }
-
-    /// Sets the verification evidence hash for a provider. Admin only.
-    ///
-    /// Records an on-chain hash of the verification bundle (licence,
-    /// inspection report) to make provider verification auditable.
-    pub fn set_verification_evidence(
-        env: Env,
-        admin: Address,
-        provider_addr: Address,
-        evidence_hash: BytesN<32>,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-
-        let mut provider = read_provider(&env, &provider_addr)?;
-        provider.verification_evidence = Some(evidence_hash.clone());
-        write_provider(&env, &provider_addr, &provider);
-        extend_instance(&env);
-
-        VerificationEvidenceSet {
-            provider: provider_addr,
-            evidence_hash,
-        }
-        .publish(&env);
-        Ok(())
-    }
-
-    /// Sets, or clears with `0`, when a provider's verification lapses.
-    /// Admin or verifier.
-    ///
-    /// Setting a new (non-zero) expiry starts a fresh warning cycle: a
-    /// warning already fired for a previous expiry does not carry over, so
-    /// a renewed provider gets warned again before the new date.
-    pub fn set_verification_expiry(
-        env: Env,
-        caller: Address,
-        provider_addr: Address,
-        expires_at: u64,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin_or_verifier(&env, &caller)?;
-
-        let mut provider = read_provider(&env, &provider_addr)?;
-        provider.verification_expires_at = expires_at;
-        provider.verification_warned_for = 0;
-        write_provider(&env, &provider_addr, &provider);
-        extend_instance(&env);
-
-        VerificationExpirySet {
-            provider: provider_addr,
-            expires_at,
-        }
-        .publish(&env);
-        Ok(())
-    }
+    // delegated to command module
 
     /// Sets the window before `verification_expires_at` in which
     /// `check_verification_expiry` warns. Admin only.
@@ -536,33 +511,7 @@ impl Registry {
     /// `set_provider_status` (see `docs/protocol/trust.md`). Withdrawing while
     /// pending returns any registration deposit; a failed transfer leaves the
     /// provider pending so the deposit can be released later.
-    pub fn retire(env: Env, owner: Address, reason_code: u32) -> Result<(), RegistryError> {
-        owner.require_auth();
-
-        let mut provider = read_provider(&env, &owner)?;
-        if provider.status == ProviderStatus::Retired {
-            return Err(RegistryError::InvalidTransition);
-        }
-        let prev_status = provider.status;
-        if prev_status == ProviderStatus::Pending {
-            Self::release_registration_deposit(&env, &owner, false)?;
-        }
-        provider.status = ProviderStatus::Retired;
-        provider.reason_code = reason_code;
-        write_provider(&env, &owner, &provider);
-        extend_instance(&env);
-
-        storage::decrement_status_count(&env, prev_status);
-        storage::increment_status_count(&env, ProviderStatus::Retired);
-
-        ProviderStatusChanged {
-            provider: owner,
-            status: ProviderStatus::Retired,
-            reason_code,
-        }
-        .publish(&env);
-        Ok(())
-    }
+    // delegated to command module
 
     /// Creates or updates a service the provider bills for.
     ///
@@ -574,70 +523,7 @@ impl Registry {
     /// `PriceIncreaseNeedsNotice`: use `schedule_service_price`, so a funder
     /// never sees one price and finds another minutes later. A price already
     /// scheduled is left in place.
-    pub fn upsert_service(
-        env: Env,
-        provider_addr: Address,
-        code: u32,
-        label: String,
-        price: i128,
-    ) -> Result<(), RegistryError> {
-        provider_addr.require_auth();
-
-        if price <= 0 {
-            return Err(RegistryError::InvalidPrice);
-        }
-        if label.is_empty() {
-            return Err(RegistryError::EmptyName);
-        }
-        if label.len() > MAX_LABEL_LEN {
-            return Err(RegistryError::ValueTooLong);
-        }
-
-        let provider = read_provider(&env, &provider_addr)?;
-        if provider.status != ProviderStatus::Active {
-            return Err(RegistryError::ProviderNotActive);
-        }
-
-        let item = match read_service(&env, &provider_addr, code) {
-            Ok(existing) => {
-                if price > existing.price {
-                    return Err(RegistryError::PriceIncreaseNeedsNotice);
-                }
-                // Re-pricing or relabelling a paused service must not quietly
-                // put it back on sale; only `set_service_available` does that.
-                ServiceItem {
-                    label: label.clone(),
-                    price,
-                    active: true,
-                    ..existing
-                }
-            }
-
-            Err(_) => {
-                Self::check_category(&env, code)?;
-                ServiceItem {
-                    code,
-                    label: label.clone(),
-                    price,
-                    active: true,
-                    available: true,
-                    pending_price: 0,
-                    effective_at: 0,
-                }
-            }
-        };
-        write_service(&env, &provider_addr, code, &item);
-        extend_instance(&env);
-
-        ServiceUpserted {
-            provider: provider_addr,
-            code,
-            label,
-            price,
-        }
-        .publish(&env);
-        Ok(())
-    }
+    // delegated to command module
 
     /// Schedules a new price for a listed service, effective at `effective_at`.
     ///
@@ -731,27 +617,7 @@ impl Registry {
     ///
     /// While paused, `voucher` refuses to fund the service. Vouchers already
     /// funded against it are unaffected and settle normally.
-    pub fn set_service_available(
-        env: Env,
-        provider_addr: Address,
-        code: u32,
-        available: bool,
-    ) -> Result<(), RegistryError> {
-        provider_addr.require_auth();
-
-        let mut item = read_service(&env, &provider_addr, code)?;
-        item.available = available;
-        write_service(&env, &provider_addr, code, &item);
-        extend_instance(&env);
-
-        ServiceAvailabilityChanged {
-            provider: provider_addr,
-            code,
-            available,
-        }
-        .publish(&env);
-        Ok(())
-    }
+    // delegated to command module
 
     /// Declares how many vouchers this clinic can have outstanding (funded but
     /// not yet settled or refunded) at once. `0` means unlimited, which is
@@ -956,205 +822,21 @@ impl Registry {
         Ok(())
     }
 
-    /// Revokes verifier rights. Admin only.
-    pub fn remove_verifier(
-        env: Env,
-        admin: Address,
-        verifier: Address,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        write_verifier(&env, &verifier, false);
-        extend_instance(&env);
-        VerifierRemoved { verifier }.publish(&env);
-        Ok(())
-    }
+    // delegated to command module
 
     /// Nominates a new admin. Takes effect only once they accept.
     ///
     /// Two steps so a typo in the new address cannot permanently strand
     /// provider verification. Proposing again replaces the earlier nominee.
-    pub fn propose_admin(
-        env: Env,
-        admin: Address,
-        new_admin: Address,
-    ) -> Result<(), RegistryError> {
-        Self::require_admin(&env, &admin)?;
-        common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
-        AdminProposed {
-            admin,
-            pending_admin: new_admin,
-        }
-        .publish(&env);
-        Ok(())
-    }
 
-    /// The nominated address accepts and becomes admin.
-    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), RegistryError> {
-        let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
-        write_admin(&env, &new_admin);
-        AdminChanged { new_admin }.publish(&env);
-        Ok(())
-    }
 
-    // ----- views -----
 
-    pub fn get_admin(env: Env) -> Result<Address, RegistryError> {
-        read_admin(&env)
-    }
 
-    pub fn get_pending_admin(env: Env) -> Option<Address> {
-        read_pending_admin(&env)
-    }
 
-    pub fn get_provider(env: Env, provider_addr: Address) -> Result<Provider, RegistryError> {
-        read_provider(&env, &provider_addr)
-    }
 
-    /// Providers in registration order, paged by `start` and `limit`.
-    ///
-    /// `start` is the index of the first provider to return; `limit` is capped
-    /// at `MAX_PROVIDERS_PAGE` so one read cannot exceed host limits. Page by
-    /// calling again with `start += returned.len()`. An empty registry or a
-    /// `start` beyond the end returns an empty list. No signature is required;
-    /// this is the on-chain discovery any app or auditor can use instead of
-    /// trusting an indexer.
-    pub fn list_providers(env: Env, start: u32, limit: u32) -> Vec<Provider> {
-        storage::list_providers(&env, start, limit)
-    }
 
-    /// Returns provider counts by lifecycle status: `(pending, active, suspended)`.
-    pub fn provider_counts(env: Env) -> (u32, u32, u32) {
-        (
-            storage::read_status_count(&env, ProviderStatus::Pending),
-            storage::read_status_count(&env, ProviderStatus::Active),
-            storage::read_status_count(&env, ProviderStatus::Suspended),
-        )
-    }
 
-    /// The check `voucher` relies on before escrowing any funds.
-    pub fn is_active_provider(env: Env, provider_addr: Address) -> bool {
-        match read_provider(&env, &provider_addr) {
-            Ok(p) => p.status == ProviderStatus::Active,
-            Err(_) => false,
-        }
-    }
 
-    /// The country a provider is registered in, as an ISO 3166-1 alpha-2
-    /// code. Empty when the provider is not registered.
-    ///
-    /// The check `sponsor` relies on before matching a voucher for a clinic
-    /// in one of its countries. Declared over primitives so the two
-    /// contracts share no types.
-    pub fn get_provider_country(env: Env, provider_addr: Address) -> String {
-        match read_provider(&env, &provider_addr) {
-            Ok(p) => p.country,
-            Err(_) => String::from_str(&env, ""),
-        }
-    }
-
-    pub fn get_service(
-        env: Env,
-        provider_addr: Address,
-        code: u32,
-    ) -> Result<ServiceItem, RegistryError> {
-        read_service(&env, &provider_addr, code)
-    }
-
-    /// Returns the subset of `codes` that this provider actively bills for.
-    ///
-    /// Batched so a client can price a whole catalog in one RPC round trip
-    /// instead of one call per service.
-    pub fn get_services(env: Env, provider_addr: Address, codes: Vec<u32>) -> Vec<ServiceItem> {
-        let mut out = Vec::new(&env);
-        for code in codes.iter() {
-            if let Ok(item) = read_service(&env, &provider_addr, code) {
-                if item.active {
-                    out.push_back(item);
-                }
-            }
-        }
-        out
-    }
-
-    /// Price for a provider's service, or 0 if absent or inactive.
-    ///
-    /// A scheduled price is returned from its `effective_at` onwards.
-    ///
-    /// A paused service still reports its price, so `voucher` can tell
-    /// "not offered" apart from "temporarily unavailable".
-    ///
-    /// Returns a primitive rather than a struct so the voucher contract can
-    /// validate pricing over a cross-contract interface without having to
-    /// redeclare this contract's types.
-    pub fn get_service_price(env: Env, provider_addr: Address, code: u32) -> i128 {
-        match read_service(&env, &provider_addr, code) {
-            Ok(item) if item.active => item.price,
-            _ => 0,
-        }
-    }
-
-    /// The scheduled price and when it takes effect, or `(0, 0)` if no
-    /// change is pending. Lets apps warn funders about an upcoming price.
-    pub fn get_upcoming_price(
-        env: Env,
-        provider_addr: Address,
-        code: u32,
-    ) -> Result<(i128, u64), RegistryError> {
-        let item = read_service(&env, &provider_addr, code)?;
-        Ok((item.pending_price, item.effective_at))
-    }
-
-    /// Whether the service is listed, active and not paused — the second
-    /// check `voucher` makes before escrowing, after the price.
-    pub fn is_service_available(env: Env, provider_addr: Address, code: u32) -> bool {
-        match read_service(&env, &provider_addr, code) {
-            Ok(item) => item.active && item.available,
-            Err(_) => false,
-        }
-    }
-
-    pub fn is_attester(env: Env, addr: Address) -> bool {
-        read_attester(&env, &addr)
-    }
-
-    /// An attester's track record: attestations made and disputes upheld
-    /// against them. All zero for an address with no record. Kept after the
-    /// attester is removed.
-    pub fn attester_stats(env: Env, attester: Address) -> AttesterStats {
-        storage::read_attester_stats(&env, &attester)
-    }
-
-    /// The voucher contract allowed to record attester outcomes, if set.
-    pub fn get_voucher_contract(env: Env) -> Option<Address> {
-        storage::read_voucher_contract(&env)
-    }
-
-    /// Attesters in addition order, paged by `start` and `limit`.
-    pub fn list_attesters(env: Env, start: u32, limit: u32) -> Vec<Address> {
-        storage::list_attesters(&env, start, limit)
-    }
-
-    /// Most vouchers the clinic accepts outstanding at once; `0` is
-    /// unlimited. `voucher` reads this before funding.
-    pub fn get_capacity(env: Env, provider_addr: Address) -> u32 {
-        read_capacity(&env, &provider_addr)
-    }
-
-    /// The subset of providers in a given country, paged by `start` and `limit`.
-    ///
-    /// Only `Active` providers are returned. `limit` is capped at
-    /// `MAX_PROVIDERS_PAGE` so one read cannot exceed host limits. Page by
-    /// calling again with `start += returned.len()`. An empty registry or a
-    /// `start` beyond the end returns an empty list. No signature is required;
-    /// this is the on-chain discovery any app or auditor can use instead of
-    /// trusting an indexer.
-    pub fn providers_in(env: Env, country: String, start: u32, limit: u32) -> Vec<Provider> {
-        list_providers_by_country(&env, &country, start, limit)
-    }
-
-    pub fn is_verifier(env: Env, addr: Address) -> bool {
-        read_verifier(&env, &addr)
-    }
 
     /// Storage layout version, or 0 if not yet set.
     pub fn get_storage_version(env: Env) -> u32 {
@@ -1162,6 +844,14 @@ impl Registry {
             .instance()
             .get(&DataKey::StorageVersion)
             .unwrap_or(0)
+    }
+
+    /// Crate version this contract was built from, e.g. `"0.2.0"`.
+    ///
+    /// Lets integrators and the indexer tell deployments apart without
+    /// comparing wasm hashes.
+    pub fn version(env: Env) -> String {
+        String::from_str(&env, env!("CARGO_PKG_VERSION"))
     }
 
     /// Upgrades the contract's Wasm byte-code in place. Admin only.
@@ -1189,14 +879,6 @@ impl Registry {
             .set(&DataKey::StorageVersion, &new_version);
         extend_instance(&env);
         Ok(())
-    }
-
-    /// Crate version this contract was built from, e.g. `"0.2.0"`.
-    ///
-    /// Lets integrators and the indexer tell deployments apart without
-    /// comparing wasm hashes.
-    pub fn version(env: Env) -> String {
-        String::from_str(&env, env!("CARGO_PKG_VERSION"))
     }
 
     // ----- internal -----
