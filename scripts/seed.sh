@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2086 # $N ("--network $NETWORK") is deliberately unquoted to split into two CLI args
 #
 # Seeds a deployed SCI Healthcare instance with a demo provider, service,
 # attester and one full voucher lifecycle. Safe to run against testnet only.
@@ -63,7 +64,7 @@ ENV_FILE="$ROOT/deployments/$NETWORK.env"
   exit 1
 }
 set -a
-# shellcheck source=/dev/null
+# shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
 
@@ -160,7 +161,7 @@ cat <<DONE
 Seeded. Voucher 1 is Attested and settles once the dispute window closes:
 
   stellar contract invoke --id $VOUCHER_CONTRACT_ID \\
-    --source-account "$ADMIN" "${N[@]}" -- settle --voucher_id 1
+    --source-account $ADMIN "${N[@]}" -- settle --voucher_id 1
 
 Beneficiary reference used: $BREF
 DONE

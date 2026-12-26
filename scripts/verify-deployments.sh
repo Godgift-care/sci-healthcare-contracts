@@ -75,7 +75,7 @@ ENV_FILE="$ROOT/deployments/$NETWORK.env"
   exit 1
 }
 set -a
-# shellcheck source=/dev/null
+# shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
 

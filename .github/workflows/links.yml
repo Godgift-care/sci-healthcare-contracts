@@ -3,6 +3,10 @@ name: Links
 # Checks hyperlinks in the documentation.
 #
 # Two passes, both powered by lychee:
+
+permissions:
+  contents: read
+  actions: read
 #
 #   relative — runs on every PR that touches a Markdown file and on every push
 #              to main.  Checks file-relative links only (--offline).  Broken

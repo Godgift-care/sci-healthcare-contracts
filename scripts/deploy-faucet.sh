@@ -71,7 +71,7 @@ LIFETIME_CAP="${LIFETIME_CAP:-0}"    # 0 = unlimited; otherwise per address, eve
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
 [ -f "$ENV_FILE" ] || die "No deployment found at $ENV_FILE. Run deploy.sh first."
 set -a
-# shellcheck source=/dev/null
+# shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
 

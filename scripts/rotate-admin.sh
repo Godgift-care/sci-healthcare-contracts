@@ -60,10 +60,10 @@ for arg in "$@"; do
     ;;
   esac
 done
-if [ -z "$NETWORK" ] || [ -z "$NEW_ID" ]; then
+[ -n "$NETWORK" ] && [ -n "$NEW_ID" ] || {
   printf 'usage: %s <network> <new-admin-identity> [--dry-run]\n' "$0" >&2
   exit 2
-fi
+}
 
 ADMIN="${ADMIN:-sci-admin}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -79,7 +79,7 @@ command -v stellar >/dev/null || die "the stellar CLI is required: https://githu
 command -v jq >/dev/null || die "jq is required"
 [ -f "$ENV_FILE" ] || die "no deployment at $ENV_FILE"
 set -a
-# shellcheck source=/dev/null
+# shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
 

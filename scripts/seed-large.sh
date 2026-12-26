@@ -43,10 +43,10 @@ case "$CLINICS$VOUCHERS" in *[!0-9]* | '')
   exit 2
   ;;
 esac
-if [ "$CLINICS" -lt 1 ] || [ "$CLINICS" -gt 99 ]; then
+[ "$CLINICS" -ge 1 ] && [ "$CLINICS" -le 99 ] || {
   printf 'error: clinics must be 1-99\n' >&2
   exit 2
-fi
+}
 [ "$VOUCHERS" -ge 0 ] || {
   printf 'error: vouchers must be 0 or more\n' >&2
   exit 2
@@ -70,7 +70,7 @@ ENV_FILE="$ROOT/deployments/$NETWORK.env"
   exit 1
 }
 set -a
-# shellcheck source=/dev/null
+# shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
 command -v jq >/dev/null || {

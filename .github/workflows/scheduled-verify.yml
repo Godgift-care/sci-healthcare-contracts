@@ -3,6 +3,10 @@ name: scheduled deployment verification
 # Daily read-only check that the testnet deployment is wired the way
 # deployments/testnet.env says. The stellar CLI calls are simulations
 # (--send=no), so no secret is needed for the check itself. The workflow only
+
+permissions:
+  contents: read
+  actions: read
 # needs GITHUB_TOKEN to open and close the tracking issue.
 #
 # A failing run opens exactly one issue (or leaves the existing one open).

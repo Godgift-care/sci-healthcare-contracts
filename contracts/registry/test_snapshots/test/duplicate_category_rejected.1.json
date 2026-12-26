@@ -75,7 +75,7 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "Category"
+                            "symbol": "Item"
                           },
                           {
                             "u32": 1

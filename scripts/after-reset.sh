@@ -154,7 +154,7 @@ fi
 
 if [ "$DRY_RUN" -eq 0 ] && [ -f "$ENV_FILE" ]; then
   set -a
-  # shellcheck source=/dev/null
+  # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
   say "Deployment complete — update these variables downstream"

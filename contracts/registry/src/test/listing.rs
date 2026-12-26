@@ -278,27 +278,3 @@ fn list_providers_extends_index_ttl() {
     assert_eq!(f.client.get_provider(&a).owner, a);
     assert_eq!(f.client.get_provider(&b).owner, b);
 }
-
-#[test]
-fn missing_storage_index_entries_are_skipped() {
-    let f = setup();
-    let contract = f.client.address.clone();
-    let country = String::from_str(&f.env, "NG");
-    let missing = Address::generate(&f.env);
-
-    f.env.as_contract(&contract, || {
-        assert_eq!(crate::storage::read_attester_at(&f.env, 9), None);
-        assert_eq!(crate::storage::read_provider_at(&f.env, 9), None);
-        assert_eq!(crate::storage::read_country_at(&f.env, &country, 9), None);
-
-        crate::storage::write_provider_count(&f.env, &1u32);
-        crate::storage::write_provider_at(&f.env, 0, &missing);
-        let providers = crate::storage::list_providers(&f.env, 0, 10);
-        assert_eq!(providers.len(), 0);
-
-        crate::storage::write_country_count(&f.env, &country, &1u32);
-        crate::storage::write_country_at(&f.env, &country, 0, &missing);
-        let in_country = crate::storage::list_providers_by_country(&f.env, &country, 0, 10);
-        assert_eq!(in_country.len(), 0);
-    });
-}

@@ -53,7 +53,7 @@ pub struct MinterChanged {
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -115,7 +115,11 @@ pub struct Receipt {
     /// event. On a receipt minted before the fee was recorded it is `amount`,
     /// the only amount that receipt knows. Always `net + fee == amount`.
     pub net: i128,
-    /// Optional external health record reference supplied by the funder.
+    /// Optional reference to an off-chain electronic health record identifier.
+    ///
+    /// Carries no patient health information: it is an opaque pointer supplied
+    /// by the funder so a receipt can be linked to an external record. `None`
+    /// when no external reference was supplied at funding time.
     pub external_ref: Option<String>,
     pub settled_at: u64,
 }
@@ -140,9 +144,9 @@ pub enum DataKey {
     /// Running total of the amounts of a provider's receipts: the money side
     /// of the clinic's on-chain track record, read by `provider_stats`.
     ProviderTotal(Address),
-    /// Running count of all receipts minted.
+    /// Global number of receipts minted.
     TotalCount,
-    /// Running total amount of all receipts minted.
+    /// Global total amount paid for settled care.
     TotalAmount,
     /// Contract storage layout version for upgrades.
     StorageVersion,
@@ -167,6 +171,8 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
+    /// A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so
+    /// it cannot exceed the host's resource limits; split the ids and retry.
     BatchTooLarge = 11,
 }
 
@@ -419,21 +425,6 @@ impl ReceiptBook {
     /// returns everything it can. At most `MAX_RECEIPTS_PER_CALL` ids are
     /// read; the rest are ignored, exactly like unknown ids. No signature is
     /// required, and every receipt read is TTL-extended like `get_receipt`.
-    /// Extends the TTL of a batch of receipts.
-    pub fn bump(env: Env, ids: Vec<u64>) -> Result<(), ReceiptError> {
-        if ids.len() > MAX_RECEIPTS_PER_CALL {
-            return Err(ReceiptError::BatchTooLarge);
-        }
-        for index in 0..ids.len() {
-            let voucher_id = ids.get_unchecked(index);
-            let key = DataKey::Receipt(voucher_id);
-            if env.storage().persistent().has(&key) {
-                common::extend_persistent(&env, &key);
-            }
-        }
-        Ok(())
-    }
-
     pub fn get_receipts(env: Env, ids: Vec<u64>) -> Vec<Receipt> {
         let mut receipts = Vec::new(&env);
         for index in 0..ids.len().min(MAX_RECEIPTS_PER_CALL) {
@@ -443,6 +434,28 @@ impl ReceiptBook {
             }
         }
         receipts
+    }
+
+    /// Extends the storage lifetime of a batch of receipts without touching
+    /// their fields.
+    ///
+    /// Permissionless maintenance: anyone may pay the ledger cost to keep a
+    /// clinic's receipts alive, so a long-lived track record is never archived
+    /// for want of a signer. Unknown ids are skipped, exactly like
+    /// `get_receipts`. A batch larger than `MAX_RECEIPTS_PER_BUMP` is refused
+    /// with `BatchTooLarge` so one call cannot exceed the host's resource
+    /// limits; split the ids and call again.
+    pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
+        if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
+            return Err(ReceiptError::BatchTooLarge);
+        }
+        for voucher_id in voucher_ids.iter() {
+            let key = DataKey::Receipt(voucher_id);
+            if env.storage().persistent().has(&key) {
+                common::extend_persistent(&env, &key);
+            }
+        }
+        Ok(())
     }
 
     /// How many settled care episodes this beneficiary reference has.
