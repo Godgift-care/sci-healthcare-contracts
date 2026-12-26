@@ -373,14 +373,26 @@ impl SponsorDesk {
             return Err(SponsorError::TooManyOpenMatches);
         }
 
-        // Enforce per-provider cap if set.
-        let current_committed = storage::committed_for_provider(&account, &provider);
-        if rules.cap_per_provider > 0 && current_committed + match_amount > rules.cap_per_provider {
-            return Err(SponsorError::CapExceeded);
+        if rules.cap_per_provider > 0 {
+            let mut committed = storage::committed_for_provider(&account, &provider);
+            let over_cap = match committed.checked_add(match_amount) {
+                Some(total) => total > rules.cap_per_provider,
+                None => true,
+            };
+            if over_cap {
+                Self::reconcile(&env, &config, &mut account, &mut totals)?;
+                committed = storage::committed_for_provider(&account, &provider);
+            }
+            let next = committed
+                .checked_add(match_amount)
+                .ok_or(SponsorError::MathOverflow)?;
+            if next > rules.cap_per_provider {
+                return Err(SponsorError::CapExceeded);
+            }
         }
         // Track the committed value per provider.
         // The total `account.committed` is increased by `record_movement` below.
-        storage::add_committed_for_provider(&mut account, &env, provider.clone(), match_amount);
+        storage::add_committed_for_provider(&mut account, &env, provider.clone(), match_amount)?;
 
         // The matching voucher, funded by this contract and escrowed by the
         // voucher contract.

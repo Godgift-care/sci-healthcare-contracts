@@ -776,8 +776,10 @@ fn a_refunded_match_gives_the_budget_back() {
 
     // The books are only up to date once they are reconciled.
     f.desk.reconcile_sponsor(&f.sponsor);
-    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET + CONSULT_PRICE);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET);
+    assert_eq!(f.desk.budget_summary(), (BUDGET, BUDGET));
     let account = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(account.committed, CONSULT_PRICE);
     assert_eq!(account.refunded, CONSULT_PRICE);
     assert!(account.open_matches.is_empty());
 }
@@ -802,6 +804,7 @@ fn a_settled_match_stays_spent() {
     f.desk.reconcile_sponsor(&f.sponsor);
     assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - CONSULT_PRICE);
     let account = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(account.committed, CONSULT_PRICE);
     assert_eq!(account.refunded, 0);
     assert!(account.open_matches.is_empty());
 }
@@ -2345,6 +2348,69 @@ fn a_match_over_the_per_clinic_cap_is_refused() {
     );
 }
 
+#[test]
+fn the_per_clinic_cap_counts_every_match() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &12_000_000);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.cap_per_provider = 10_000_000;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    for _ in 0..3 {
+        let original = fund(&f);
+        f.desk.match_voucher(&f.sponsor, &original);
+    }
+    let account = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(
+        account.committed_per_provider.get(0),
+        Some((f.provider.clone(), 3 * CONSULT_PRICE))
+    );
+
+    let fourth = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &fourth),
+        Err(Ok(SponsorError::CapExceeded))
+    );
+}
+
+#[test]
+fn a_refunded_match_frees_the_per_clinic_cap() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let mut rules = rules(&f.env, ONE_FOR_ONE, CAP);
+    rules.cap_per_provider = CONSULT_PRICE + CONSULT_PRICE / 2;
+    f.desk.set_rules(&f.sponsor, &rules);
+
+    let first = fund(&f);
+    let second = f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &(START_TIME + 90 * DAY),
+    );
+    let matched = f.desk.match_voucher(&f.sponsor, &first);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &second),
+        Err(Ok(SponsorError::CapExceeded))
+    );
+
+    advance(&f.env, 31 * DAY);
+    f.voucher.refund(&matched);
+
+    let second_match = f.desk.match_voucher(&f.sponsor, &second);
+    assert!(f.voucher.voucher_summary(&second_match).is_some());
+    let account = f.desk.get_sponsor(&f.sponsor);
+    assert_eq!(
+        account.committed_per_provider.get(0),
+        Some((f.provider.clone(), CONSULT_PRICE))
+    );
+    assert_eq!(account.committed, 2 * CONSULT_PRICE);
+    assert_eq!(account.refunded, CONSULT_PRICE);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - CONSULT_PRICE);
+}
+
 // ----- geographic targeting (#440) -----
 //
 // A sponsor can narrow its country filter to ISO 3166-2 subdivisions, stored
@@ -2650,8 +2716,10 @@ fn a_missed_epoch_is_caught_up_later() {
         .desk
         .create_commitment(&f.sponsor, &1_000, &START_TIME, &(START_TIME + 4 * DAY));
 
-    // Three days pass without anyone calling: three epochs are now due.
-    advance(&f.env, 3 * DAY);
+    // Three days pass without anyone calling. Epoch 0 began at `START_TIME`,
+    // epochs 1 and 2 began after one and two days, and epoch 3 begins only at
+    // exactly three days, so three epochs are due one second before that.
+    advance(&f.env, 3 * DAY - 1);
     assert_eq!(f.desk.process_commitment(&id), 3);
     assert_eq!(f.desk.reserved_budget(&f.sponsor), 1_000);
     let ledger = f.desk.commitment_ledger(&f.sponsor, &0, &10);
@@ -2701,13 +2769,17 @@ fn cancelling_returns_the_unreleased_reserve() {
 
     // One epoch released, three still reserved.
     assert_eq!(f.desk.process_commitment(&id), 1);
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 3_000);
     f.desk.cancel_commitment(&f.sponsor, &id);
 
     let commitment = f.desk.get_commitment(&id).unwrap();
     assert!(commitment.cancelled);
     assert_eq!(commitment.reserved, 0);
     assert_eq!(f.desk.reserved_budget(&f.sponsor), 0);
-    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET - 1_000);
+    // Cancelling returns the 3,000 still reserved. The 1,000 released for the
+    // first epoch had already become available; it is not refunded a second
+    // time, so the full budget is available again.
+    assert_eq!(f.desk.available_budget(&f.sponsor), BUDGET);
 
     // A cancelled commitment never pays out again.
     advance(&f.env, 2 * DAY);
@@ -2868,7 +2940,7 @@ fn processing_is_capped_at_one_page_of_epochs_per_call() {
     set_daily_epochs(&f);
     f.desk
         .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
-    let epochs = MAX_EPOCHS_PER_PROCESS + 2;
+    let epochs = 2 * MAX_EPOCHS_PER_PROCESS + 2;
     let id = f.desk.create_commitment(
         &f.sponsor,
         &1,
@@ -2877,7 +2949,7 @@ fn processing_is_capped_at_one_page_of_epochs_per_call() {
     );
 
     advance(&f.env, epochs as u64 * DAY);
-    // One call releases at most MAX_EPOCHS_PER_PROCESS; the next finishes it.
+    // One call releases at most MAX_EPOCHS_PER_PROCESS; two more pages finish it.
     assert_eq!(f.desk.process_commitment(&id), 12);
     assert_eq!(f.desk.process_commitment(&id), 12);
     assert_eq!(f.desk.process_commitment(&id), 2);
@@ -2897,11 +2969,13 @@ fn the_leaderboard_ranks_by_matched_amount() {
     let second = Address::generate(&f.env);
     token::StellarAssetClient::new(&f.env, &f.token_addr).mint(&second, &1_000_000_000);
 
-    // The second sponsor caps its match at half the price, so its matched
-    // amount is genuinely smaller.
-    for (sponsor, cap) in [(&f.sponsor, CONSULT_PRICE), (&second, CONSULT_PRICE / 2)] {
+    // The first sponsor adds 20% on top of the price and the second matches
+    // one-for-one. Both amounts are valid vouchers (at least the service
+    // price, at most 20% above it), yet the first sponsor's matched total is
+    // genuinely larger.
+    for (sponsor, bps) in [(&f.sponsor, 12_000u32), (&second, ONE_FOR_ONE)] {
         f.desk.deposit(sponsor, &BUDGET);
-        f.desk.set_rules(sponsor, &rules(&f.env, ONE_FOR_ONE, cap));
+        f.desk.set_rules(sponsor, &rules(&f.env, bps, CAP));
     }
 
     let first = fund_at(&f, &f.provider, beneficiary(&f.env, 1));
