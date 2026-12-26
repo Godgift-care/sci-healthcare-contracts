@@ -6937,6 +6937,38 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "StatusTotals"
+                          },
+                          {
+                            "u32": 0
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "count"
+                            },
+                            "val": {
+                              "u32": 41
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "value"
+                            },
+                            "val": {
+                              "i128": "123000000"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "UpgradeAuthority"
                           }
                         ]

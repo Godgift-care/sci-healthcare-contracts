@@ -945,7 +945,7 @@ fn region_at_the_cap_is_accepted() {
 }
 
 #[test]
-fn stranger_cannot_set_anothers_region() {
+fn stranger_cannot_set_another_providers_region() {
     let f = setup();
     let provider = Address::generate(&f.env);
     activate(&f, &provider);
