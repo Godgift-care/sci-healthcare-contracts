@@ -58,7 +58,8 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
+    DisputeWindowBoundsChanged, EscrowCapChanged, FeeBoundsChanged, FeeBpsChanged, Initialized,
+    PresenceThresholdChanged,
     VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
     VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
     VoucherRefunded, VoucherSettled,
@@ -73,11 +74,13 @@ use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     migrate_legacy_vouchers, peek_next_id, read_attestation_cap, read_attestations, read_config,
     read_dispute_bond, read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap,
-    read_expiry_warned, read_expiry_warning_intervals, read_exposure, read_open_escrow,
+    read_expiry_warned, read_expiry_warning_intervals, read_exposure, read_fee_bounds,
+    read_open_escrow,
     read_options, read_pending_max_amount, read_presence_threshold, read_voucher,
     read_voucher_without_extend, remove_dispute_bond, write_attestation_cap, write_attestations,
     write_config, write_dispute_bond, write_dispute_bond_bps, write_dispute_window_bounds,
     write_escrow_cap, write_expiry_warned, write_expiry_warning_intervals, write_exposure,
+    write_fee_bounds,
     write_options, write_pending_max_amount, write_presence_threshold, write_voucher,
 };
 
@@ -156,6 +159,13 @@ impl VoucherEscrow {
         }
         if fee_bps > MAX_FEE_BPS {
             return Err(VoucherError::InvalidFee);
+        }
+        // Before `set_fee_bounds` narrows it, the band is the protocol-wide
+        // ceiling, so the check above already covers this; checking the stored
+        // band too keeps `initialize` and `set_fee_bps` on the exact same rule.
+        let (min_fee_bps, max_fee_bps) = read_fee_bounds(&env);
+        if fee_bps < min_fee_bps || fee_bps > max_fee_bps {
+            return Err(VoucherError::FeeOutOfBounds);
         }
         // The attester's share is carved out of the protocol fee, so it can
         // never be larger than the fee itself.
@@ -1213,6 +1223,59 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Sets the band `set_fee_bps` must keep the protocol fee inside.
+    ///
+    /// `min` must be no more than `max`, and `max` no more than
+    /// `MAX_FEE_BPS` (`FeeOutOfBounds` otherwise): the band can only narrow
+    /// the protocol-wide ceiling, never widen it. Does not itself change the
+    /// current fee, even if it now falls outside the new band; the next
+    /// `set_fee_bps` must bring it back inside.
+    pub fn set_fee_bounds(env: Env, admin: Address, min: u32, max: u32) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if min > max || max > MAX_FEE_BPS {
+            return Err(VoucherError::FeeOutOfBounds);
+        }
+
+        write_fee_bounds(&env, (min, max));
+        extend_instance(&env);
+        FeeBoundsChanged {
+            admin,
+            min_fee_bps: min,
+            max_fee_bps: max,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Changes the protocol fee, in basis points.
+    ///
+    /// Rejected with `FeeOutOfBounds` unless `fee_bps` lies inside the current
+    /// band from `get_fee_bounds` (or the protocol-wide `MAX_FEE_BPS` ceiling
+    /// if the band was never narrowed), and with `InvalidAttesterShare` if it
+    /// would fall below the configured `attester_share_bps` — the attester's
+    /// share is carved out of the fee, so it can never exceed it. Affects
+    /// settlements from this point on; a voucher already funded settles with
+    /// the fee in force when it settles.
+    pub fn set_fee_bps(env: Env, admin: Address, fee_bps: u32) -> Result<(), VoucherError> {
+        let mut config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        let (min, max) = read_fee_bounds(&env);
+        if fee_bps < min || fee_bps > max {
+            return Err(VoucherError::FeeOutOfBounds);
+        }
+        if config.attester_share_bps > fee_bps {
+            return Err(VoucherError::InvalidAttesterShare);
+        }
+
+        config.fee_bps = fee_bps;
+        write_config(&env, &config);
+        extend_instance(&env);
+        FeeBpsChanged { admin, fee_bps }.publish(&env);
+        Ok(())
+    }
+
     /// Schedules a new maximum voucher amount at least 24 hours in advance.
     ///
     /// Replacing a pending change restarts the notice period. The active cap
@@ -1283,6 +1346,12 @@ impl VoucherEscrow {
     /// means the protocol imposes no requirement.
     pub fn get_presence_threshold(env: Env) -> i128 {
         read_presence_threshold(&env)
+    }
+
+    /// The band the protocol fee must lie in: `(0, MAX_FEE_BPS)` until
+    /// narrowed with `set_fee_bounds`.
+    pub fn get_fee_bounds(env: Env) -> (u32, u32) {
+        read_fee_bounds(&env)
     }
 
     /// Bond a funder posts to dispute, in basis points of the voucher amount;

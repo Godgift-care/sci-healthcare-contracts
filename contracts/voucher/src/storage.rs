@@ -615,6 +615,18 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
         .set(&DataKey::PresenceThreshold, &threshold);
 }
 
+/// The band `fee_bps` must lie in; `(0, MAX_FEE_BPS)` when never narrowed.
+pub(crate) fn read_fee_bounds(env: &Env) -> (u32, u32) {
+    env.storage()
+        .instance()
+        .get(&DataKey::FeeBounds)
+        .unwrap_or((0, crate::MAX_FEE_BPS))
+}
+
+pub(crate) fn write_fee_bounds(env: &Env, bounds: (u32, u32)) {
+    env.storage().instance().set(&DataKey::FeeBounds, &bounds);
+}
+
 /// The intervals before expiry at which `check_voucher_expiry` warns. Absent
 /// means the default seven-day and one-day intervals.
 pub(crate) fn read_expiry_warning_intervals(env: &Env) -> Vec<u64> {

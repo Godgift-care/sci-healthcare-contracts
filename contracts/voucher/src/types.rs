@@ -172,6 +172,9 @@ pub enum DataKey {
     /// Intervals already warned for a voucher. Written only after a warning
     /// fires, so an un-warned voucher pays for no extra entry.
     ExpiryWarned(u64),
+    /// The band `set_fee_bps` must keep the protocol fee inside. Unset means
+    /// `(0, MAX_FEE_BPS)`: the protocol-wide ceiling, never narrowed.
+    FeeBounds,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -290,6 +293,9 @@ pub enum VoucherError {
     InvalidDisputeBond = 53,
     /// An expiry warning interval was zero.
     InvalidExpiryWarningInterval = 54,
+    /// A fee change fell outside the band `set_fee_bounds` allows, or the
+    /// band itself was invalid (`min > max`, or `max > MAX_FEE_BPS`).
+    FeeOutOfBounds = 55,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
