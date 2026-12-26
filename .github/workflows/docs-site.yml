@@ -3,9 +3,6 @@ name: Docs site
 # Publishes the documentation site with one copy per release, so someone
 # integrating the deployed release reads about the functions that release
 # has, not the ones on main.
-
-permissions:
-  contents: read
 #
 #   https://<owner>.github.io/<repo>/          docs/ on main
 #   https://<owner>.github.io/<repo>/v0.2.0/   docs/ as tagged in v0.2.0
