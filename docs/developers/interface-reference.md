@@ -2455,6 +2455,7 @@ Topics: `voucher_created`
 | `amount` | data | `i128` | — |
 | `created_at` | data | `u64` | — |
 | `expires_at` | data | `u64` | — |
+| `purpose_tag` | data | `Option<{"value_type":"string"}>` | Appended: the funder's optional accounting tag (`VoucherOptions.purpose_tag`), or `None` when not set. |
 
 #### `voucher_declined`
 
@@ -2559,6 +2560,7 @@ Topics: `voucher_settled`
 | `service_code` | data | `u32` | Appended, after the original fields: the gross amount escrowed, beside the `net` and `fee` that were paid out. |
 | `amount` | data | `i128` | — |
 | `attester_share` | data | `i128` | Appended: the part of `fee` routed to the attester. The fee account received `fee - attester_share`, so `net + fee == amount`. |
+| `purpose_tag` | data | `Option<{"value_type":"string"}>` | Appended: the same accounting tag the voucher was funded with (`VoucherOptions.purpose_tag`), or `None` when not set. Echoed here too so a settlement can be grouped without looking the voucher up. |
 
 ### Errors
 
@@ -2618,6 +2620,7 @@ Topics: `voucher_settled`
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS`. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
+| 56 | `PurposeTagTooLong` | `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`. |
 
 ### Types
 
@@ -2936,6 +2939,7 @@ Struct.
 | --- | --- | --- |
 | `dispute_window` | `Option<{"value_type":"u64"}>` | Seconds the funder has to dispute after attestation, in place of the protocol-wide `Config.dispute_window`. Must lie within the dispute window bounds. |
 | `presence_commitment` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | SHA-256 of a secret the funder gives the patient. When set, the clinic can only claim with `claim_with_proof`, revealing the secret, which shows it had the patient in front of it. |
+| `purpose_tag` | `Option<{"value_type":"string"}>` | A funder-set accounting tag, echoed back in `voucher_created` and `voucher_settled` so downstream accounting can group vouchers by program or purpose without an off-chain lookup. Bounded to `MAX_PURPOSE_TAG_LEN` bytes (`PurposeTagTooLong` otherwise). Carries no protocol meaning: the contract never reads it to make a decision. |
 
 #### `VoucherStatus`
 
@@ -3654,7 +3658,7 @@ Union.
 
 ## sponsor
 
-18 functions, 2 error enums, 9 events, 16 custom types.
+19 functions, 2 error enums, 10 events, 16 custom types.
 
 ### Functions
 
@@ -3822,6 +3826,34 @@ Union.
 | `admin` | `Address` | — |
 | `new_admin` | `Address` | — |
 
+#### `reclaim_expired_budget`
+
+`reclaim_expired_budget(sponsor: Address) -> Result<i128, SponsorError>`
+
+> Lets a sponsor pull back whatever of its budget is still unmatched
+> once its configured campaign expiry (`rules.ends_at`) has passed.
+>
+> This is `withdraw` narrowed to a single, auditable sweep for a
+> finished campaign: it always reclaims everything currently unmatched
+> (the books are brought up to date first, exactly as `withdraw`
+> does) and publishes a dedicated `budget_reclaimed` event so the
+> indexer can tell a campaign wind-down from an ordinary withdrawal.
+> Money already committed to an open or settled match is untouched \xe2\x80\x94
+> `available_of` never counts it, so a match made before the expiry
+> keeps its escrow regardless of what happens to the rest of the
+> sponsor's budget.
+>
+> Errors:
+>
+> - `NoExpiryConfigured` \xe2\x80\x94 the sponsor has not set `rules.ends_at`
+> (it reads `0`, the default for a sponsor with no rules or with
+> rules that never set an end).
+> - `CampaignNotExpired` \xe2\x80\x94 `ends_at` has not passed yet.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
 #### `reconcile_sponsor`
 
 `reconcile_sponsor(sponsor: Address) -> Result<(), SponsorError>`
@@ -3931,6 +3963,18 @@ Topics: `budget_deposited`
 | `amount` | data | `i128` | What was deposited. |
 | `available` | data | `i128` | The sponsor's unused budget after the deposit. |
 
+#### `budget_reclaimed`
+
+Struct `BudgetReclaimed`; data format `map`.
+
+Topics: `budget_reclaimed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `amount` | data | `i128` | What was reclaimed. Only ever the sponsor's unmatched budget; money committed to an open or settled match is never included. |
+| `available` | data | `i128` | The sponsor's unused budget after the reclaim. Always zero: the call reclaims everything unmatched at once. |
+
 #### `budget_withdrawn`
 
 Struct `BudgetWithdrawn`; data format `map`.
@@ -4008,6 +4052,7 @@ Topics: `rules_set`
 | `min_voucher_age_secs` | data | `u64` | How long a voucher must have been funded before it qualifies. |
 | `starts_at` | data | `u64` | The campaign start time, in ledger seconds since the epoch. |
 | `ends_at` | data | `u64` | The campaign end time, in ledger seconds since the epoch. |
+| `max_match_share_bps` | data | `u32` | The most a match may be, as a share of the matched voucher's own amount, in basis points. `0` means no percentage cap. |
 
 ### Errors
 
@@ -4042,6 +4087,9 @@ Topics: `rules_set`
 | 25 | `MathOverflow` | A counter would have to exceed the largest amount the token can represent. |
 | 26 | `CapExceeded` | The sponsor has exceeded the per-provider cap set in rules. |
 | 27 | `NoPendingAdmin` | There is no admin nomination waiting to be accepted. |
+| 28 | `MatchExceedsShareCap` | The match would exceed `max_match_share_bps` of the matched voucher's own amount. |
+| 29 | `NoExpiryConfigured` | `reclaim_expired_budget` was called but the sponsor has not set `rules.ends_at` (it is `0`), so there is no configured expiry to reclaim against. |
+| 30 | `CampaignNotExpired` | `reclaim_expired_budget` was called before `rules.ends_at`. |
 
 #### `VoucherError`
 
@@ -4180,6 +4228,7 @@ Struct.
 | `eligible_service_codes` | `Vec<u32>` | The service codes that qualify. Empty means any service qualifies. |
 | `ends_at` | `u64` | The campaign end time, in ledger seconds since the epoch. `0` means unbounded in the future; matches after this time are rejected. |
 | `match_bps` | `u32` | The match as a share of the matched voucher's amount, in basis points. `10_000` is one-for-one: the sponsor adds as much as the funder put in. `20_000` is two-for-one. |
+| `max_match_share_bps` | `u32` | The most a match may be, as a share of the *matched voucher's own amount*, in basis points. `10_000` means the match can never exceed the voucher's own amount, so the original funder always keeps at least half the total funding (skin in the game). `0` means no percentage cap: only `match_bps` and `cap_per_voucher` apply. This is distinct from `cap_per_voucher`, which is a fixed amount: a percentage cap scales with each voucher, a fixed cap does not. Exceeding it is refused with `MatchExceedsShareCap`, not clamped. |
 | `min_voucher_age_secs` | `u64` | How long a voucher must have been funded before it qualifies, in seconds. Zero means a voucher can be matched as soon as it exists. This is the anti-farming wait: a voucher that appeared a second ago and is about to be claimed by the clinic that funded it cannot be matched in the same breath. |
 | `min_voucher_amount` | `i128` | The least a voucher may be worth to qualify. Zero means no minimum. |
 | `starts_at` | `u64` | The campaign start time, in ledger seconds since the epoch. `0` means unbounded in the past; matches before this time are rejected. |
