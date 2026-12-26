@@ -33,27 +33,20 @@ receive vouchers until an admin moves it to <code>Active</code>.</p>
     status: &amp;'i <a class="enum" href="enum.ProviderStatus.html" title="enum sci_registry::ProviderStatus">ProviderStatus</a>,
     reason_code: &amp;'i <a class="primitive" href="https://doc.rust-lang.org/1.96.0/std/primitive.u32.html">u32</a>,
 ) -&gt; (&amp;'i Address, &amp;'i Address, &amp;'i <a class="enum" href="enum.ProviderStatus.html" title="enum sci_registry::ProviderStatus">ProviderStatus</a>, &amp;'i <a class="primitive" href="https://doc.rust-lang.org/1.96.0/std/primitive.u32.html">u32</a>)</h4></section></summary><div class="docblock"><p>Moves a provider between lifecycle states. Admin or verifier.</p>
-<p>Only the four informative transitions are accepted — <code>Pending → Active</code>, <code>Pending → Suspended</code>, <code>Active → Suspended</code> and
-<code>Suspended → Active</code>. Setting the same status again, or moving a
-provider backwards to <code>Pending</code>, is refused with <code>InvalidTransition</code>
-instead of emitting an event that misleads the indexer and anyone
-auditing the registry’s history. Entering <code>Retired</code> is likewise not
-the admin’s call: the provider’s own owner leaves with <code>retire</code>.</p>
-<p><code>reason_code</code> is the documented reason for the change (see
-<code>docs/protocol/trust.md</code>); it is stored on the provider and emitted
-with the status, so a suspended clinic knows why and a funder can
-tell a fraud suspension from a paperwork one. Code <code>0</code> is reserved for
-“no status change yet” (written by registration) and is refused with
-<code>MissingReasonCode</code>, so every change — reinstating a suspended clinic
-included — records a real reason. Only the stored admin, signing, can
-call this; the check runs before anything else is read.</p>
-<p>When a provider becomes <code>Active</code>, they are added to the per-country
-index so <code>providers_in</code> can find them. When they become non-<code>Active</code>
-(e.g. <code>Suspended</code>), they are removed from the index using swap-and-pop
-so the index stays consistent and reads remain O(1) amortized.</p>
-<p>A pending provider’s deposit is returned on activation and forwarded to
-the saved fee account on rejection (<code>Pending → Suspended</code>). If that
-transfer fails, the status change reverts and the deposit remains held.</p>
+<p>Only the four informative transitions are accepted: <code>Pending → Active</code>, <code>Pending → Suspended</code>, <code>Active → Suspended</code> and <code>Suspended → Active</code>. Re-setting the same status, or moving back to <code>Pending</code>,
+is refused with <code>InvalidTransition</code> rather than emitting a
+misleading event. Entering <code>Retired</code> is the provider’s own call,
+through <code>retire</code>.</p>
+<p><code>reason_code</code> is the documented reason (see
+<code>docs/protocol/trust.md</code>), stored and emitted with the status. Code
+<code>0</code> means “no status change yet” and is refused with
+<code>MissingReasonCode</code>. Only the stored admin, signing, may call this.</p>
+<p>Becoming <code>Active</code> adds the provider to the per-country index that
+<code>providers_in</code> reads; becoming non-<code>Active</code> removes it by
+swap-and-pop, keeping reads O(1) amortized.</p>
+<p>A pending provider’s deposit is returned on activation and forwarded
+to the fee account on rejection (<code>Pending → Suspended</code>); if that
+transfer fails the status change reverts and the deposit stays held.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.set_verification_evidence" class="method"><a class="src rightside" href="../src/sci_registry/lib.rs.html#78">Source</a><h4 class="code-header">pub fn <a href="#method.set_verification_evidence" class="fn">set_verification_evidence</a>&lt;'i&gt;(
     admin: &amp;'i Address,
     provider_addr: &amp;'i Address,

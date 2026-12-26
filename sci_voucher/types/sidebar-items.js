@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["OUTCOME_NO_SHOW","OUTCOME_REFERRED","OUTCOME_TREATED","OUTCOME_UNSPECIFIED"],"enum":["DataKey","VoucherError","VoucherStatus"],"fn":["is_valid_outcome_code"],"struct":["Config","Exposure","Voucher","VoucherOptions"]};
+window.SIDEBAR_ITEMS = {"constant":["OUTCOME_NO_SHOW","OUTCOME_REFERRED","OUTCOME_TREATED","OUTCOME_UNSPECIFIED"],"enum":["DataKey","VoucherError","VoucherStatus"],"fn":["is_valid_outcome_code"],"struct":["Config","Exposure","StatusTotals","Voucher","VoucherOptions"]};
