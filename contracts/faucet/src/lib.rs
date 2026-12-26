@@ -38,6 +38,12 @@ const LIFETIME_TTL_EXTEND: u32 = 90 * DAY_IN_LEDGERS;
 /// Seconds in a UTC day: buckets the shared daily-cap counter.
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
+/// Longest per-address cooldown an admin may configure: 30 days.
+///
+/// Bounds the runtime setting so a typo can never lock every address out of
+/// the testnet faucet for longer than a demo period.
+pub const MAX_COOLDOWN_SECS: u64 = 30 * SECONDS_PER_DAY;
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaucetConfig {
@@ -153,7 +159,12 @@ impl Faucet {
         // if env.ledger().network_id() == "Public Global Stellar Network ; September 2015" {
         //     return Err(FaucetError::AlreadyInitialized);
         // }
-        if amount <= 0 || daily_cap <= 0 || lifetime_cap < 0 {
+        if amount <= 0
+            || daily_cap <= 0
+            || lifetime_cap < 0
+            || amount > daily_cap
+            || cooldown > MAX_COOLDOWN_SECS
+        {
             return Err(FaucetError::InvalidAmount);
         }
         Self::write_config(
@@ -240,6 +251,10 @@ impl Faucet {
     }
 
     /// Changes the drip amount and cooldown. Admin only.
+    ///
+    /// `amount` must be positive and no larger than the shared `daily_cap`,
+    /// so a single drip is never refused forever by the daily cap. `cooldown`
+    /// is bounded by `MAX_COOLDOWN_SECS` (30 days); zero is allowed.
     pub fn set_drip(
         env: Env,
         admin: Address,
@@ -247,7 +262,7 @@ impl Faucet {
         cooldown: u64,
     ) -> Result<(), FaucetError> {
         let mut config = Self::require_admin(&env, &admin)?;
-        if amount <= 0 {
+        if amount <= 0 || amount > config.daily_cap || cooldown > MAX_COOLDOWN_SECS {
             return Err(FaucetError::InvalidAmount);
         }
         config.amount = amount;

@@ -68,6 +68,22 @@ COOLDOWN="${COOLDOWN:-86400}"        # once a day per address
 DAILY_CAP="${DAILY_CAP:-2500000000}" # 250 USDC per day across all addresses
 LIFETIME_CAP="${LIFETIME_CAP:-0}"    # 0 = unlimited; otherwise per address, ever
 
+is_uint() {
+  case "$1" in
+  '' | *[!0-9]*) return 1 ;;
+  *) return 0 ;;
+  esac
+}
+
+for value in "$DRIP" "$COOLDOWN" "$DAILY_CAP" "$LIFETIME_CAP"; do
+  is_uint "$value" || die "faucet settings must be non-negative integers (got '$value')"
+done
+[ "$DRIP" -gt 0 ] || die "DRIP must be positive"
+[ "$DAILY_CAP" -gt 0 ] || die "DAILY_CAP must be positive"
+[ "$DRIP" -le "$DAILY_CAP" ] || die "DRIP must not exceed DAILY_CAP"
+# Mirrors MAX_COOLDOWN_SECS in contracts/faucet/src/lib.rs (30 days).
+[ "$COOLDOWN" -le 2592000 ] || die "COOLDOWN must be at most 2592000 seconds (30 days)"
+
 ENV_FILE="$ROOT/deployments/$NETWORK.env"
 [ -f "$ENV_FILE" ] || die "No deployment found at $ENV_FILE. Run deploy.sh first."
 set -a

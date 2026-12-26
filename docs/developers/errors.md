@@ -138,7 +138,7 @@ Source: `FaucetError` in `contracts/faucet/src/lib.rs`.
 | 1 | `AlreadyInitialized` | `initialize` was called on a contract that is already set up. | Nothing; use the existing deployment. |
 | 2 | `NotInitialized` | The contract has not been initialised yet. | Call `initialize`, or check the contract id. |
 | 3 | `NotAuthorized` | The caller is not the admin. | Sign with the faucet admin. |
-| 4 | `InvalidAmount` | The drip amount or cooldown is invalid. | Pass a positive amount. |
+| 4 | `InvalidAmount` | The drip amount or cooldown is invalid. | Pass an amount in `1..=daily_cap` and a cooldown up to 30 days (`MAX_COOLDOWN_SECS`). |
 | 5 | `CoolingDown` | This address dripped too recently. | Wait until `next_drip_at`. |
 | 6 | `DailyCapReached` | Today's minting cap across all addresses is used up. | Try again tomorrow (UTC). |
 | 7 | `Paused` | The faucet is paused. | Wait for the admin to unpause it. |

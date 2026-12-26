@@ -13,3 +13,7 @@ deployments/local.env
 # versions; CI resolves them on its own platform).
 _site/
 scripts/docs-site/Gemfile.lock
+
+# Python bytecode from scripts/interface-reference.py
+__pycache__/
+*.py[cod]

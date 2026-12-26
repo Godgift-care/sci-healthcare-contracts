@@ -5,7 +5,7 @@ nav_order: 10
 
 # Contract reference
 
-Looking up an `Error(Contract, #N)`? Every code, with its meaning and what to do, is in the [error code reference](errors.md).
+Looking up an `Error(Contract, #N)`? Every code, with its meaning and what to do, is in the [error code reference](errors.md). The [contract interface reference](interface-reference.md) is generated from the wasm specs and lists every function signature, type, error and event the Stellar host exposes.
 
 Three contracts. `registry` and `receipt` hold no references and deploy first; `voucher` points at both and deploys last.
 
@@ -819,6 +819,8 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 `initialize` sets a `daily_cap` — the total base units the faucet may mint per UTC day across every address combined. The counter resets at each day boundary, and drips beyond it are rejected with `DailyCapReached`. The admin can pause the faucet with `set_paused(admin, true)` without giving up the token admin role; while paused, every `drip` is rejected with `Paused`.
 
 `initialize` also sets a per-address `lifetime_cap`: the total base units one address may ever receive. It is tracked in a persistent counter per address and never resets, so an address at its cap is rejected with `LifetimeCapReached` even on a new UTC day. A `lifetime_cap` of `0` means unlimited; a negative value is rejected with `InvalidAmount`. The counter is TTL-extended on every read and write.
+
+`set_drip(admin, amount, cooldown)` changes the drip amount and per-address cooldown at runtime without redeploying, emitting `drip_changed { amount, cooldown }` so indexers and the admin audit trail see every change. Validation bounds the new settings: `amount` must be positive and no larger than the shared `daily_cap` (`InvalidAmount`), so one drip can never be permanently blocked by the cap, and `cooldown` must be at most `MAX_COOLDOWN_SECS` (30 days; `0` is allowed) so a typo cannot lock every address out for longer than a demo period. `initialize` applies the same bounds. The deployment script passes `DRIP`, `COOLDOWN`, `DAILY_CAP` and `LIFETIME_CAP` environment variables, so each network or demo deployment can choose its own configuration.
 
 On testnet the faucet drips 50 USDC once a day: [`CCB25WG7DQ2CSNXPTOHZO2PDZ324FQPZLH3LSNCCLWYM3FEH52GEXC47`](https://stellar.expert/explorer/testnet/contract/CCB25WG7DQ2CSNXPTOHZO2PDZ324FQPZLH3LSNCCLWYM3FEH52GEXC47).
 
