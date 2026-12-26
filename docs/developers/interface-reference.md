@@ -536,22 +536,25 @@ Reference version: `0.2.0`.
 
 > Moves a provider between lifecycle states. Admin or verifier.
 >
-> Only the four informative transitions are accepted \xe2\x80\x94 `Pending \xe2\x86\x92
-> Active`, `Pending \xe2\x86\x92 Suspended`, `Active \xe2\x86\x92 Suspended` and
-> `Suspended \xe2\x86\x92 Active`. Setting the same status again, or moving a
-> provider backwards to `Pending`, is refused with `InvalidTransition`
-> instead of emitting an event that misleads the indexer and anyone
-> auditing the registry's history. Entering `Retired` is likewise not
-> the admin's call: the provider's own owner leaves with `retire`.
+> Only the four informative transitions are accepted: `Pending \xe2\x86\x92
+> Active`, `Pending \xe2\x86\x92 Suspended`, `Active \xe2\x86\x92 Suspended` and `Suspended
+> \xe2\x86\x92 Active`. Re-setting the same status, or moving back to `Pending`,
+> is refused with `InvalidTransition` rather than emitting a
+> misleading event. Entering `Retired` is the provider's own call,
+> through `retire`.
 >
-> `reason_code` is the documented reason for the change (see
-> `docs/protocol/trust.md`); it is stored on the provider and emitted
-> with the status, so a suspended clinic knows why and a funder can
-> tell a fraud suspension from a paperwork one. Code `0` is reserved for
-> "no status change yet" (written by registration) and is refused with
-> `MissingReasonCode`, so every change \xe2\x80\x94 reinstating a suspended clinic
-> included \xe2\x80\x94 records a real reason. Only the stored admin, signing, can
-> call this; the chec
+> `reason_code` is the documented reason (see
+> `docs/protocol/trust.md`), stored and emitted with the status. Code
+> `0` means "no status change yet" and is refused with
+> `MissingReasonCode`. Only the stored admin, signing, may call this.
+>
+> Becoming `Active` adds the provider to the per-country index that
+> `providers_in` reads; becoming non-`Active` removes it by
+> swap-and-pop, keeping reads O(1) amortized.
+>
+> A pending provider's deposit is returned on activation and forwarded
+> to the fee account on rejection (`Pending \xe2\x86\x92 Suspended`); if that
+> transfer fails the status change reverts and the deposit stays held.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -1302,7 +1305,7 @@ Union.
 
 ## voucher
 
-55 functions, 1 error enum, 28 events, 21 custom types.
+58 functions, 1 error enum, 30 events, 22 custom types.
 
 ### Functions
 
@@ -1597,6 +1600,13 @@ Union.
 `get_dispute_window_bounds() -> (u64, u64)`
 
 > `(min, max)` seconds a funder's per-voucher dispute window may take.
+
+#### `get_escrow_cap_warn_bps`
+
+`get_escrow_cap_warn_bps() -> u32`
+
+> Fraction of the escrow cap, in basis points, at which a clinic
+> crossing it fires `EscrowCapWarning`; `0` means the warning is off.
 
 #### `get_expiry_warning_intervals`
 
@@ -1969,6 +1979,22 @@ Union.
 | `min` | `u64` | — |
 | `max` | `u64` | — |
 
+#### `set_escrow_cap_warn_bps`
+
+`set_escrow_cap_warn_bps(admin: Address, bps: u32) -> Result<(), VoucherError>`
+
+> Sets the fraction of the escrow cap, in basis points, at which a
+> clinic crossing it fires `EscrowCapWarning`. `0` disables the warning,
+> the default.
+>
+> Lets clients surface a clinic nearing its cap before a funding call
+> actually fails with `EscrowCapReached`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `bps` | `u32` | — |
+
 #### `set_expiry_warning_intervals`
 
 `set_expiry_warning_intervals(admin: Address, intervals: Vec<u64>) -> Result<(), VoucherError>`
@@ -2083,6 +2109,22 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `voucher_id` | `u64` | — |
+
+#### `voucher_totals_by_status`
+
+`voucher_totals_by_status(status: VoucherStatus) -> StatusTotals`
+
+> Current count and total amount of every voucher in `status`.
+>
+> Maintained incrementally on every status transition rather than
+> computed by scanning vouchers, so an indexer can cross-check its own
+> event-scan projection against a cheap on-chain read, documented here
+> as the reconciliation source: this value and a correct projection
+> always agree, because both update from the same set of transitions.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `status` | `VoucherStatus` | — |
 
 ### Events
 
@@ -2252,6 +2294,38 @@ Topics: `escrow_cap_changed`
 | --- | --- | --- | --- |
 | `admin` | topic list | `Address` | — |
 | `max` | data | `i128` | — |
+
+#### `escrow_cap_warn_bps_changed`
+
+Struct `EscrowCapWarnBpsChanged`; data format `map`.
+
+> The admin changed the escrow-cap warning threshold, in basis points of
+> `EscrowCap`. `bps` is 0 when the warning is disabled.
+
+Topics: `escrow_cap_warn_bps_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `bps` | data | `u32` | — |
+
+#### `escrow_cap_warning`
+
+Struct `EscrowCapWarning`; data format `map`.
+
+> A clinic's open escrow crossed `EscrowCapWarnBps` of its escrow cap.
+> Fires once per crossing: it stays silent on every further funding call
+> while the clinic remains above the threshold, and can fire again only
+> after the clinic's exposure drops back below it.
+
+Topics: `escrow_cap_warning`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `exposure` | data | `i128` | — |
+| `cap` | data | `i128` | — |
+| `bps` | data | `u32` | — |
 
 #### `initialized`
 
@@ -2543,6 +2617,7 @@ Topics: `voucher_settled`
 | 52 | `ReceiptMintFailed` | The receipt book refused to mint the care receipt. The payout is rolled back with it, so the call can be retried. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS`. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
+| 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
 
 ### Types
 
@@ -2635,6 +2710,20 @@ Struct.
 | --- | --- | --- |
 | `value` | `i128` | — |
 | `vouchers` | `u32` | — |
+
+#### `StatusTotals`
+
+Struct.
+
+> Aggregate count and total amount of every voucher currently in `status`.
+> Returned by `voucher_totals_by_status`, one entry per `VoucherStatus`
+> variant, so an indexer can reconcile its own event-scan projection against
+> a cheap on-chain read instead of only trusting a full replay.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `count` | `u32` | — |
+| `value` | `i128` | — |
 
 #### `StoredVoucher`
 
@@ -2925,6 +3014,9 @@ Union.
 | `Exposure` | `(Address)` | What a clinic currently has in escrow: see `Exposure`. |
 | `EscrowCap` | `()` | Most value one clinic may hold in escrow at once. Unset or 0 means unlimited. |
 | `PresenceThreshold` | `()` | Value above which a voucher must carry a presence commitment. Unset or 0 means no protocol-level requirement. |
+| `EscrowCapWarnBps` | `()` | Fraction of `EscrowCap`, in basis points, at which a clinic crossing it fires `EscrowCapWarning`. Unset or 0 disables the warning. |
+| `ExposureWarned` | `(Address)` | Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so the warning fires once per crossing instead of on every funding call while it stays above the threshold. |
+| `StatusTotals` | `(VoucherStatus)` | Running `(count, total amount)` of every voucher currently in this status. One entry per `VoucherStatus` variant, maintained incrementally on every status transition, so an indexer can cross-check its own projection cheaply instead of only trusting a full event replay. |
 | `StorageVersion` | `()` | Contract code / schema version for migrations. |
 | `DisputeBondBps` | `()` | Bond a funder posts to dispute, in basis points of the voucher amount. Unset or 0 means disputing is free. |
 | `DisputeBond` | `(u64)` | Bond held for a voucher's open dispute. Absent when none was posted. |
@@ -4209,7 +4301,7 @@ Union.
 
 ## faucet
 
-8 functions, 1 error enum, 2 events, 11 custom types.
+10 functions, 1 error enum, 3 events, 11 custom types.
 
 ### Functions
 
@@ -4254,6 +4346,16 @@ Union.
 | `daily_cap` | `i128` | — |
 | `lifetime_cap` | `i128` | — |
 
+#### `is_daily_cap_exempt`
+
+`is_daily_cap_exempt(address: Address) -> bool`
+
+> Whether `address` is exempt from the shared daily cap.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `address` | `Address` | — |
+
 #### `next_drip_at`
 
 `next_drip_at(to: Address) -> Result<u64, FaucetError>`
@@ -4275,6 +4377,22 @@ Union.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 | `new_admin` | `Address` | — |
+
+#### `set_daily_cap_exempt`
+
+`set_daily_cap_exempt(admin: Address, address: Address, exempt: bool) -> Result<(), FaucetError>`
+
+> Adds or removes `address` from the daily-cap exemption list. An
+> exempt address's drips never count against the shared daily cap, so a
+> known automated test account is never blocked by other callers'
+> drips; its per-address cooldown and lifetime cap still apply. Admin
+> only, and auditable: every change publishes `DailyCapExemptionChanged`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `address` | `Address` | — |
+| `exempt` | `bool` | — |
 
 #### `set_drip`
 
@@ -4314,6 +4432,19 @@ Union.
 > comparing wasm hashes.
 
 ### Events
+
+#### `daily_cap_exemption_changed`
+
+Struct `DailyCapExemptionChanged`; data format `map`.
+
+> The admin added or removed `address` from the daily-cap exemption list.
+
+Topics: `daily_cap_exemption_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `address` | topic list | `Address` | — |
+| `exempt` | data | `bool` | — |
 
 #### `drip_changed`
 
@@ -4473,6 +4604,7 @@ Union.
 | `LastDrip` | `(Address)` | Ledger time of an address's last drip. |
 | `DailyCap` | `()` | (`day`, `minted`) running total for the current UTC day, shared by every address. Reset when the day changes. |
 | `LifetimeDripped` | `(Address)` | Total base units an address has ever received; never reset. |
+| `DailyCapExempt` | `(Address)` | Whether an address is exempt from the shared daily cap. Only present for exempt addresses, so the list costs storage in proportion to its size rather than growing a single unbounded value. |
 
 #### `Executable`
 

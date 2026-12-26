@@ -605,6 +605,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_daily_cap_exempt",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "is_daily_cap_exempt",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "release_token_admin",
         auth: signer("`admin`", admin_addr),
     },
@@ -679,6 +687,12 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "set_paused" => {
             faucet.set_paused(&f.f.admin, &true);
+        }
+        "set_daily_cap_exempt" => {
+            faucet.set_daily_cap_exempt(&f.f.admin, &f.user, &true);
+        }
+        "is_daily_cap_exempt" => {
+            faucet.is_daily_cap_exempt(&f.user);
         }
         "release_token_admin" => {
             faucet.release_token_admin(&f.f.admin, &f.new_admin);

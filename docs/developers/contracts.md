@@ -419,6 +419,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `set_expiry_warning_intervals` | `admin, intervals: Vec<u64>` | `()` | `admin` |
 | `get_expiry_warning_intervals` | — | `Vec<u64>` | view |
 | `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
+| `set_escrow_cap_warn_bps` | `admin, bps: u32` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -429,10 +430,12 @@ pub struct Exposure {            // a clinic's open vouchers
 | `refundable_at` | `voucher_id` | `u64` | view |
 | `statuses` | `ids: Vec<u64>` | `Vec<(u64, VoucherStatus)>` | view |
 | `get_max_escrow_per_provider` | — | `i128` | view |
+| `get_escrow_cap_warn_bps` | — | `u32` | view |
 | `get_presence_threshold` | — | `i128` | view |
 | `get_dispute_bond_bps` | — | `u32` | view |
 | `get_dispute_bond` | `voucher_id` | `i128` | view |
 | `get_exposure` | `provider` | `Exposure` | view |
+| `voucher_totals_by_status` | `status: VoucherStatus` | `StatusTotals` | view |
 | `get_attestation_cap` | — | `u32` | view |
 | `attestations_left` | `attester` | `u32` | view |
 | `get_pending_admin` | — | `Option<Address>` | view |
@@ -483,6 +486,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_expiry_warning_intervals` | none (view) |
 | `check_voucher_expiry` | none (permissionless) |
 | `set_presence_threshold` | `admin` |
+| `set_escrow_cap_warn_bps` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
 | `get_pending_max_amount` | none (view) |
@@ -491,10 +495,12 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_dispute_window_bounds` | none (view) |
 | `get_voucher_options` | none (view) |
 | `get_max_escrow_per_provider` | none (view) |
+| `get_escrow_cap_warn_bps` | none (view) |
 | `get_presence_threshold` | none (view) |
 | `get_dispute_bond_bps` | none (view) |
 | `get_dispute_bond` | none (view) |
 | `get_exposure` | none (view) |
+| `voucher_totals_by_status` | none (view) |
 | `get_attestation_cap` | none (view) |
 | `attestations_left` | none (view) |
 | `get_pending_admin` | none (view) |
@@ -647,6 +653,8 @@ rejects the voucher's own provider even if it holds that role.
 | `presence_threshold_changed` | `admin` | `threshold` |
 | `voucher_expiring_soon` | `funder` | `voucher_id`, `provider`, `service_code`, `amount`, `expires_at`, `interval_secs`, `now` |
 
+| `escrow_cap_warn_bps_changed` | `admin` | `bps` |
+| `escrow_cap_warning` | `provider` | `exposure`, `cap`, `bps` |
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
 > The table is checked against the `#[contractevent]` structs in `contracts/voucher/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.
@@ -799,6 +807,8 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 | `drip` | `to` | `i128` | `to` |
 | `set_drip` | `admin, amount, cooldown` | `()` | `admin` |
 | `set_paused` | `admin, paused` | `()` | `admin` |
+| `set_daily_cap_exempt` | `admin, address, exempt` | `()` | `admin` |
+| `is_daily_cap_exempt` | `address` | `bool` | view |
 | `release_token_admin` | `admin, new_admin` | `()` | `admin` |
 | `get_config` | — | `FaucetConfig` | view |
 | `next_drip_at` | `to` | `u64` (0 if allowed now) | view |
@@ -824,6 +834,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `drip` | `to` |
 | `set_drip` | `admin` |
 | `set_paused` | `admin` |
+| `set_daily_cap_exempt` | `admin` |
+| `is_daily_cap_exempt` | none (view) |
 | `release_token_admin` | `admin` |
 | `get_config` | none (view) |
 | `next_drip_at` | none (view) |
@@ -846,8 +858,11 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- | --- |
 | `dripped` | `to` | `amount` |
 | `drip_changed` | — | `amount`, `cooldown` |
+| `daily_cap_exemption_changed` | `address` | `exempt` |
 
 `drip_changed` is published by `set_drip` so configuration changes are auditable. Its data map is keyed by field name; topics are unchanged.
+
+`daily_cap_exemption_changed` is published by `set_daily_cap_exempt` every time the admin adds or removes an address from the daily-cap exemption list, so the list stays auditable off-chain even though storage only holds the addresses currently exempt.
 
 ---
 
