@@ -11,8 +11,10 @@ does not say which contract raised it, so read it together with the contract
 you called (or, for a cross-contract failure, the contract named in the
 diagnostic events).
 
-Codes are stable: a variant is never renumbered, and new errors take the next
-free code. This page is checked against the source by
+Codes are stable: a variant is never renumbered, new errors take the next free
+code, and no two variants within one contract share a code. The pair
+`(contract, code)` is what an indexer maps back to a named failure. This page is
+checked against the source by
 `contracts/common/tests/error_docs.rs`, which fails when a variant of any
 contract's error enum is missing here or listed with the wrong code.
 
@@ -51,6 +53,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
 | 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
+| 94 | `InvalidRating` | A provider score given to `record_rating` is outside 1 to 5. | Pass a whole number from 1 to 5. |
 
 ## voucher
 
@@ -109,6 +112,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
+| 55 | `InvalidRating` | The provider score given to `attest_with_rating` is outside 1 to 5. | Pass a whole number from 1 to 5. |
 
 ## receipt
 

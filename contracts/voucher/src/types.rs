@@ -290,6 +290,8 @@ pub enum VoucherError {
     InvalidDisputeBond = 53,
     /// An expiry warning interval was zero.
     InvalidExpiryWarningInterval = 54,
+    /// A provider rating given to `attest_with_rating` is outside 1..=5.
+    InvalidRating = 55,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
@@ -302,6 +304,17 @@ pub const OUTCOME_NO_SHOW: u32 = 3;
 /// Whether `code` is one of the allowed outcome codes.
 pub fn is_valid_outcome_code(code: u32) -> bool {
     matches!(code, OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW)
+}
+
+/// Lowest provider quality score an attester may submit.
+pub const MIN_PROVIDER_RATING: u32 = 1;
+
+/// Highest provider quality score an attester may submit.
+pub const MAX_PROVIDER_RATING: u32 = 5;
+
+/// Whether `rating` is an acceptable provider quality score.
+pub fn is_valid_rating(rating: u32) -> bool {
+    (MIN_PROVIDER_RATING..=MAX_PROVIDER_RATING).contains(&rating)
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

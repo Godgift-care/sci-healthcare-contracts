@@ -19,6 +19,7 @@
 //! **Never deploy this against a real asset.** Admin rights over a real
 //! token here would let anyone mint it.
 
+use sci_common as common;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env, String,
 };
@@ -87,6 +88,20 @@ pub enum FaucetError {
     Paused = 7,
     /// This address has received its lifetime allowance.
     LifetimeCapReached = 8,
+}
+
+/// Maps the shared helpers' failures onto this contract's error numbers, so
+/// callers keep seeing the same codes they did before the helpers were shared.
+impl From<common::CommonError> for FaucetError {
+    fn from(error: common::CommonError) -> Self {
+        match error {
+            common::CommonError::NotAuthorized => FaucetError::NotAuthorized,
+            // The faucet has no two-step admin handover, so `require_admin`
+            // never returns this; map it to the same refusal if a shared helper
+            // ever surfaces it.
+            common::CommonError::NoPendingAdmin => FaucetError::NotAuthorized,
+        }
+    }
 }
 
 #[contractevent]
@@ -326,10 +341,7 @@ impl Faucet {
 
     fn require_admin(env: &Env, admin: &Address) -> Result<FaucetConfig, FaucetError> {
         let config = Self::read_config(env)?;
-        if config.admin != *admin {
-            return Err(FaucetError::NotAuthorized);
-        }
-        admin.require_auth();
+        common::require_admin(&config.admin, admin)?;
         Ok(config)
     }
 }

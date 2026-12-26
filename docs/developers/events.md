@@ -142,6 +142,7 @@ admin or provider calls.
 | `voucher_contract_set` | `admin: Address` | `voucher: Address` | `set_voucher_contract` |
 | `attestation_recorded` | `attester: Address` | `voucher_id: u64`, `attestations: u32` (new total) | the voucher contract's `attest` |
 | `dispute_upheld_recorded` | `attester: Address` | `voucher_id: u64`, `disputes_upheld: u32` (new total) | `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |
+| `rating_recorded` | `provider: Address` | `attester: Address`, `voucher_id: u64`, `rating: u32`, `total: u64` (new sum), `count: u32` (new total) | the voucher contract's `attest_with_rating` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
 
@@ -162,7 +163,7 @@ Notes:
 | `initialized` | — | `admin: Address` | `initialize` |
 | `voucher_created` | `funder: Address`, `provider: Address`, `beneficiary_ref: BytesN<32>` | `voucher_id: u64`, `service_code: u32`, `amount: i128`, `created_at: u64`, `expires_at: u64` | `create_voucher`, `create_voucher_at_price` |
 | `voucher_claimed` | `provider: Address` | `voucher_id: u64`, `claimed_at: u64`, `service_code: u32`, `amount: i128` | `claim` |
-| `voucher_attested` | `attester: Address` | `voucher_id: u64`, `attested_at: u64`, `dispute_deadline: u64`, `service_code: u32`, `amount: i128`, `remaining_today: u32` | `attest` |
+| `voucher_attested` | `attester: Address` | `voucher_id: u64`, `attested_at: u64`, `dispute_deadline: u64`, `service_code: u32`, `amount: i128`, `remaining_today: u32`, `outcome_code: u32` | `attest`, `attest_with_outcome`, `attest_with_rating` |
 | `voucher_disputed` | `funder: Address` | `voucher_id: u64`, `reason_code: u32`, `service_code: u32`, `amount: i128` | `dispute` |
 | `voucher_settled` | `provider: Address` | `voucher_id: u64`, `net: i128`, `fee: i128`, `service_code: u32`, `amount: i128`, `attester_share: i128` | `settle`, `resolve_dispute` (provider wins), `resolve_split` with `to_provider > 0` |
 | `voucher_refunded` | `funder: Address` | `voucher_id: u64`, `amount: i128`, `service_code: u32` | `refund`, `resolve_dispute` (funder wins), `resolve_split` with `to_provider == 0` |

@@ -28,14 +28,14 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
-    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
-    VerificationExpiringSoon, VerificationExpirySet, VerifierAdded, VerifierRemoved,
-    VoucherContractSet,
+    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, RatingRecorded,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
-    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
-    RegistrationDepositConfig, RegistryError, ServiceItem,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderRating,
+    ProviderStatus, RegistrationDepositConfig, RegistryError, ServiceItem,
 };
 
 use storage::{
@@ -57,6 +57,12 @@ pub const MAX_LABEL_LEN: u32 = 48;
 
 /// Most providers one `list_providers` call may return.
 pub use storage::MAX_PROVIDERS_PAGE;
+
+/// Lowest feedback score a provider can receive.
+pub const MIN_PROVIDER_RATING: u32 = 1;
+
+/// Highest feedback score a provider can receive.
+pub const MAX_PROVIDER_RATING: u32 = 5;
 
 /// A scheduled price at least this many times the current one is treated as
 /// a probable typo and rejected unless the caller passes
@@ -947,6 +953,41 @@ impl Registry {
         Ok(())
     }
 
+    /// Records a 1..=5 quality score from an attester for the provider of a
+    /// voucher. Only the voucher contract, from `attest_with_rating`.
+    ///
+    /// Scores accumulate in `ProviderRating { total, count }`; the average is
+    /// `total / count`.
+    pub fn record_rating(
+        env: Env,
+        voucher: Address,
+        attester: Address,
+        provider_addr: Address,
+        voucher_id: u64,
+        rating: u32,
+    ) -> Result<(), RegistryError> {
+        Self::require_voucher_contract(&env, &voucher)?;
+        if !(MIN_PROVIDER_RATING..=MAX_PROVIDER_RATING).contains(&rating) {
+            return Err(RegistryError::InvalidRating);
+        }
+        storage::read_provider(&env, &provider_addr)?;
+        let mut aggregate = storage::read_provider_rating(&env, &provider_addr);
+        aggregate.total = aggregate.total.saturating_add(u64::from(rating));
+        aggregate.count = aggregate.count.saturating_add(1);
+        storage::write_provider_rating(&env, &provider_addr, &aggregate);
+        extend_instance(&env);
+        RatingRecorded {
+            provider: provider_addr,
+            attester,
+            voucher_id,
+            rating,
+            total: aggregate.total,
+            count: aggregate.count,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Grants verifier rights. Admin only.
     pub fn add_verifier(env: Env, admin: Address, verifier: Address) -> Result<(), RegistryError> {
         Self::require_admin(&env, &admin)?;
@@ -1122,6 +1163,11 @@ impl Registry {
     /// attester is removed.
     pub fn attester_stats(env: Env, attester: Address) -> AttesterStats {
         storage::read_attester_stats(&env, &attester)
+    }
+
+    /// A provider's aggregated rating: `total / count`, all zero until rated.
+    pub fn provider_rating(env: Env, provider_addr: Address) -> ProviderRating {
+        storage::read_provider_rating(&env, &provider_addr)
     }
 
     /// The voucher contract allowed to record attester outcomes, if set.
