@@ -12,6 +12,6 @@ cd "$root"
 crates=(registry voucher receipt sponsor faucet)
 
 for crate in "${crates[@]}"; do
-    echo "refreshing contracts/${crate}/fixtures/event_xdr"
-    UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p "sci-${crate}" --lib
+  echo "refreshing contracts/${crate}/fixtures/event_xdr"
+  UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p "sci-${crate}" --lib
 done
