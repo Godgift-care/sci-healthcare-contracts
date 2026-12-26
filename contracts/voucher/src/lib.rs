@@ -2127,6 +2127,7 @@ impl VoucherEscrow {
             &amount,
             &fee,
             &(amount - fee),
+            &None,
         ) {
             Ok(Ok(())) => Ok(()),
             _ => Err(VoucherError::ReceiptMintFailed),

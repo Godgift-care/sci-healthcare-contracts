@@ -1,11 +1,11 @@
-use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
+use soroban_sdk::{contracttype, Address, BytesN, Env, String, TryFromVal, Val, Vec};
 
 use crate::{DataKey, Receipt, ReceiptError};
 
 /// How a receipt is laid out in storage.
 ///
 /// `Receipt` is a named struct, which the host encodes as an XDR map: every
-/// field is stored with its name as a symbol key, so eight field names ride
+/// field is stored with its name as a symbol key, so nine field names ride
 /// along in every receipt entry and are paid for in rent for its whole life.
 /// This tuple struct is encoded as an XDR vec — values only, in order.
 ///
@@ -16,14 +16,35 @@ use crate::{DataKey, Receipt, ReceiptError};
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredReceipt(
-    u64,        // voucher_id
-    BytesN<32>, // beneficiary_ref
-    Address,    // provider
-    u32,        // service_code
-    i128,       // amount
-    i128,       // fee
-    i128,       // net
-    u64,        // settled_at
+    u64,            // voucher_id
+    BytesN<32>,     // beneficiary_ref
+    Address,        // provider
+    u32,            // service_code
+    i128,           // amount
+    i128,           // fee
+    i128,           // net
+    Option<String>, // external_ref
+    u64,            // settled_at
+);
+
+/// The positional layout written before `external_ref` was added: eight
+/// fields, without the optional off-chain reference.
+///
+/// Kept only so a receipt written by an earlier deployment still decodes.
+/// New writes always use `StoredReceipt`; a read falls back to this and
+/// reports `external_ref = None`. A lazy migration rewrites it in the current
+/// layout the first time it is read.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredReceiptV2(
+    pub(crate) u64,        // voucher_id
+    pub(crate) BytesN<32>, // beneficiary_ref
+    pub(crate) Address,    // provider
+    pub(crate) u32,        // service_code
+    pub(crate) i128,       // amount
+    pub(crate) i128,       // fee
+    pub(crate) i128,       // net
+    pub(crate) u64,        // settled_at
 );
 
 /// The named layout every receipt minted before `fee` and `net` were recorded
@@ -54,6 +75,7 @@ impl StoredReceipt {
             r.amount,
             r.fee,
             r.net,
+            r.external_ref.clone(),
             r.settled_at,
         )
     }
@@ -67,6 +89,23 @@ impl StoredReceipt {
             amount: self.4,
             fee: self.5,
             net: self.6,
+            external_ref: self.7,
+            settled_at: self.8,
+        }
+    }
+}
+
+impl StoredReceiptV2 {
+    pub(crate) fn into_receipt(self) -> Receipt {
+        Receipt {
+            voucher_id: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            fee: self.5,
+            net: self.6,
+            external_ref: None,
             settled_at: self.7,
         }
     }
@@ -84,6 +123,7 @@ impl StoredReceiptV1 {
             // recorded, so the clinic's known net is the whole of it.
             fee: 0,
             net: self.amount,
+            external_ref: None,
             settled_at: self.settled_at,
         }
     }
@@ -103,12 +143,15 @@ pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, Receip
         .ok_or(ReceiptError::ReceiptNotFound)?;
 
     if let Ok(fields) = Vec::<Val>::try_from_val(env, &raw) {
-        if fields.len() as usize != 8 {
-            return Err(ReceiptError::ReceiptNotFound);
-        }
-        return StoredReceipt::try_from_val(env, &raw)
-            .map(|stored| stored.into_receipt())
-            .map_err(|_| ReceiptError::ReceiptNotFound);
+        return match fields.len() as usize {
+            9 => StoredReceipt::try_from_val(env, &raw)
+                .map(|stored| stored.into_receipt())
+                .map_err(|_| ReceiptError::ReceiptNotFound),
+            8 => StoredReceiptV2::try_from_val(env, &raw)
+                .map(|stored| stored.into_receipt())
+                .map_err(|_| ReceiptError::ReceiptNotFound),
+            _ => Err(ReceiptError::ReceiptNotFound),
+        };
     }
 
     match StoredReceiptV1::try_from_val(env, &raw) {

@@ -688,11 +688,14 @@ pub struct Receipt {
     pub amount: i128,
     pub fee: i128,
     pub net: i128,
+    pub external_ref: Option<String>,
     pub settled_at: u64,
 }
 ```
 
 `amount` is the gross value of the vouchers, `fee` the protocol fee taken from it at settlement and `net` what the clinic received: always `net + fee == amount`. A receipt minted before these two fields existed still decodes, with `fee = 0` and `net = amount` — the gross amount was all that layout recorded.
+
+`external_ref` is an optional opaque pointer to an off-chain electronic health record identifier. It carries no patient health information. A receipt written before this field existed (the 8-field positional layout) still decodes with `external_ref = None`.
 
 ### Functions
 
@@ -701,7 +704,7 @@ pub struct Receipt {
 | `initialize` | `admin, minter` | `()` | once |
 | `propose_minter` | `admin, new_minter` | `()` | `admin` |
 | `accept_minter` | `new_minter` | `()` | `new_minter` |
-| `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net` | `()` | `minter` |
+| `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net, external_ref` | `()` | `minter` |
 | `bump` | `ids: Vec<u64>` | `()` | **none** |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |

@@ -39,6 +39,7 @@ fn global_receipt_count_overflow_is_refused() {
             &10i128,
             &0i128,
             &10i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -72,6 +73,7 @@ fn global_receipt_total_overflow_is_refused() {
             &10i128,
             &0i128,
             &10i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -113,6 +115,7 @@ fn bump_extends_receipt_ttl_without_changing_fields() {
         &30_000_000,
         &0i128,
         &30_000_000,
+        &None,
     );
     let before = f.client.get_receipt(&1u64);
 
@@ -195,6 +198,7 @@ fn minter_mints_receipt() {
         &30_000_000i128,
         &0i128,
         &30_000_000i128,
+        &None,
     );
 
     let r = f.client.get_receipt(&1u64);
@@ -223,6 +227,7 @@ fn fee_and_net_are_recorded_on_the_receipt() {
         &30_000_000i128,
         &300_000i128,
         &29_700_000i128,
+        &None,
     );
 
     let r = f.client.get_receipt(&1u64);
@@ -250,6 +255,7 @@ fn fee_and_net_must_add_up_to_the_amount() {
             &30_000_000i128,
             &300_000i128,
             &29_000_000i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -269,6 +275,7 @@ fn fee_and_net_must_add_up_to_the_amount() {
             &30_000_000i128,
             &-1i128,
             &30_000_001i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -293,6 +300,7 @@ fn get_receipts_keeps_the_input_order_and_skips_unknown_ids() {
             &(id as i128 * 10),
             &0i128,
             &(id as i128 * 10),
+            &None,
         );
     }
 
@@ -319,7 +327,7 @@ fn get_receipts_caps_the_batch() {
     let mut ids = soroban_sdk::Vec::new(&f.env);
     for id in 1..=total as u64 {
         f.client.mint(
-            &f.minter, &id, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+            &f.minter, &id, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
         );
         ids.push_back(id);
     }
@@ -351,6 +359,7 @@ fn non_minter_cannot_mint() {
             &30_000_000i128,
             &0i128,
             &30_000_000i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -373,6 +382,7 @@ fn receipts_are_not_mintable_twice() {
         &30_000_000i128,
         &0i128,
         &30_000_000i128,
+        &None,
     );
 
     let err = f
@@ -386,6 +396,7 @@ fn receipts_are_not_mintable_twice() {
             &30_000_000i128,
             &0i128,
             &30_000_000i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -409,6 +420,7 @@ fn non_positive_amount_rejected() {
             &0i128,
             &0i128,
             &0i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -426,13 +438,13 @@ fn count_tracks_episodes_per_beneficiary() {
     assert_eq!(f.client.count_for(&alice), 0);
 
     f.client.mint(
-        &f.minter, &1u64, &alice, &provider, &101u32, &10i128, &0i128, &10i128,
+        &f.minter, &1u64, &alice, &provider, &101u32, &10i128, &0i128, &10i128, &None,
     );
     f.client.mint(
-        &f.minter, &2u64, &alice, &provider, &202u32, &20i128, &0i128, &20i128,
+        &f.minter, &2u64, &alice, &provider, &202u32, &20i128, &0i128, &20i128, &None,
     );
     f.client.mint(
-        &f.minter, &3u64, &bob, &provider, &101u32, &30i128, &0i128, &30i128,
+        &f.minter, &3u64, &bob, &provider, &101u32, &30i128, &0i128, &30i128, &None,
     );
 
     assert_eq!(f.client.count_for(&alice), 2);
@@ -459,6 +471,7 @@ fn provider_stats_report_exact_count_and_total() {
         &30_000_000i128,
         &0i128,
         &30_000_000i128,
+        &None,
     );
     f.client.mint(
         &f.minter,
@@ -469,6 +482,7 @@ fn provider_stats_report_exact_count_and_total() {
         &10_000_000i128,
         &0i128,
         &10_000_000i128,
+        &None,
     );
     f.client.mint(
         &f.minter,
@@ -479,9 +493,10 @@ fn provider_stats_report_exact_count_and_total() {
         &40_000_000i128,
         &0i128,
         &40_000_000i128,
+        &None,
     );
     f.client.mint(
-        &f.minter, &4u64, &patient, &clinic_a, &101u32, &5i128, &0i128, &5i128,
+        &f.minter, &4u64, &patient, &clinic_a, &101u32, &5i128, &0i128, &5i128, &None,
     );
 
     assert_eq!(f.client.provider_stats(&clinic_a), (3, 70_000_005));
@@ -508,7 +523,7 @@ fn provider_count_overflow_is_refused() {
     let provider = Address::generate(&f.env);
     let patient = bref(&f.env, 7);
     f.client.mint(
-        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
     );
 
     let contract = f.client.address.clone();
@@ -522,7 +537,7 @@ fn provider_count_overflow_is_refused() {
     let err = f
         .client
         .try_mint(
-            &f.minter, &2u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+            &f.minter, &2u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
         )
         .err()
         .unwrap()
@@ -542,7 +557,7 @@ fn provider_total_overflow_is_refused() {
     let provider = Address::generate(&f.env);
     let patient = bref(&f.env, 7);
     f.client.mint(
-        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
     );
 
     let contract = f.client.address.clone();
@@ -557,7 +572,7 @@ fn provider_total_overflow_is_refused() {
     let err = f
         .client
         .try_mint(
-            &f.minter, &2u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+            &f.minter, &2u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
         )
         .err()
         .unwrap()
@@ -579,16 +594,16 @@ fn provider_receipts_are_in_mint_order_and_never_mix() {
     // Interleave the two clinics' receipts: the index must keep each
     // clinic's own order, not the global mint order.
     f.client.mint(
-        &f.minter, &1u64, &patient, &clinic_a, &101u32, &10i128, &0i128, &10i128,
+        &f.minter, &1u64, &patient, &clinic_a, &101u32, &10i128, &0i128, &10i128, &None,
     );
     f.client.mint(
-        &f.minter, &2u64, &patient, &clinic_b, &101u32, &20i128, &0i128, &20i128,
+        &f.minter, &2u64, &patient, &clinic_b, &101u32, &20i128, &0i128, &20i128, &None,
     );
     f.client.mint(
-        &f.minter, &3u64, &patient, &clinic_a, &202u32, &30i128, &0i128, &30i128,
+        &f.minter, &3u64, &patient, &clinic_a, &202u32, &30i128, &0i128, &30i128, &None,
     );
     f.client.mint(
-        &f.minter, &4u64, &patient, &clinic_b, &202u32, &40i128, &0i128, &40i128,
+        &f.minter, &4u64, &patient, &clinic_b, &202u32, &40i128, &0i128, &40i128, &None,
     );
 
     let a = f.client.receipts_of_provider(&clinic_a, &0u32, &10u32);
@@ -619,7 +634,7 @@ fn provider_receipts_page_and_cap_the_limit() {
 
     for id in 1..=60u64 {
         f.client.mint(
-            &f.minter, &id, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+            &f.minter, &id, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
         );
     }
 
@@ -663,10 +678,10 @@ fn provider_index_skips_a_corrupted_entry() {
     let provider = Address::generate(&f.env);
     let patient = bref(&f.env, 7);
     f.client.mint(
-        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
     );
     f.client.mint(
-        &f.minter, &2u64, &patient, &provider, &101u32, &20i128, &0i128, &20i128,
+        &f.minter, &2u64, &patient, &provider, &101u32, &20i128, &0i128, &20i128, &None,
     );
 
     let contract = f.client.address.clone();
@@ -713,7 +728,7 @@ fn receipt_uri_contains_no_patient_data() {
     let patient = bref(&f.env, 7);
     let provider = Address::generate(&f.env);
     f.client.mint(
-        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128,
+        &f.minter, &1u64, &patient, &provider, &101u32, &10i128, &0i128, &10i128, &None,
     );
 
     let uri = f.client.receipt_uri(&1u64);
@@ -760,6 +775,7 @@ fn minter_handover_takes_two_steps() {
             &10i128,
             &0i128,
             &10i128,
+            &None,
         )
         .err()
         .unwrap()
@@ -1060,6 +1076,7 @@ fn mint_one(f: &Fixture) {
         &30_000_000i128,
         &0i128,
         &30_000_000i128,
+        &None,
     );
 }
 
@@ -1555,6 +1572,7 @@ fn receipt_minted_event_snapshot() {
         &30_000_000i128,
         &0i128,
         &30_000_000i128,
+        &None,
     );
 
     let e = one_event(&f.env, &f.client.address);
@@ -1667,6 +1685,7 @@ fn mint_default(f: &Fixture, voucher_id: u64, patient: &BytesN<32>, provider: &A
         &30_000_000,
         &0i128,
         &30_000_000,
+        &None,
     );
 }
 
@@ -1684,6 +1703,7 @@ fn receipt_survives_sixty_days_of_activity() {
         &30_000_000,
         &0i128,
         &30_000_000,
+        &None,
     );
 
     // Ten days at a time, the way the app lists a patient's history.
@@ -1719,6 +1739,7 @@ fn receipt_read_restores_a_lapsed_entry() {
         &30_000_000,
         &0i128,
         &30_000_000,
+        &None,
     );
 
     // 95 days of silence: past the 90-day TTL the mint set on the receipt.
@@ -1745,6 +1766,7 @@ fn count_for_extends_its_own_entry() {
         &30_000_000,
         &0i128,
         &30_000_000,
+        &None,
     );
 
     // Day 61: the counter has crossed the 30-day threshold. Only a read of
@@ -1772,6 +1794,7 @@ fn provider_index_extends_its_own_entries() {
         &30_000_000,
         &0i128,
         &30_000_000,
+        &None,
     );
 
     // Day 61: the index entries are past their 30-day threshold. Only a
@@ -1797,6 +1820,7 @@ fn provider_stats_extend_their_own_entries() {
         &30_000_000,
         &0i128,
         &30_000_000,
+        &None,
     );
 
     // Day 61: the counters are past their 30-day threshold. Only a read of
@@ -1893,6 +1917,7 @@ fn mint_write_restores_every_lapsed_entry() {
         &10_000_000,
         &0i128,
         &10_000_000,
+        &None,
     );
 
     assert_eq!(f.client.get_receipt(&1u64).amount, 30_000_000);
@@ -2286,11 +2311,28 @@ fn stored_type_fixtures_decode_against_current_code() {
         },
     );
 
+    // The 8-field positional layout written before `external_ref`, pinned so
+    // it keeps decoding with `external_ref = None`.
+    check_stored_type(
+        &env,
+        "receipt_v2",
+        crate::storage::StoredReceiptV2(
+            42,
+            bref(&env, 7),
+            provider.clone(),
+            101,
+            30_000_000,
+            300_000,
+            29_700_000,
+            1_700_000_000,
+        ),
+    );
+
     // The current positional layout, pinned so a later field change has to be
     // made deliberately and with a migration.
     check_stored_type(
         &env,
-        "receipt_v2",
+        "receipt_v3",
         crate::storage::StoredReceipt::from_receipt(&crate::Receipt {
             voucher_id: 42,
             beneficiary_ref: bref(&env, 7),
@@ -2299,6 +2341,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             amount: 30_000_000,
             fee: 300_000,
             net: 29_700_000,
+            external_ref: Some(String::from_str(&env, "record-1234")),
             settled_at: 1_700_000_000,
         }),
     );
@@ -2357,6 +2400,7 @@ fn old_format_receipt_still_decodes() {
     assert_eq!(r.settled_at, 1_700_000_000);
     assert_eq!(r.fee, 0, "the old layout never recorded a fee");
     assert_eq!(r.net, 30_000_000, "the gross amount is all it knew");
+    assert_eq!(r.external_ref, None);
     assert_eq!(r.net + r.fee, r.amount);
 
     // And the batch view reads it the same way.
