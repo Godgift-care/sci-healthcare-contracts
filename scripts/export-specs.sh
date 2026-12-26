@@ -6,7 +6,8 @@
 # Usage:  ./scripts/export-specs.sh [dist-dir]      (default: dist)
 #
 # Input:  <dist-dir>/sci_<contract>.wasm   (from ./scripts/build-wasm.sh)
-# Output: <dist-dir>/sci_<contract>.json   and <dist-dir>/SHA256SUMS
+# Output: <dist-dir>/sci_<contract>.json,
+#         <dist-dir>/contract-interface-reference.md and <dist-dir>/SHA256SUMS
 #
 # The spec is what `stellar contract info interface` reads out of the wasm: the
 # functions, types, errors and events the Stellar host exposes. Integrators
@@ -34,6 +35,7 @@ die() {
 }
 
 command -v stellar >/dev/null || die "the stellar CLI is required: https://github.com/stellar/stellar-cli"
+command -v python3 >/dev/null || die "python3 is required to render the interface reference"
 [ -d "$DIST" ] || die "no build directory at $DIST. Run ./scripts/build-wasm.sh first."
 
 shopt -s nullglob
@@ -47,7 +49,14 @@ for wasm in "${wasms[@]}"; do
   printf '  %s\n' "$(basename "$spec")"
 done
 
+say "Rendering the Markdown interface reference"
+VERSION="${INTERFACE_REFERENCE_VERSION:-$(awk -F'"' '/^version = / {print $2; exit}' "$ROOT/Cargo.toml")}"
+python3 "$ROOT/scripts/interface-reference.py" \
+  --specs-dir "$DIST" \
+  --version "$VERSION" \
+  --output "$DIST/contract-interface-reference.md"
+
 say "Checksums"
-(cd "$DIST" && rm -f SHA256SUMS && sha256sum ./*.wasm ./*.json >SHA256SUMS && cat SHA256SUMS)
+(cd "$DIST" && rm -f SHA256SUMS && sha256sum ./*.wasm ./*.json ./*.md >SHA256SUMS && cat SHA256SUMS)
 
 say "Exported into $DIST"
