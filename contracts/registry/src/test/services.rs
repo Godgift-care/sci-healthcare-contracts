@@ -12,6 +12,7 @@ fn active_provider_manages_catalog() {
         &101u32,
         &String::from_str(&f.env, "Outpatient consult"),
         &30_000_000i128,
+        &None::<String>,
     );
 
     let item = f.client.get_service(&provider, &101u32);
@@ -31,6 +32,7 @@ fn upsert_service_rejects_a_non_positive_price() {
             &101u32,
             &String::from_str(&f.env, "Outpatient consult"),
             &0i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -45,7 +47,13 @@ fn upsert_service_rejects_an_empty_label() {
 
     let err = f
         .client
-        .try_upsert_service(&provider, &101u32, &String::from_str(&f.env, ""), &100i128)
+        .try_upsert_service(
+            &provider,
+            &101u32,
+            &String::from_str(&f.env, ""),
+            &100i128,
+            &None::<String>,
+        )
         .err()
         .unwrap()
         .unwrap();
@@ -65,6 +73,7 @@ fn upsert_service_rejects_a_label_above_the_maximum_length() {
             &101u32,
             &String::from_str(&f.env, &too_long),
             &100i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -79,9 +88,9 @@ fn upsert_lowers_price_immediately() {
     let label = String::from_str(&f.env, "Malaria RDT");
 
     f.client
-        .upsert_service(&provider, &202u32, &label, &12_500_000i128);
+        .upsert_service(&provider, &202u32, &label, &12_500_000i128, &None::<String>);
     f.client
-        .upsert_service(&provider, &202u32, &label, &10_000_000i128);
+        .upsert_service(&provider, &202u32, &label, &10_000_000i128, &None::<String>);
 
     assert_eq!(
         f.client.get_service(&provider, &202u32).price,
@@ -95,11 +104,11 @@ fn upsert_cannot_raise_price_without_notice() {
     let provider = register_active_provider(&f);
     let label = String::from_str(&f.env, "Malaria RDT");
     f.client
-        .upsert_service(&provider, &202u32, &label, &10_000_000i128);
+        .upsert_service(&provider, &202u32, &label, &10_000_000i128, &None::<String>);
 
     let err = f
         .client
-        .try_upsert_service(&provider, &202u32, &label, &12_500_000i128)
+        .try_upsert_service(&provider, &202u32, &label, &12_500_000i128, &None::<String>)
         .err()
         .unwrap()
         .unwrap();
@@ -258,6 +267,7 @@ fn upsert_keeps_a_scheduled_price() {
         &CONSULT,
         &String::from_str(&f.env, "Consult (renamed)"),
         &PRICE,
+        &None::<String>,
     );
 
     assert_eq!(
@@ -329,6 +339,7 @@ fn pending_provider_cannot_add_services() {
             &101u32,
             &String::from_str(&f.env, "Consult"),
             &30_000_000i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -345,6 +356,7 @@ fn suspended_provider_cannot_reprice() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     f.client.set_provider_status(
         &f.admin,
@@ -360,6 +372,7 @@ fn suspended_provider_cannot_reprice() {
             &101u32,
             &String::from_str(&f.env, "Consult"),
             &1i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -376,7 +389,7 @@ fn non_positive_price_rejected() {
     for bad in [0i128, -1i128] {
         let err = f
             .client
-            .try_upsert_service(&provider, &101u32, &label, &bad)
+            .try_upsert_service(&provider, &101u32, &label, &bad, &None::<String>)
             .err()
             .unwrap()
             .unwrap();
@@ -406,6 +419,7 @@ fn remove_service_clears_it() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     f.client.remove_service(&provider, &101u32);
 
@@ -427,12 +441,14 @@ fn get_services_batches_and_skips_missing() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     f.client.upsert_service(
         &provider,
         &202u32,
         &String::from_str(&f.env, "Malaria RDT"),
         &10_000_000i128,
+        &None::<String>,
     );
 
     let codes = Vec::from_array(&f.env, [101u32, 202u32, 999u32]);
@@ -449,6 +465,7 @@ fn new_service_is_available() {
         &202u32,
         &String::from_str(&f.env, "Malaria RDT"),
         &10_000_000i128,
+        &None::<String>,
     );
 
     assert!(f.client.get_service(&provider, &202u32).available);
@@ -464,6 +481,7 @@ fn paused_service_stays_listed_and_priced() {
         &202u32,
         &String::from_str(&f.env, "Malaria RDT"),
         &10_000_000i128,
+        &None::<String>,
     );
 
     f.client.set_service_available(&provider, &202u32, &false);
@@ -490,11 +508,11 @@ fn repricing_a_paused_service_keeps_it_paused() {
     let provider = register_active_provider(&f);
     let label = String::from_str(&f.env, "Malaria RDT");
     f.client
-        .upsert_service(&provider, &202u32, &label, &10_000_000i128);
+        .upsert_service(&provider, &202u32, &label, &10_000_000i128, &None::<String>);
     f.client.set_service_available(&provider, &202u32, &false);
 
     f.client
-        .upsert_service(&provider, &202u32, &label, &9_000_000i128);
+        .upsert_service(&provider, &202u32, &label, &9_000_000i128, &None::<String>);
 
     assert!(!f.client.get_service(&provider, &202u32).available);
 }
@@ -522,6 +540,7 @@ fn service_price_view_returns_price() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     assert_eq!(
         f.client.get_service_price(&provider, &101u32),
@@ -548,6 +567,7 @@ fn provider_service_and_attester_survive_sixty_days_of_activity() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
     let attester = Address::generate(&f.env);
     f.client.add_attester(&f.admin, &attester);
@@ -601,9 +621,83 @@ fn a_retired_clinic_cannot_manage_its_catalog() {
             &101u32,
             &String::from_str(&f.env, "Consult"),
             &30_000_000i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
         .unwrap();
     assert_eq!(err, RegistryError::ProviderNotActive);
+}
+#[test]
+fn metadata_uri_stored_and_returned() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let uri = String::from_str(&f.env, "https://example.com/service.json");
+
+    f.client.upsert_service(
+        &provider,
+        &101u32,
+        &String::from_str(&f.env, "Consult"),
+        &30_000_000i128,
+        &Some(uri.clone()),
+    );
+
+    let item = f.client.get_service(&provider, &101u32);
+    assert_eq!(item.metadata_uri, Some(uri));
+}
+
+#[test]
+fn metadata_uri_none_when_omitted() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+
+    f.client.upsert_service(
+        &provider,
+        &101u32,
+        &String::from_str(&f.env, "Consult"),
+        &30_000_000i128,
+        &None::<String>,
+    );
+
+    let item = f.client.get_service(&provider, &101u32);
+    assert_eq!(item.metadata_uri, None);
+}
+
+#[test]
+fn metadata_uri_too_long_rejected() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let long_uri = String::from_bytes(&f.env, &[b'x'; 257]);
+
+    let err = f
+        .client
+        .try_upsert_service(
+            &provider,
+            &101u32,
+            &String::from_str(&f.env, "Consult"),
+            &30_000_000i128,
+            &Some(long_uri),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::MetadataUriTooLong);
+}
+
+#[test]
+fn metadata_uri_at_max_length_accepted() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let max_uri = String::from_bytes(&f.env, &[b'x'; 256]);
+
+    f.client.upsert_service(
+        &provider,
+        &101u32,
+        &String::from_str(&f.env, "Consult"),
+        &30_000_000i128,
+        &Some(max_uri),
+    );
+
+    let item = f.client.get_service(&provider, &101u32);
+    assert!(item.metadata_uri.is_some());
 }

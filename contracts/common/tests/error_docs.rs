@@ -111,3 +111,66 @@ fn every_error_variant_is_documented() {
         problems.join("\n")
     );
 }
+
+/// Maps enum names to the contract slug used in `ERROR_CODES`.
+const ENUM_TO_CONTRACT: &[(&str, &str)] = &[
+    ("RegistryError", "registry"),
+    ("VoucherError", "voucher"),
+    ("ReceiptError", "receipt"),
+    ("FaucetError", "faucet"),
+    ("SponsorError", "sponsor"),
+];
+
+#[test]
+fn error_codes_table_covers_every_variant() {
+    let table = sci_common::ERROR_CODES;
+    let mut problems = Vec::new();
+
+    for (_heading, name, source) in ENUMS {
+        let in_source = variants(source, name);
+        let contract = ENUM_TO_CONTRACT
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, c)| *c)
+            .unwrap_or_else(|| panic!("no contract slug for {name}"));
+
+        for (variant, code) in &in_source {
+            let found = table
+                .iter()
+                .any(|e| e.contract == contract && e.code == *code);
+            if !found {
+                problems.push(format!(
+                    "ERROR_CODES is missing {contract}::{variant} = {code}"
+                ));
+            }
+        }
+
+        let source_codes: Vec<u32> = in_source.iter().map(|(_, c)| *c).collect();
+        for entry in table.iter().filter(|e| e.contract == contract) {
+            if !source_codes.contains(&entry.code) {
+                problems.push(format!(
+                    "ERROR_CODES has {contract} code {} ({}) but no such variant exists",
+                    entry.code, entry.machine
+                ));
+            }
+        }
+    }
+
+    // No duplicate (contract, code) pairs.
+    for (i, a) in table.iter().enumerate() {
+        for b in table.iter().skip(i + 1) {
+            if a.contract == b.contract && a.code == b.code {
+                problems.push(format!(
+                    "duplicate code: {}:{} appears as both {} and {}",
+                    a.contract, a.code, a.machine, b.machine
+                ));
+            }
+        }
+    }
+
+    assert!(
+        problems.is_empty(),
+        "sci_common::ERROR_CODES is out of date:\n{}",
+        problems.join("\n")
+    );
+}

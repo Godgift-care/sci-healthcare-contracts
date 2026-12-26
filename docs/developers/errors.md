@@ -47,6 +47,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
 | 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 22 | `MetadataUriTooLong` | `upsert_service` was given a `metadata_uri` longer than `MAX_METADATA_URI_LEN` (256 bytes). | Shorten the URI, or leave it unset. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
@@ -110,6 +111,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
+| 57 | `InvalidRoundingPolicy` | `set_rounding_policy` was given a value outside `RoundingPolicy`. | Pass `Down`, `Nearest` or `Up`. |
 
 ## receipt
 

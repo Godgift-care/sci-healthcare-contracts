@@ -130,7 +130,8 @@
                 },
                 {
                   "i128": "100"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -426,6 +427,12 @@
                     "val": {
                       "string": "GP visit"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

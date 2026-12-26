@@ -118,6 +118,7 @@ fn priced_service(f: &Fixture) -> Address {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
     provider
 }
@@ -210,6 +211,7 @@ fn upsert_keeps_a_scheduled_price() {
         &CONSULT,
         &String::from_str(&f.env, "Consult (renamed)"),
         &PRICE,
+        &None::<String>,
     );
 
     assert_eq!(
@@ -281,6 +283,7 @@ fn pending_provider_cannot_add_services() {
             &101u32,
             &String::from_str(&f.env, "Consult"),
             &30_000_000i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -297,6 +300,7 @@ fn suspended_provider_cannot_reprice() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     f.client.set_provider_status(
         &f.admin,
@@ -312,6 +316,7 @@ fn suspended_provider_cannot_reprice() {
             &101u32,
             &String::from_str(&f.env, "Consult"),
             &1i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -328,7 +333,7 @@ fn non_positive_price_rejected() {
     for bad in [0i128, -1i128] {
         let err = f
             .client
-            .try_upsert_service(&provider, &101u32, &label, &bad)
+            .try_upsert_service(&provider, &101u32, &label, &bad, &None::<String>)
             .err()
             .unwrap()
             .unwrap();
@@ -358,6 +363,7 @@ fn remove_service_clears_it() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     f.client.remove_service(&provider, &101u32);
 
@@ -379,12 +385,14 @@ fn get_services_batches_and_skips_missing() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     f.client.upsert_service(
         &provider,
         &202u32,
         &String::from_str(&f.env, "Malaria RDT"),
         &10_000_000i128,
+        &None::<String>,
     );
 
     let codes = Vec::from_array(&f.env, [101u32, 202u32, 999u32]);
@@ -401,6 +409,7 @@ fn new_service_is_available() {
         &202u32,
         &String::from_str(&f.env, "Malaria RDT"),
         &10_000_000i128,
+        &None::<String>,
     );
 
     assert!(f.client.get_service(&provider, &202u32).available);
@@ -416,6 +425,7 @@ fn paused_service_stays_listed_and_priced() {
         &202u32,
         &String::from_str(&f.env, "Malaria RDT"),
         &10_000_000i128,
+        &None::<String>,
     );
 
     f.client.set_service_available(&provider, &202u32, &false);
@@ -442,11 +452,11 @@ fn repricing_a_paused_service_keeps_it_paused() {
     let provider = register_active_provider(&f);
     let label = String::from_str(&f.env, "Malaria RDT");
     f.client
-        .upsert_service(&provider, &202u32, &label, &10_000_000i128);
+        .upsert_service(&provider, &202u32, &label, &10_000_000i128, &None::<String>);
     f.client.set_service_available(&provider, &202u32, &false);
 
     f.client
-        .upsert_service(&provider, &202u32, &label, &9_000_000i128);
+        .upsert_service(&provider, &202u32, &label, &9_000_000i128, &None::<String>);
 
     assert!(!f.client.get_service(&provider, &202u32).available);
 }
@@ -930,6 +940,7 @@ fn service_price_view_returns_price() {
         &101u32,
         &String::from_str(&f.env, "Consult"),
         &30_000_000i128,
+        &None::<String>,
     );
     assert_eq!(
         f.client.get_service_price(&provider, &101u32),
@@ -1352,7 +1363,15 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
     let env = &f.f.env;
     let client = &f.f.client;
     let label = |text: &'static str| String::from_str(env, text);
-    let upsert = || client.upsert_service(&f.provider, &CONSULT, &label("Consult"), &PRICE);
+    let upsert = || {
+        client.upsert_service(
+            &f.provider,
+            &CONSULT,
+            &label("Consult"),
+            &PRICE,
+            &None::<String>,
+        )
+    };
 
     match function {
         // One-shot setup needs a fresh contract, so it cannot share the
@@ -2019,6 +2038,7 @@ fn service_upserted_event_snapshot() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     let e = one_event(&f);
@@ -2041,6 +2061,7 @@ fn service_removed_event_snapshot() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     f.client.remove_service(&provider, &CONSULT);
@@ -2059,6 +2080,7 @@ fn service_price_scheduled_event_snapshot() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     f.client.schedule_service_price(
@@ -2089,6 +2111,7 @@ fn service_availability_changed_event_snapshot() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     f.client.set_service_available(&provider, &CONSULT, &false);
@@ -2574,6 +2597,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             available: false,
             pending_price: PRICE + 5_000_000,
             effective_at: 1_700_086_400,
+            metadata_uri: None,
         },
     );
 }
@@ -2636,6 +2660,7 @@ fn category_gate_off_allows_any_code() {
         &999u32,
         &String::from_str(&f.env, "Any"),
         &100i128,
+        &None::<String>,
     );
 }
 
@@ -2652,6 +2677,7 @@ fn category_gate_on_rejects_unknown_category() {
             &999u32,
             &String::from_str(&f.env, "Any"),
             &100i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -2672,6 +2698,7 @@ fn category_gate_on_accepts_active_category() {
         &1u32,
         &String::from_str(&f.env, "GP visit"),
         &100i128,
+        &None::<String>,
     );
     assert!(f.client.is_category_active(&1u32));
 }
@@ -2692,6 +2719,7 @@ fn deprecated_category_blocks_new_services() {
             &1u32,
             &String::from_str(&f.env, "GP visit"),
             &100i128,
+            &None::<String>,
         )
         .err()
         .unwrap()
@@ -2708,12 +2736,14 @@ fn existing_service_unaffected_after_deprecation() {
     f.client
         .add_category(&f.admin, &1u32, &String::from_str(&f.env, "Consultation"));
     f.client.set_category_gate(&f.admin, &true);
-    f.client.upsert_service(&provider, &1u32, &label, &100i128);
+    f.client
+        .upsert_service(&provider, &1u32, &label, &100i128, &None::<String>);
 
     f.client.deprecate_category(&f.admin, &1u32);
 
     // A price cut on the already-listed service still works.
-    f.client.upsert_service(&provider, &1u32, &label, &90i128);
+    f.client
+        .upsert_service(&provider, &1u32, &label, &90i128, &None::<String>);
     assert_eq!(f.client.get_service_price(&provider, &1u32), 90i128);
 }
 
@@ -2934,7 +2964,8 @@ fn over_long_names_and_labels_are_refused() {
         too_long
     );
     assert_eq!(
-        f.client.try_upsert_service(&provider, &1, &long, &PRICE),
+        f.client
+            .try_upsert_service(&provider, &1, &long, &PRICE, &None::<String>),
         too_long
     );
 }
@@ -3007,7 +3038,8 @@ fn empty_names_and_bad_countries_are_refused_on_update() {
         );
     }
     assert_eq!(
-        f.client.try_upsert_service(&provider, &1, &empty, &PRICE),
+        f.client
+            .try_upsert_service(&provider, &1, &empty, &PRICE, &None::<String>),
         Err(Ok(RegistryError::EmptyName))
     );
     assert_eq!(

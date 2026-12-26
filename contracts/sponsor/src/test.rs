@@ -85,12 +85,14 @@ fn setup() -> Fixture {
         &CONSULT,
         &String::from_str(&env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     registry.upsert_service(
         &provider,
         &CHEAP,
         &String::from_str(&env, "Follow-up note"),
         &CHEAP_PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
 

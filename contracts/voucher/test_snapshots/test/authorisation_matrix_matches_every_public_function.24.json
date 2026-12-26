@@ -129,7 +129,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -188,13 +189,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_dispute_bond_bps",
+              "function_name": "set_rounding_policy",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "u32": 500
+                  "u32": 1
                 }
               ]
             }
@@ -752,6 +753,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "pending_price"
                     },
                     "val": {
@@ -980,12 +987,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "DisputeBondBps"
+                            "symbol": "RoundingPolicy"
                           }
                         ]
                       },
                       "val": {
-                        "u32": 500
+                        "u32": 1
                       }
                     }
                   ]
@@ -1254,7 +1261,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "dispute_bond_changed"
+                "symbol": "rounding_policy_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1264,10 +1271,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "bps"
+                    "symbol": "policy"
                   },
                   "val": {
-                    "u32": 500
+                    "u32": 1
                   }
                 }
               ]

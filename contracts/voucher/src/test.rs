@@ -8,8 +8,8 @@ use soroban_sdk::{
 };
 
 use crate::{
-    Exposure, StatusTotals, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions,
-    VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
+    Exposure, RoundingPolicy, StatusTotals, VoucherError, VoucherEscrow, VoucherEscrowClient,
+    VoucherOptions, VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
     DEFAULT_MAX_VOUCHER_AMOUNT, DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS,
     MAX_DISPUTE_BOND_BPS, MAX_STATUSES_PER_CALL,
 };
@@ -115,6 +115,7 @@ fn setup_with_max_amount(fee_bps: u32, attester_share_bps: u32, max_amount: i128
         &CONSULT,
         &String::from_str(&env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
     registry.set_voucher_contract(&admin, &voucher_addr);
@@ -417,6 +418,7 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &(CONSULT_PRICE * 9 / 10),
+        &None::<String>,
     );
 
     let err = f
@@ -445,6 +447,7 @@ fn create_voucher_at_price_rejects_a_lowered_price() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     let id = fund(&f);
     assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
@@ -628,6 +631,7 @@ fn redirect_moves_a_funded_voucher_and_emits_event() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
 
     f.voucher.redirect(&f.funder, &id, &new_provider);
@@ -659,6 +663,7 @@ fn only_funder_can_redirect() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     let stranger = Address::generate(&f.env);
 
@@ -717,6 +722,7 @@ fn cannot_redirect_to_a_paused_service() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     f.registry
         .set_service_available(&new_provider, &CONSULT, &false);
@@ -740,6 +746,7 @@ fn cannot_redirect_when_new_provider_price_exceeds_voucher_amount() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &(CONSULT_PRICE + 1),
+        &None::<String>,
     );
 
     let err = f
@@ -762,6 +769,7 @@ fn cannot_redirect_a_claimed_voucher() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
 
     let err = f
@@ -889,6 +897,7 @@ fn overpayment_limit_rejects_overflowing_price_math() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &i128::MAX,
+        &None::<String>,
     );
 
     let err = f
@@ -1201,6 +1210,7 @@ fn reduce_uses_the_price_at_call_time() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &cheaper,
+        &None::<String>,
     );
 
     f.voucher.reduce_amount(&f.funder, &id, &cheaper);
@@ -1468,6 +1478,7 @@ fn quote_equals_settlement_for_every_amount() {
             // Priced at the amount: a voucher can be at most
             // MAX_OVERPAY_BPS above its listed price.
             &amount,
+            &None::<String>,
         );
 
         let (fee, net) = f.voucher.quote(&amount);
@@ -3337,6 +3348,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_rounding_policy",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "set_dispute_bond_bps",
         auth: signer("`admin`", admin_addr),
     },
@@ -3386,6 +3401,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_presence_threshold",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_rounding_policy",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -3566,6 +3585,7 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &CONSULT,
                 &String::from_str(env, "Outpatient consult"),
                 &CONSULT_PRICE,
+                &None::<String>,
             );
             voucher.redirect(&f.f.funder, &id, &provider);
         }
@@ -3677,6 +3697,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "set_escrow_cap_warn_bps" => {
             voucher.set_escrow_cap_warn_bps(&f.f.admin, &8_000u32);
         }
+        "set_rounding_policy" => {
+            voucher.set_rounding_policy(&f.f.admin, &RoundingPolicy::Nearest);
+        }
         "set_expiry_warning_intervals" => {
             voucher.set_expiry_warning_intervals(
                 &f.f.admin,
@@ -3718,6 +3741,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "get_presence_threshold" => {
             voucher.get_presence_threshold();
+        }
+        "get_rounding_policy" => {
+            voucher.get_rounding_policy();
         }
         "voucher_totals_by_status" => {
             voucher.voucher_totals_by_status(&VoucherStatus::Funded);
@@ -4905,6 +4931,7 @@ fn presence_threshold_defaults_to_zero_and_does_not_affect_vouchers() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &(CONSULT_PRICE * 10),
+        &None::<String>,
     );
     let id = fund_overpaid(&f, CONSULT_PRICE * 10);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
@@ -4923,6 +4950,7 @@ fn presence_threshold_requires_a_commitment_above_it() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &55_000_000,
+        &None::<String>,
     );
     let threshold = 2 * CONSULT_PRICE;
     f.voucher.set_presence_threshold(&f.admin, &threshold);
@@ -5260,6 +5288,7 @@ fn updated_ledger_is_stamped_by_every_transition() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
 
     sequence += 1;
@@ -5877,6 +5906,7 @@ fn math_overflow_in_fee_calculation() {
         &CONSULT,
         &String::from_str(&env, "Consult"),
         &CONSULT_PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
 
@@ -6186,6 +6216,7 @@ fn maximum_voucher_amount_is_inclusive() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &DEFAULT_MAX_VOUCHER_AMOUNT,
+        &None::<String>,
     );
     let id = fund_overpaid(&f, DEFAULT_MAX_VOUCHER_AMOUNT);
     assert_eq!(
@@ -6271,6 +6302,7 @@ fn max_amount_change_obeys_its_notice_period() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &new_max,
+        &None::<String>,
     );
     let id = fund_overpaid(&f, new_max);
     assert_eq!(f.voucher.get_voucher(&id).amount, new_max);
@@ -7480,3 +7512,77 @@ fn expiry_warning_skips_vouchers_that_can_no_longer_expire() {
     advance(&f.env, 24 * 60 * 60);
     assert!(!f.voucher.check_voucher_expiry(&funded));
 }
+
+#[test]
+fn rounding_policy_defaults_to_down() {
+    let f = setup();
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Down);
+}
+
+#[test]
+fn set_rounding_policy_round_trip() {
+    let f = setup();
+    f.voucher
+        .set_rounding_policy(&f.admin, &RoundingPolicy::Nearest);
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Nearest);
+    f.voucher.set_rounding_policy(&f.admin, &RoundingPolicy::Up);
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Up);
+    f.voucher
+        .set_rounding_policy(&f.admin, &RoundingPolicy::Down);
+    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Down);
+}
+
+#[test]
+fn rounding_down_truncates_in_favour_of_clinic() {
+    let f = setup();
+    // fee_bps = 100 (1%). Amount 101: fee = 101 * 100 / 10_000 = 1.01 → 1
+    let (fee, net) = f.voucher.quote(&101);
+    assert_eq!(fee, 1);
+    assert_eq!(net, 100);
+}
+
+#[test]
+fn rounding_nearest_rounds_to_closer_value() {
+    let f = setup();
+    f.voucher
+        .set_rounding_policy(&f.admin, &RoundingPolicy::Nearest);
+    // 101 * 100 = 10100; 10100 / 10000 = 1 remainder 100.
+    // 100 * 2 = 200 < 10000, so rounds down.
+    assert_eq!(f.voucher.quote(&101).0, 1);
+    // 150 * 100 = 15000; 15000 / 10000 = 1 remainder 5000.
+    // 5000 * 2 = 10000 >= 10000, so rounds up.
+    assert_eq!(f.voucher.quote(&150).0, 2);
+}
+
+#[test]
+fn rounding_up_favours_protocol() {
+    let f = setup();
+    f.voucher.set_rounding_policy(&f.admin, &RoundingPolicy::Up);
+    // 101 * 100 = 10100; remainder 100 > 0, so fee = 2.
+    assert_eq!(f.voucher.quote(&101).0, 2);
+    // Exact division: 100 * 100 = 10000 / 10000 = 1 remainder 0.
+    assert_eq!(f.voucher.quote(&100).0, 1);
+}
+
+#[test]
+fn settlement_shares_sum_to_escrow_under_every_policy() {
+    for policy in [
+        RoundingPolicy::Down,
+        RoundingPolicy::Nearest,
+        RoundingPolicy::Up,
+    ] {
+        for amount in [1i128, 3, 99, 101, 150, 999, 10_001, 30_000_000] {
+            let f = setup();
+            f.voucher.set_rounding_policy(&f.admin, &policy);
+            let (fee, net) = f.voucher.quote(&amount);
+            assert_eq!(
+                fee + net,
+                amount,
+                "fee + net != amount for {amount} under {policy:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod dispute_fuzz;

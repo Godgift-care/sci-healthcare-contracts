@@ -8,6 +8,8 @@ pub use sci_common::AdminProposed;
 pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
 
+use crate::types::RoundingPolicy;
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Initialized {
@@ -338,4 +340,13 @@ pub struct MaxAmountChanged {
     pub admin: Address,
     pub previous_max_amount: i128,
     pub new_max_amount: i128,
+}
+
+/// The admin changed the fee-rounding policy.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoundingPolicyChanged {
+    #[topic]
+    pub admin: Address,
+    pub policy: RoundingPolicy,
 }

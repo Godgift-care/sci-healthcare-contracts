@@ -151,6 +151,7 @@ fn setup() -> Fixture {
         &SERVICE,
         &String::from_str(&env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
     registry.set_voucher_contract(&admin, &voucher_addr);

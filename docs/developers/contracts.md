@@ -104,7 +104,7 @@ pub struct ServiceItem {
 | `initialize` | `admin: Address` | `()` | once | `AlreadyInitialized` |
 | `register_provider` | `owner, name, country` | `()` | `owner` | `EmptyName`, `InvalidCountry`, `ProviderExists` |
 | `set_provider_status` | `caller, provider_addr, status` | `()` | `caller` | `NotAuthorized`, `ProviderNotFound` |
-| `upsert_service` | `provider_addr, code, label, price` | `()` | `provider_addr` | `InvalidPrice`, `EmptyName`, `ProviderNotActive`, `PriceIncreaseNeedsNotice` |
+| `upsert_service` | `provider_addr, code, label, price, metadata_uri` | `()` | `provider_addr` | `InvalidPrice`, `EmptyName`, `ValueTooLong`, `MetadataUriTooLong`, `ProviderNotActive`, `PriceIncreaseNeedsNotice` |
 | `schedule_service_price` | `provider_addr, code, price, effective_at` | `()` | `provider_addr` | `InvalidPrice`, `ProviderNotActive`, `ServiceNotFound`, `PriceNoticeTooShort` |
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_service_available` | `provider_addr, code, available: bool` | `()` | `provider_addr` | `ServiceNotFound` |
@@ -313,7 +313,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `verification_evidence_set` | `provider` | `evidence_hash` |
 | `verification_expiry_set` | `provider` | `expires_at` |
 | `verification_expiring_soon` | `provider` | `expires_at`, `now` |
-| `service_upserted` | `provider`, `code` | `label`, `price` |
+| `service_upserted` | `provider`, `code` | `label`, `price`, `metadata_uri` |
 | `service_removed` | `provider` | `code` |
 | `service_price_scheduled` | `provider`, `code` | `price`, `effective_at` |
 | `service_availability_changed` | `provider`, `code` | `available` |
@@ -420,6 +420,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `get_expiry_warning_intervals` | — | `Vec<u64>` | view |
 | `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
 | `set_escrow_cap_warn_bps` | `admin, bps: u32` | `()` | `admin` |
+| `set_rounding_policy` | `admin, policy: RoundingPolicy` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -432,6 +433,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `get_max_escrow_per_provider` | — | `i128` | view |
 | `get_escrow_cap_warn_bps` | — | `u32` | view |
 | `get_presence_threshold` | — | `i128` | view |
+| `get_rounding_policy` | — | `RoundingPolicy` | view |
 | `get_dispute_bond_bps` | — | `u32` | view |
 | `get_dispute_bond` | `voucher_id` | `i128` | view |
 | `get_exposure` | `provider` | `Exposure` | view |
@@ -487,6 +489,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `check_voucher_expiry` | none (permissionless) |
 | `set_presence_threshold` | `admin` |
 | `set_escrow_cap_warn_bps` | `admin` |
+| `set_rounding_policy` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
 | `get_pending_max_amount` | none (view) |
@@ -497,6 +500,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_max_escrow_per_provider` | none (view) |
 | `get_escrow_cap_warn_bps` | none (view) |
 | `get_presence_threshold` | none (view) |
+| `get_rounding_policy` | none (view) |
 | `get_dispute_bond_bps` | none (view) |
 | `get_dispute_bond` | none (view) |
 | `get_exposure` | none (view) |
@@ -546,6 +550,8 @@ rejects the voucher's own provider even if it holds that role.
 **`set_dispute_window_bounds`** — caller is admin; `1 ≤ min ≤ max` (`InvalidDisputeWindow`). The range a funder's per-voucher window must fall in; `DEFAULT_DISPUTE_WINDOW_BOUNDS` is one day to thirty. Applies to vouchers funded afterwards. Emits `dispute_window_bounds_changed`.
 
 **`set_presence_threshold`** — caller is admin; `threshold` ≥ 0 (`InvalidPresenceThreshold`). Above the threshold, a new voucher must carry a `presence_commitment`; `0`, the default, disables the protocol-level requirement, and vouchers already funded are unaffected. Emits `presence_threshold_changed { admin, threshold }`; `get_presence_threshold` reads it.
+
+**`set_rounding_policy`** — caller is admin. Decides who keeps the fraction when a basis-point share does not divide evenly: `Down` (the default, and what the contract did before the policy existed) leaves it with the clinic, `Nearest` rounds to the closest stroop with ties to the protocol, and `Up` always gives it to the protocol. Applies to the protocol fee and the attester share from the next call on; vouchers already settled are unaffected. Emits `rounding_policy_changed { admin, policy }`; `get_rounding_policy` reads it.
 
 **`statuses`** — returns the current status of up to `MAX_STATUSES_PER_CALL` (50) vouchers, in the order the ids were given. Unknown ids are omitted and ids beyond the cap are ignored, so a larger wallet list is paged. It is a view and deliberately does **not** extend any voucher's TTL, unlike `get_voucher`.
 
@@ -655,6 +661,7 @@ rejects the voucher's own provider even if it holds that role.
 
 | `escrow_cap_warn_bps_changed` | `admin` | `bps` |
 | `escrow_cap_warning` | `provider` | `exposure`, `cap`, `bps` |
+| `rounding_policy_changed` | `admin` | `policy` |
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
 > The table is checked against the `#[contractevent]` structs in `contracts/voucher/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.

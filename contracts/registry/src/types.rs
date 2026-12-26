@@ -108,6 +108,9 @@ pub struct ServiceItem {
     pub pending_price: i128,
     /// When `pending_price` takes effect. 0 if nothing is scheduled.
     pub effective_at: u64,
+    /// Optional off-chain metadata URI describing this service, bounded to
+    /// `MAX_METADATA_URI_LEN` bytes. `None` for services without one.
+    pub metadata_uri: Option<String>,
 }
 
 impl ServiceItem {
@@ -249,6 +252,9 @@ pub enum RegistryError {
     TokenAmountMismatch = 19,
     /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
+    /// `upsert_service` was given a `metadata_uri` longer than
+    /// `MAX_METADATA_URI_LEN`.
+    MetadataUriTooLong = 22,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
@@ -361,6 +367,7 @@ mod tests {
             available: true,
             pending_price: 200,
             effective_at: 1000,
+            metadata_uri: None,
         };
         // Before effective_at: no change
         item.apply_due_price(999);
