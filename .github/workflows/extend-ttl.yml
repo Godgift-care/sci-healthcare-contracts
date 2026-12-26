@@ -2,7 +2,10 @@ name: Extend contract TTLs
 
 # Extends the instance and code TTLs for every contract in
 # deployments/testnet.env weekly, so idle testnet deployments do not archive.
-#
+
+permissions:
+  contents: read
+  actions: read
 # Requires a GitHub secret named EXTEND_SECRET holding the secret key of a
 # funded Stellar account on testnet. Without the secret (forks, dependabot)
 # the job passes with a notice instead of failing.

@@ -5,7 +5,7 @@ nav_order: 10
 
 # Contract reference
 
-Looking up an `Error(Contract, #N)`? Every code, with its meaning and what to do, is in the [error code reference](errors.md).
+Looking up an `Error(Contract, #N)`? Every code, with its meaning and what to do, is in the [error code reference](errors.md). The [contract interface reference](interface-reference.md) is generated from the wasm specs and lists every function signature, type, error and event the Stellar host exposes.
 
 Three contracts. `registry` and `receipt` hold no references and deploy first; `voucher` points at both and deploys last.
 
@@ -116,8 +116,9 @@ pub struct ServiceItem {
 | `remove_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `add_verifier` | `admin, verifier` | `()` | `admin` | `NotAuthorized` |
 | `remove_verifier` | `admin, verifier` | `()` | `admin` | `NotAuthorized` |
-| `delegate_operator` | `provider, operator` | `()` | `provider` | `InvalidOperator` |
-| `revoke_operator` | `provider` | `()` | `provider` | `NotAuthorized` |
+| `set_voucher_contract` | `admin, voucher` | `()` | `admin` | `NotAuthorized` |
+| `record_attestation` | `voucher, attester, voucher_id: u64` | `()` | `voucher` | `NotAuthorized` |
+| `record_dispute_upheld` | `voucher, attester, voucher_id: u64` | `()` | `voucher` | `NotAuthorized` |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` | `NotAuthorized` |
 | `accept_admin` | `new_admin` | `()` | `new_admin` | `NoPendingAdmin`, `NotAuthorized` |
 | `get_pending_admin` | — | `Option<Address>` | view | — |
@@ -133,6 +134,8 @@ pub struct ServiceItem {
 | `is_service_available` | `provider_addr, code` | `bool` | view | — |
 | `is_attester` | `addr` | `bool` | view | — |
 | `list_attesters` | `start, limit: u32` | `Vec<Address>` | view | — |
+| `attester_stats` | `attester` | `AttesterStats` | view | — |
+| `get_voucher_contract` | — | `Option<Address>` | view | — |
 | `get_capacity` | `provider_addr` | `u32` | view | — |
 | `is_verifier` | `addr` | `bool` | view | — |
 | `get_admin` | — | `Address` | view | `NotInitialized` |
@@ -143,6 +146,21 @@ pub struct ServiceItem {
 ### Delegated operators
 
 A provider may delegate one secondary address with `delegate_operator(provider, operator)`; the provider owner signs the delegation, the operator must differ from the provider (`InvalidOperator`), and setting a new operator replaces the old one. The delegated operator can then call the voucher contract's provider actions (`claim`, `claim_with_proof`, `release_claim`, `decline`, `respond_to_dispute`) and `attest` on the provider's behalf. The delegation is recorded on-chain, readable with `get_operator` / `is_operator`, and revoked with `revoke_operator(provider)`. It emits `operator_delegated` and `operator_revoked`.
+
+### Attester track record
+
+`attester_stats(attester)` returns `AttesterStats { attestations: u32, disputes_upheld: u32 }`, so anyone choosing or auditing an attester can read their record without an indexer. An address with no record reads as zero, and the record stays after the attester is removed.
+
+| Counter | Goes up when |
+| --- | --- |
+| `attestations` | the voucher contract accepts an `attest` |
+| `disputes_upheld` | the admin refunds the funder in full, by `resolve_dispute(.., true)` or `resolve_split(.., 0)`, on a voucher this attester had attested |
+
+A rejected dispute, a split that pays the clinic anything, and a dispute refunded because nobody resolved it in 30 days are not counted as upheld: none of them is a finding that the attestation was wrong.
+
+Only the voucher contract writes the counters. The admin names it once with `set_voucher_contract(admin, voucher)` (`scripts/deploy.sh` does this), and `record_attestation` and `record_dispute_upheld` refuse everyone else. Nothing is counted before that call. The voucher contract treats recording as best effort, so a registry that refuses never blocks an attestation or a refund.
+
+Each change emits `attestation_recorded` or `dispute_upheld_recorded` with the voucher id and the **new total**. The record can therefore be rebuilt from events by counting them, and checked against the latest total.
 
 ### Service categories
 
@@ -216,27 +234,26 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_registration_deposit` | `admin` |
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
-| `update_provider_category` | `provider_addr` |
+| `update_provider` | `owner` |
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
+| `update_provider_category` | `provider_addr` |
 | `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
-| `schedule_service_price` | `provider_addr` |
 | `remove_service` | `provider_addr` |
+| `schedule_service_price` | `provider_addr` |
 | `set_service_available` | `provider_addr` |
 | `set_capacity` | `provider_addr` |
 | `add_attester` | `admin` |
 | `remove_attester` | `admin` |
-| `add_verifier` | `admin` |
-| `remove_verifier` | `admin` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
+| `providers_in` | none (view) |
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
 | `list_providers` | none (view) |
 | `provider_counts` | none (view) |
-| `providers_in` | none (view) |
 | `is_active_provider` | none (view) |
 | `get_service` | none (view) |
 | `get_services` | none (view) |
@@ -246,7 +263,22 @@ Every public function, with the exact signer it demands — no signature that is
 | `is_attester` | none (view) |
 | `list_attesters` | none (view) |
 | `get_capacity` | none (view) |
+| `add_category` | `admin` |
+| `deprecate_category` | `admin` |
+| `set_category_gate` | `admin` |
+| `get_category` | none (view) |
+| `is_category_active` | none (view) |
+| `add_verifier` | `admin` |
+| `remove_verifier` | `admin` |
 | `is_verifier` | none (view) |
+| `set_voucher_contract` | `admin` |
+| `get_voucher_contract` | none (view) |
+| `record_attestation` | `voucher` |
+| `record_dispute_upheld` | `voucher` |
+| `attester_stats` | none (view) |
+| `get_storage_version` | none (view) |
+| `upgrade` | `admin` |
+| `migrate` | `admin` |
 | `version` | none (view) |
 
 A signer is not the same as a role: `admin` must be the stored admin **and** sign, and the two checks are ordered so a wrong `admin` argument fails before any signature is requested.
@@ -271,18 +303,44 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 14 | `InvalidTransition` |
 | 15 | `LargePriceJumpNeedsConfirmation` |
 | 16 | `MissingReasonCode` |
-| 17 | `ValueTooLong` |
-| 18 | `InvalidDepositAmount` |
-| 19 | `TokenTransferFailed` |
-| 20 | `TokenAmountMismatch` |
-| 21 | `InvalidOperator` |
+| 17 | `InvalidDepositAmount` |
+| 18 | `TokenTransferFailed` |
+| 19 | `TokenAmountMismatch` |
+| 20 | `ValueTooLong` |
 | 90 | `UnknownCategory` |
 | 91 | `CategoryDeprecated` |
 | 92 | `CategoryExists` |
 
 ### Events
 
-`provider_registered`, `provider_status_changed`, `service_upserted`, `service_removed`, `service_price_scheduled` (topics `provider`, `code`; data `price`, `effective_at`), `service_availability_changed` (topics `provider`, `code`; data `available`), `capacity_changed` (topic `provider`; data `max_outstanding`), `attester_added`, `attester_removed`, `verifier_added`, `verifier_removed`, `admin_changed`, `initialized`
+| Event | Topics | Data |
+| --- | --- | --- |
+| `initialized` | — | `admin` |
+| `provider_registered` | `provider` | `name`, `country`, `registered_at`, `category` |
+| `provider_updated` | `owner` | `name`, `country` |
+| `provider_category_changed` | `provider` | `category` |
+| `provider_status_changed` | `provider` | `status`, `reason_code` |
+| `verification_evidence_set` | `provider` | `evidence_hash` |
+| `verification_expiry_set` | `provider` | `expires_at` |
+| `verification_expiring_soon` | `provider` | `expires_at`, `now` |
+| `service_upserted` | `provider`, `code` | `label`, `price` |
+| `service_removed` | `provider` | `code` |
+| `service_price_scheduled` | `provider`, `code` | `price`, `effective_at` |
+| `service_availability_changed` | `provider`, `code` | `available` |
+| `attester_added` | `attester` | — |
+| `capacity_changed` | `provider` | `max_outstanding` |
+| `attester_removed` | `attester` | — |
+| `voucher_contract_set` | `admin` | `voucher` |
+| `attestation_recorded` | `attester` | `voucher_id`, `attestations` |
+| `dispute_upheld_recorded` | `attester` | `voucher_id`, `disputes_upheld` |
+| `verifier_added` | `verifier` | — |
+| `verifier_removed` | `verifier` | — |
+
+`admin_proposed` and `admin_changed` are defined once in `sci-common` and emitted by every contract that uses the two-step admin handover. See the [shared events](#shared-events-sci-common) table below.
+
+> Fields listed under **Topics** are published in the event's topic list, **not** in its data map. The table is checked against the `#[contractevent]` structs in `contracts/registry/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.
+
+The full schema — every topic, data field, type and the function that emits it — is in [Reading contract events](events.md).
 
 ---
 
@@ -361,6 +419,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `attest` | `attester, voucher_id` | `()` | `attester` |
 | `dispute` | `funder, voucher_id, reason_code` | `()` | `funder` |
 | `respond_to_dispute` | `provider, voucher_id, response_code` | `()` | `provider` |
+| `release_claim` | `provider, voucher_id` | `()` | `provider` |
 | `settle` | `voucher_id` | `()` | **none** |
 | `refund` | `voucher_id` | `()` | **none** |
 | `resolve_dispute` | `admin, voucher_id, refund_funder: bool` | `()` | `admin` |
@@ -368,8 +427,11 @@ pub struct Exposure {            // a clinic's open vouchers
 | `set_attestation_cap` | `admin, cap: u32` | `()` | `admin` |
 | `set_dispute_window_bounds` | `admin, min: u64, max: u64` | `()` | `admin` |
 | `set_max_escrow_per_provider` | `admin, max: i128` | `()` | `admin` |
-| `set_presence_threshold` | `admin, threshold: i128` | `()` | `admin` |
-| `set_transfer_enabled` | `admin, enabled: bool` | `()` | `admin` |
+| `set_dispute_bond_bps` | `admin, bps: u32` | `()` | `admin` |
+| `set_expiry_warning_intervals` | `admin, intervals: Vec<u64>` | `()` | `admin` |
+| `get_expiry_warning_intervals` | — | `Vec<u64>` | view |
+| `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
+| `set_escrow_cap_warn_bps` | `admin, bps: u32` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -380,8 +442,12 @@ pub struct Exposure {            // a clinic's open vouchers
 | `refundable_at` | `voucher_id` | `u64` | view |
 | `statuses` | `ids: Vec<u64>` | `Vec<(u64, VoucherStatus)>` | view |
 | `get_max_escrow_per_provider` | — | `i128` | view |
+| `get_escrow_cap_warn_bps` | — | `u32` | view |
 | `get_presence_threshold` | — | `i128` | view |
+| `get_dispute_bond_bps` | — | `u32` | view |
+| `get_dispute_bond` | `voucher_id` | `i128` | view |
 | `get_exposure` | `provider` | `Exposure` | view |
+| `voucher_totals_by_status` | `status: VoucherStatus` | `StatusTotals` | view |
 | `get_attestation_cap` | — | `u32` | view |
 | `attestations_left` | `attester` | `u32` | view |
 | `get_pending_admin` | — | `Option<Address>` | view |
@@ -399,6 +465,8 @@ pub struct Exposure {            // a clinic's open vouchers
 
 `settle` and `refund` take no authorisation deliberately: a clinic that has delivered attested care must never depend on the funder or an operator to be paid. [Running a settlement keeper](keepers.md) explains how to call them for everyone.
 
+**Dispute bond.** `set_dispute_bond_bps(admin, bps)` makes a funder post a refundable bond with `dispute`: `bps` of the voucher amount, rounded down. It is `0` (off) by default and at most `MAX_DISPUTE_BOND_BPS` (1,000, or 10%); more fails with `InvalidDisputeBond`. `get_dispute_bond(voucher_id)` is the bond held now, and `escrow_summary` counts it as open escrow. Who gets it back is in [economics](../protocol/economics.md#the-dispute-bond).
+
 ### Authorisation matrix
 
 Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contracts/voucher/src/test.rs` drives both `authorisation_matrix_matches_every_public_function` — which calls each row and asserts `env.auths()` holds exactly that address — and this table, through `authorisation_table_in_the_docs_matches_the_matrix`.
@@ -415,6 +483,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `claim` | `provider` |
 | `claim_with_proof` | `provider` |
 | `decline` | `provider` |
+| `release_claim` | `provider` |
 | `attest` | `attester` |
 | `dispute` | `funder` |
 | `respond_to_dispute` | `provider` |
@@ -425,19 +494,29 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_attestation_cap` | `admin` |
 | `set_dispute_window_bounds` | `admin` |
 | `set_max_escrow_per_provider` | `admin` |
+| `set_dispute_bond_bps` | `admin` |
+| `set_expiry_warning_intervals` | `admin` |
+| `get_expiry_warning_intervals` | none (view) |
+| `check_voucher_expiry` | none (permissionless) |
+| `set_presence_threshold` | `admin` |
+| `set_escrow_cap_warn_bps` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
+| `get_pending_max_amount` | none (view) |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `get_dispute_window_bounds` | none (view) |
 | `get_voucher_options` | none (view) |
 | `get_max_escrow_per_provider` | none (view) |
+| `get_escrow_cap_warn_bps` | none (view) |
 | `get_presence_threshold` | none (view) |
+| `get_dispute_bond_bps` | none (view) |
+| `get_dispute_bond` | none (view) |
 | `get_exposure` | none (view) |
+| `voucher_totals_by_status` | none (view) |
 | `get_attestation_cap` | none (view) |
 | `attestations_left` | none (view) |
 | `get_pending_admin` | none (view) |
-| `get_pending_max_amount` | none (view) |
 | `refundable_at` | none (view) |
 | `get_voucher` | none (view) |
 | `statuses` | none (view) |
@@ -445,6 +524,9 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `next_voucher_id` | none (view) |
 | `quote` | none (view) |
 | `escrow_summary` | none (view) |
+| `get_storage_version` | none (view) |
+| `upgrade` | `admin` |
+| `migrate` | `admin` |
 | `version` | none (view) |
 
 `settle` and `refund` are the two permissionless rows, and that is the point:
@@ -502,45 +584,59 @@ rejects the voucher's own provider even if it holds that role.
 
 ### Errors
 
-| # | Variant | # | Variant |
-| --- | --- | --- | --- |
-| 1 | `AlreadyInitialized` | 9 | `InvalidExpiry` |
-| 2 | `NotInitialized` | 10 | `InvalidStatus` |
-| 3 | `NotAuthorized` | 11 | `VoucherExpired` |
-| 4 | `VoucherNotFound` | 12 | `NotYetExpired` |
-| 5 | `ProviderNotActive` | 13 | `DisputeWindowOpen` |
-| 6 | `ServiceNotOffered` | 14 | `DisputeWindowClosed` |
-| 7 | `AmountBelowPrice` | 15 | `InvalidFee` |
-| 8 | `InvalidAmount` | 16 | `MathOverflow` |
-|  |  | 17 | `NoPendingAdmin` |
-|  |  | 18 | `ServiceUnavailable` |
-|  |  | 19 | `AttestationCapReached` |
-|  |  | 20 | `InvalidAttestationCap` |
-|  |  | 21 | `InvalidAttesterShare` |
-|  |  | 22 | `AmountNotReduced` |
-|  |  | 23 | `EscrowShortfall` |
-|  |  | 24 | `TokenTransferFailed` |
-|  |  | 25 | `ProviderAtCapacity` |
-|  |  | 26 | `EscrowCapReached` |
-|  |  | 27 | `InvalidEscrowCap` |
-|  |  | 28 | `PresenceProofRequired` |
-|  |  | 29 | `InvalidPresenceProof` |
-|  |  | 30 | `NoPresenceCommitment` |
-|  |  | 31 | `InvalidDisputeWindow` |
-|  |  | 32 | `PresenceCommitmentRequired` |
-|  |  | 33 | `InvalidPresenceThreshold` |
-|  |  | 34 | `TokenAmountMismatch` |
-|  |  | 35 | `InvalidResponseCode` |
-|  |  | 36 | `DisputeAlreadyResponded` |
-|  |  | 37 | `InvalidMaxAmount` |
-|  |  | 38 | `AmountExceedsMax` |
-|  |  | 39 | `MaxAmountNoticeTooShort` |
-|  |  | 40 | `NoPendingMaxAmount` |
-|  |  | 41 | `MaxAmountChangeNotReady` |
-|  |  | 42 | `PriceChanged` |
-|  |  | 43 | `AmountAboveMaxPrice` |
-|  |  | 44 | `SelfFunded` |
-|  |  | 45 | `TransfersDisabled` |
+| # | Variant |
+| --- | --- |
+| 1 | `AlreadyInitialized` |
+| 2 | `NotInitialized` |
+| 3 | `NotAuthorized` |
+| 4 | `VoucherNotFound` |
+| 5 | `ProviderNotActive` |
+| 6 | `ServiceNotOffered` |
+| 7 | `AmountBelowPrice` |
+| 8 | `InvalidAmount` |
+| 9 | `InvalidExpiry` |
+| 10 | `InvalidStatus` |
+| 11 | `VoucherExpired` |
+| 12 | `NotYetExpired` |
+| 13 | `DisputeWindowOpen` |
+| 14 | `DisputeWindowClosed` |
+| 15 | `InvalidFee` |
+| 16 | `MathOverflow` |
+| 17 | `NoPendingAdmin` |
+| 18 | `ServiceUnavailable` |
+| 19 | `AttestationCapReached` |
+| 20 | `InvalidAttestationCap` |
+| 21 | `InvalidAttesterShare` |
+| 22 | `AmountNotReduced` |
+| 23 | `EscrowShortfall` |
+| 24 | `TokenTransferFailed` |
+| 25 | `ProviderAtCapacity` |
+| 26 | `EscrowCapReached` |
+| 27 | `InvalidEscrowCap` |
+| 28 | `PresenceProofRequired` |
+| 29 | `InvalidPresenceProof` |
+| 30 | `NoPresenceCommitment` |
+| 31 | `InvalidDisputeWindow` |
+| 35 | `AmountAboveMaxPrice` |
+| 36 | `InvalidMaxAmount` |
+| 37 | `MaxAmountNoticeTooShort` |
+| 38 | `NoPendingMaxAmount` |
+| 39 | `MaxAmountChangeNotReady` |
+| 40 | `DisputeAlreadyResponded` |
+| 41 | `InvalidResponseCode` |
+| 42 | `SelfFunded` |
+| 43 | `PresenceCommitmentRequired` |
+| 44 | `AmountExceedsMax` |
+| 45 | `PriceChanged` |
+| 46 | `TokenAmountMismatch` |
+| 47 | `InvalidPresenceThreshold` |
+| 48 | `InvalidOutcomeCode` |
+| 49 | `CoFunderAlreadySet` |
+| 50 | `InvalidCoFunderAmount` |
+| 51 | `InvalidCoFunder` |
+| 52 | `ReceiptMintFailed` |
+| 53 | `InvalidDisputeBond` |
+| 54 | `InvalidExpiryWarningInterval` |
 
 ### Events
 
@@ -562,11 +658,16 @@ rejects the voucher's own provider even if it holds that role.
 | `attestation_cap_changed` | `admin` | `cap` |
 | `dispute_window_bounds_changed` | `admin` | `min`, `max` |
 | `escrow_cap_changed` | `admin` | `max` |
-| `presence_threshold_changed` | `admin` | `threshold` |
+| `max_amount_changed` | `admin` | `previous_max_amount`, `new_max_amount` |
 | `claim_released` | `provider` | `voucher_id` |
-| `voucher_transferred` | `funder` | `voucher_id`, `old_ref`, `new_ref` |
-| `transfer_gate_changed` | `admin` | `enabled` |
+| `dispute_bond_changed` | `admin` | `bps` |
+| `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |
+| `dispute_bond_released` | `funder`, `provider` | `voucher_id`, `returned`, `forfeited` |
+| `presence_threshold_changed` | `admin` | `threshold` |
+| `voucher_expiring_soon` | `funder` | `voucher_id`, `provider`, `service_code`, `amount`, `expires_at`, `interval_secs`, `now` |
 
+| `escrow_cap_warn_bps_changed` | `admin` | `bps` |
+| `escrow_cap_warning` | `provider` | `exposure`, `cap`, `bps` |
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
 > The table is checked against the `#[contractevent]` structs in `contracts/voucher/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.
@@ -614,6 +715,7 @@ pub struct Receipt {
 | `propose_minter` | `admin, new_minter` | `()` | `admin` |
 | `accept_minter` | `new_minter` | `()` | `new_minter` |
 | `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net` | `()` | `minter` |
+| `bump` | `ids: Vec<u64>` | `()` | **none** |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |
 | `count_for` | `beneficiary_ref` | `u32` | view |
@@ -644,7 +746,7 @@ Receipts are soulbound: there is deliberately no transfer function, so a receipt
 
 **`totals`** returns the protocol-wide `(receipt_count, total_amount)` and is updated atomically by every successful `mint`. Both counters use checked arithmetic and refuse an overflowing mint with `MathOverflow` (#9). On an already-deployed instance, the aggregate starts at zero and counts mints after this change; it does not reconstruct older receipts.
 
-**`bump(ids)`** is permissionless and extends the persistent TTL of existing receipts without changing their fields. Reading each id restores an archived entry before its TTL is extended. It accepts at most `MAX_RECEIPTS_PER_BUMP` (50) ids; larger batches fail with `BatchTooLarge` (#10), and missing ids are ignored. Split larger lists into separate calls.
+**`bump(ids)`** is permissionless and extends the persistent TTL of existing receipts without changing their fields. Reading each id restores an archived entry before its TTL is extended. It accepts at most `MAX_RECEIPTS_PER_BUMP` (50) ids; larger batches fail with `BatchTooLarge` (#11), and missing ids are ignored. Split larger lists into separate calls.
 
 ### Authorisation matrix
 
@@ -671,6 +773,10 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `receipt_uri` | none (view) |
 | `get_minter` | none (view) |
 | `get_admin` | none (view) |
+| `bump` | none (permissionless) |
+| `get_storage_version` | none (view) |
+| `upgrade` | `admin` |
+| `migrate` | `admin` |
 | `version` | none (view) |
 
 ### Errors
@@ -687,6 +793,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 8 | `NoPendingMinter` |
 | 9 | `MathOverflow` |
 | 10 | `AmountSplitMismatch` |
+| 11 | `BatchTooLarge` |
 
 ### Events
 
@@ -713,6 +820,8 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 | `drip` | `to` | `i128` | `to` |
 | `set_drip` | `admin, amount, cooldown` | `()` | `admin` |
 | `set_paused` | `admin, paused` | `()` | `admin` |
+| `set_daily_cap_exempt` | `admin, address, exempt` | `()` | `admin` |
+| `is_daily_cap_exempt` | `address` | `bool` | view |
 | `release_token_admin` | `admin, new_admin` | `()` | `admin` |
 | `get_config` | — | `FaucetConfig` | view |
 | `next_drip_at` | `to` | `u64` (0 if allowed now) | view |
@@ -723,6 +832,8 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 `initialize` sets a `daily_cap` — the total base units the faucet may mint per UTC day across every address combined. The counter resets at each day boundary, and drips beyond it are rejected with `DailyCapReached`. The admin can pause the faucet with `set_paused(admin, true)` without giving up the token admin role; while paused, every `drip` is rejected with `Paused`.
 
 `initialize` also sets a per-address `lifetime_cap`: the total base units one address may ever receive. It is tracked in a persistent counter per address and never resets, so an address at its cap is rejected with `LifetimeCapReached` even on a new UTC day. A `lifetime_cap` of `0` means unlimited; a negative value is rejected with `InvalidAmount`. The counter is TTL-extended on every read and write.
+
+`set_drip(admin, amount, cooldown)` changes the drip amount and per-address cooldown at runtime without redeploying, emitting `drip_changed { amount, cooldown }` so indexers and the admin audit trail see every change. Validation bounds the new settings: `amount` must be positive and no larger than the shared `daily_cap` (`InvalidAmount`), so one drip can never be permanently blocked by the cap, and `cooldown` must be at most `MAX_COOLDOWN_SECS` (30 days; `0` is allowed) so a typo cannot lock every address out for longer than a demo period. `initialize` applies the same bounds. The deployment script passes `DRIP`, `COOLDOWN`, `DAILY_CAP` and `LIFETIME_CAP` environment variables, so each network or demo deployment can choose its own configuration.
 
 On testnet the faucet drips 50 USDC once a day: [`CCB25WG7DQ2CSNXPTOHZO2PDZ324FQPZLH3LSNCCLWYM3FEH52GEXC47`](https://stellar.expert/explorer/testnet/contract/CCB25WG7DQ2CSNXPTOHZO2PDZ324FQPZLH3LSNCCLWYM3FEH52GEXC47).
 
@@ -736,6 +847,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `drip` | `to` |
 | `set_drip` | `admin` |
 | `set_paused` | `admin` |
+| `set_daily_cap_exempt` | `admin` |
+| `is_daily_cap_exempt` | none (view) |
 | `release_token_admin` | `admin` |
 | `get_config` | none (view) |
 | `next_drip_at` | none (view) |
@@ -758,8 +871,11 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- | --- |
 | `dripped` | `to` | `amount` |
 | `drip_changed` | — | `amount`, `cooldown` |
+| `daily_cap_exemption_changed` | `address` | `exempt` |
 
 `drip_changed` is published by `set_drip` so configuration changes are auditable. Its data map is keyed by field name; topics are unchanged.
+
+`daily_cap_exemption_changed` is published by `set_daily_cap_exempt` every time the admin adds or removes an address from the daily-cap exemption list, so the list stays auditable off-chain even though storage only holds the addresses currently exempt.
 
 ---
 
@@ -878,7 +994,7 @@ the same change.
 
 ## Shared events (sci-common)
 
-The two admin-handover events are defined once in `contracts/common/src/lib.rs`
+The two admin-handover events are defined once in `contracts/common/src/admin.rs`
 and emitted by every contract that uses the two-step handover (`registry`,
 `voucher`, `receipt`, and `sponsor`). Moving the definition to `sci-common`
 means five copies cannot drift apart, and an indexer needs only one decoder for
@@ -888,6 +1004,11 @@ both events across all contracts.
 | --- | --- | --- |
 | `admin_proposed` | `admin` | `pending_admin` |
 | `admin_changed` | — | `new_admin` |
+
+`upgraded` (no topics; data `new_wasm_hash`) is shared by the three upgradable
+contracts, `registry`, `voucher` and `receipt`. It is in its own crate,
+`contracts/common-upgrade`, so the other contracts do not carry its interface
+spec; see [contract wasm size](wasm-size.md).
 
 The topics and data are byte-identical to the per-contract definitions they
 replaced, so existing indexers and event decoders need no change.
@@ -995,7 +1116,7 @@ with the current types and compares it with a freshly built value.
 Adding, removing, renaming or reordering a field makes the old fixture fail to
 decode (or decode to a different value). That is a breaking storage change: keep
 the old layout, put new fields under a new data key with a default, or add a
-versioned migration before refreshing the fixture. Refreshing is deliberately
+versioned migration (see the [upgrade runbook](upgrade-runbook.md)) before refreshing the fixture. Refreshing is deliberately
 explicit and should happen only at release time:
 
 ```bash

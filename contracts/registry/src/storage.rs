@@ -1,7 +1,7 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
+use crate::types::{AttesterStats, DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
 
 /// Most providers one `list_providers` call may return.
 ///
@@ -27,6 +27,19 @@ pub(crate) fn has_admin(env: &Env) -> bool {
 
 pub(crate) fn read_pending_admin(env: &Env) -> Option<Address> {
     common::read_pending_admin(env, &DataKey::PendingAdmin)
+}
+
+pub(crate) fn read_expiry_warning_window(env: &Env, default: u64) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ExpiryWarningWindow)
+        .unwrap_or(default)
+}
+
+pub(crate) fn write_expiry_warning_window(env: &Env, window: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ExpiryWarningWindow, &window);
 }
 
 pub(crate) fn read_provider(env: &Env, addr: &Address) -> Result<Provider, RegistryError> {
@@ -118,6 +131,34 @@ pub(crate) fn write_capacity(env: &Env, addr: &Address, capacity: u32) {
 pub(crate) fn write_attester(env: &Env, addr: &Address, enabled: bool) {
     let key = DataKey::Attester(addr.clone());
     env.storage().persistent().set(&key, &enabled);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn read_voucher_contract(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&DataKey::VoucherContract)
+}
+
+pub(crate) fn write_voucher_contract(env: &Env, voucher: &Address) {
+    env.storage()
+        .instance()
+        .set(&DataKey::VoucherContract, voucher);
+}
+
+/// An attester's track record; all zero when nothing has been recorded.
+pub(crate) fn read_attester_stats(env: &Env, attester: &Address) -> AttesterStats {
+    let key = DataKey::AttesterStats(attester.clone());
+    match env.storage().persistent().get(&key) {
+        Some(stats) => {
+            common::extend_persistent(env, &key);
+            stats
+        }
+        None => AttesterStats::default(),
+    }
+}
+
+pub(crate) fn write_attester_stats(env: &Env, attester: &Address, stats: &AttesterStats) {
+    let key = DataKey::AttesterStats(attester.clone());
+    env.storage().persistent().set(&key, stats);
     common::extend_persistent(env, &key);
 }
 
@@ -232,28 +273,6 @@ pub(crate) fn increment_status_count(env: &Env, status: ProviderStatus) {
 pub(crate) fn decrement_status_count(env: &Env, status: ProviderStatus) {
     let count = read_status_count(env, status);
     write_status_count(env, status, &(count.saturating_sub(1)));
-}
-
-/// The address `provider` delegated to act on its behalf, if any.
-pub(crate) fn read_operator(env: &Env, provider: &Address) -> Option<Address> {
-    let key = DataKey::Operator(provider.clone());
-    let operator: Option<Address> = env.storage().persistent().get(&key);
-    if operator.is_some() {
-        common::extend_persistent(env, &key);
-    }
-    operator
-}
-
-pub(crate) fn write_operator(env: &Env, provider: &Address, operator: &Address) {
-    let key = DataKey::Operator(provider.clone());
-    env.storage().persistent().set(&key, operator);
-    common::extend_persistent(env, &key);
-}
-
-pub(crate) fn remove_operator(env: &Env, provider: &Address) {
-    env.storage()
-        .persistent()
-        .remove(&DataKey::Operator(provider.clone()));
 }
 
 /// Total number of registered providers.

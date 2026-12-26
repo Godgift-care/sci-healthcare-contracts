@@ -3,7 +3,7 @@ name: Changelog
 # Fails a pull request that changes anything under contracts/ without
 # touching CHANGELOG.md. Pull requests that do not touch contracts/ (docs,
 # CI, scripts, examples) always pass.
-#
+
 # Escape hatch: a maintainer adds the `skip-changelog` label to a change no
 # integrator can notice (a comment, a test-only refactor). The check re-runs
 # when a label is added or removed, and the auto-merge bot reads only the
