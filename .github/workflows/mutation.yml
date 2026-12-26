@@ -2,6 +2,10 @@ name: Mutation testing
 
 # Runs cargo-mutants on the voucher crate's fee and settlement arithmetic to
 # verify that every mutant in those paths is killed by an existing test.
+
+permissions:
+  contents: read
+  actions: read
 #
 # Schedule: weekly (Sundays 05:00 UTC) and on any PR that touches the voucher
 # source. Never blocks a merge: failures are reported as workflow annotations
@@ -36,7 +40,7 @@ jobs:
     # Non-blocking: surviving mutants are a finding, not a gate.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - uses: dtolnay/rust-toolchain@1.96.0
 

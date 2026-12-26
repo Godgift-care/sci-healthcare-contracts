@@ -5,7 +5,7 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::Upgraded;
+pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
 
 #[contractevent]
@@ -95,6 +95,40 @@ pub struct VoucherDisputed {
     /// Appended, after the original fields; see `VoucherClaimed`.
     pub service_code: u32,
     pub amount: i128,
+}
+
+/// The admin changed the bond a funder posts to dispute. `bps` is 0 when
+/// disputing is free.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondChanged {
+    #[topic]
+    pub admin: Address,
+    pub bps: u32,
+}
+
+/// A funder posted a bond with their dispute.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondPosted {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub amount: i128,
+}
+
+/// A dispute ended and its bond was paid out: `returned` to the funder and
+/// `forfeited` to the clinic. The two sum to the bond posted.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondReleased {
+    #[topic]
+    pub funder: Address,
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub returned: i128,
+    pub forfeited: i128,
 }
 
 #[contractevent]
@@ -277,4 +311,31 @@ pub struct EscrowCapWarning {
     pub exposure: i128,
     pub cap: i128,
     pub bps: u32,
+}
+
+/// Fired by `check_voucher_expiry` once per configured interval before a
+/// live voucher expires, so the indexer can trigger a reminder.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherExpiringSoon {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    pub expires_at: u64,
+    /// The configured interval (seconds before expiry) this warning is for.
+    pub interval_secs: u64,
+    pub now: u64,
+}
+
+/// The admin activated a scheduled change to the maximum voucher amount.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MaxAmountChanged {
+    #[topic]
+    pub admin: Address,
+    pub previous_max_amount: i128,
+    pub new_max_amount: i128,
 }

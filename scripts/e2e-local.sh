@@ -48,13 +48,24 @@ EOF
 RPC_URL_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) usage; exit 0 ;;
-    --network) NETWORK="${2:?--network requires an argument}"; shift ;;
-    --rpc-url) RPC_URL_ARG="${2:?--rpc-url requires an argument}"; shift ;;
-    -*) die "unknown option: $1" ;;
-    *)
-      if [ -z "$RPC_URL_ARG" ]; then RPC_URL_ARG="$1"; else die "unexpected argument: $1"; fi
-      shift; continue ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  --network)
+    NETWORK="${2:?--network requires an argument}"
+    shift
+    ;;
+  --rpc-url)
+    RPC_URL_ARG="${2:?--rpc-url requires an argument}"
+    shift
+    ;;
+  -*) die "unknown option: $1" ;;
+  *)
+    if [ -z "$RPC_URL_ARG" ]; then RPC_URL_ARG="$1"; else die "unexpected argument: $1"; fi
+    shift
+    continue
+    ;;
   esac
   shift
 done
@@ -148,7 +159,6 @@ step "Seeding with scripts/seed.sh"
 "$ROOT/scripts/seed.sh" "$NETWORK"
 
 step "Checking that voucher 1 is Attested on chain"
-# shellcheck disable=SC1090
 set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
