@@ -886,6 +886,8 @@ open and refunded ones return to the budget.
 | `min_voucher_age_secs` | How long a voucher must have been funded before it qualifies (the anti-farming wait). |
 | `eligible_countries` | ISO 3166-1 alpha-2 codes the clinic must be registered in. Empty means any country. |
 | `eligible_service_codes` | Service codes that qualify. Empty means any service. |
+| `eligible_providers` | Provider addresses that qualify. Empty means any provider, at most 20. |
+| `cap_per_provider` | Most this sponsor may commit to one provider across its matches. Zero means no per-provider cap. Worked out per provider and reduced when a matched voucher is refunded. |
 
 ### Geographic targeting
 
@@ -953,10 +955,13 @@ its ranking, so last epoch's board stays readable.
 sponsor has rules; the voucher exists, is `Funded`, is not expired and has not
 been matched; the sponsor did not fund it and neither did the desk (no
 self-matching, no matching a match); it is old enough and large enough; the
-clinic's country (`registry.get_provider_country`) and the service code are
-eligible; the match (`amount * match_bps / 10_000`, capped at
-`cap_per_voucher`) is not zero and fits the available budget; and the sponsor
-has fewer than `MAX_OPEN_MATCHES` (20) open matches. The voucher contract then
+clinic's country (`registry.get_provider_country`), any geographic targets set
+with `set_geo_rules`, provider list, and service code are eligible; the match
+(`amount * match_bps / 10_000`, capped at `cap_per_voucher`) is not zero, fits
+the available budget, and stays within `cap_per_provider` when one is set; and
+the sponsor has fewer than `MAX_OPEN_MATCHES` (20) open matches. When a
+per-provider cap appears full, the desk reconciles open matches first so a
+refunded match releases its share of the cap. The voucher contract then
 creates the matching voucher and applies its own checks (clinic active,
 service listed and not paused, amount between the service price and 20% above
 it); a refusal comes back as `VoucherCallFailed`. So a match larger than 1.2
@@ -1098,11 +1103,12 @@ stays in the live ledger. These are the numbers, all in ledgers:
 | Contract instance (config, admin, id counter) — all contracts | instance | every write | 7 days | 30 days |
 | `RegistrationDepositConfig` (registry) | instance | every registry write and deposit-config read | 7 days | 30 days |
 | `Voucher(id)` | persistent | every read and write | 30 days | 90 days |
-| `Provider`, `Service`, `Attester`, `Verifier` | persistent | every read and write | 30 days | 90 days |
+| `Provider`, `Service`, `Attester`, `Verifier`, `ProviderRegion(provider)` | persistent | every read and write | 30 days | 90 days |
 | `Receipt(id)`, `Count(beneficiary_ref)` | persistent | every read and write | 30 days | 90 days |
-| `ProviderCount(provider)`, `ProviderTotal(provider)`, `ProviderReceipt(provider, index)` | persistent | every mint, and `receipts_of_provider` / `provider_stats` reads | 30 days | 90 days |
+| `ProviderCount(provider)`, `ProviderTotal(provider)`, `ProviderReceipt(provider, index)`, `ProviderDuration(provider)` | persistent | every mint, `receipts_of_provider` / `provider_stats` reads, and `provider_settlement_stats` reads | 30 days | 90 days |
 | `TotalCount`, `TotalAmount` (receipt) | instance | every receipt mint and `totals` read | 7 days | 30 days |
-| Sponsor `Sponsor(address)`, `Match(id)`, `OriginalOf(id)` | persistent | every read and write | 30 days | 90 days |
+| Sponsor `Sponsor(address)`, `Match(id)`, `OriginalOf(id)`, `GeoRules(address)`, `Commitment(id)`, `SponsorCommitments(address)`, `Reserved(address)`, `CommitmentLedgerCount(address)`, `CommitmentLedger(address, index)`, `EpochStats(epoch, sponsor)`, `EpochBeneficiary(epoch, sponsor, beneficiary_ref)`, `EpochRanking(epoch)` | persistent | every read and write | 30 days | 90 days |
+| Sponsor `ReservedTotal`, `CommitmentCount`, `EpochConfig` | instance | every write | 7 days | 30 days |
 | Faucet `LastDrip(address)` | temporary | every drip | 1 day | 7 days |
 | Faucet `LifetimeDripped(address)` | persistent | every drip and lifetime-cap read | 30 days | 90 days |
 
