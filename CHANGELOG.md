@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **voucher:** `activate_max_amount` now emits `max_amount_changed` with the admin topic and the `previous_max_amount` / `new_max_amount` data fields, so indexers can track changes to the maximum voucher amount. No change to the pending-change flow.
 - **test:** TTL and archival-restore coverage for every persistent and instance entry across faucet, receipt, registry, sponsor and voucher: entries are advanced past their TTL, asserted archived (temporary entries deleted), then restored through the ordinary read/write path with values intact and TTL extended; access after archival without a restore fails cleanly with typed errors/defaults. Closes #390.
 - **voucher:** expiry grace-period warnings. `check_voucher_expiry(voucher_id)` is permissionless and emits `voucher_expiring_soon` once per configured interval before a `Funded` or `Claimed` voucher expires, so an indexer can trigger reminders. `set_expiry_warning_intervals(admin, intervals)` configures the intervals (defaults to seven days and one day; an empty list disables warnings) and `get_expiry_warning_intervals` reads them. A zero interval fails with `InvalidExpiryWarningInterval` (#54). **Indexer follow-up:** add `voucher_expiring_soon: ['funder']` to `TOPIC_FIELDS`. Closes #492.
 - **test(voucher):** property-based lifecycle tests with `proptest`. Random sequences of fund, claim, attest, settle, dispute, refund and time advances are checked against an independent model so no illegal state transition is reachable and failed calls never change status. Closes #456.
