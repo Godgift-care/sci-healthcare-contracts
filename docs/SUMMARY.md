@@ -57,6 +57,7 @@
 ## Developers
 
 * [Local setup](developers/setup.md)
+* [Developer domain glossary](developers/glossary.md)
 * [Contract reference](developers/contracts.md)
 * [Error code reference](developers/errors.md)
 * [Reading contract events](developers/events.md)

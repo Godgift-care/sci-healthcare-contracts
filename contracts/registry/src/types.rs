@@ -167,6 +167,8 @@ pub enum DataKey {
     VoucherContract,
     /// An attester's `AttesterStats`.
     AttesterStats(Address),
+    /// A provider's aggregated `ProviderRating`.
+    ProviderRating(Address),
 }
 
 /// An attester's track record, counted from voucher outcomes.
@@ -178,6 +180,18 @@ pub struct AttesterStats {
     /// Disputes the admin resolved fully in the funder's favour on a voucher
     /// this attester had attested.
     pub disputes_upheld: u32,
+}
+
+/// A provider's aggregated quality score from attester feedback.
+///
+/// `total` is the sum of every score recorded (each in `1..=5`) and `count`
+/// is the number of scores. The running average is `total / count`; an
+/// unrated provider reads `{ total: 0, count: 0 }`.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderRating {
+    pub total: u64,
+    pub count: u32,
 }
 
 /// Instance-storage keys for the shared service-category catalogue.
@@ -254,6 +268,8 @@ pub enum RegistryError {
     CategoryExists = 92,
     /// A verification expiry warning window must be positive.
     InvalidExpiryWarningWindow = 93,
+    /// A provider feedback score was outside the allowed 1..=5 range.
+    InvalidRating = 94,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

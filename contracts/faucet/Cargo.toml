@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
+sci-common = { path = "../common" }
 soroban-sdk = { workspace = true }
 
 [dev-dependencies]

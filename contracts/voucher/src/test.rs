@@ -3297,6 +3297,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`attester`", attester_addr),
     },
     AuthCase {
+        function: "attest_with_rating",
+        auth: signer("`attester`", attester_addr),
+    },
+    AuthCase {
         function: "dispute",
         auth: signer("`funder`", funder_addr),
     },
@@ -3620,6 +3624,11 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             let id = fund(&f.f);
             voucher.claim(&f.f.provider, &id);
             voucher.attest(&f.f.attester, &id);
+        }
+        "attest_with_rating" => {
+            let id = fund(&f.f);
+            voucher.claim(&f.f.provider, &id);
+            voucher.attest_with_rating(&f.f.attester, &id, &5u32);
         }
         "dispute" => {
             let id = fund(&f.f);
@@ -6606,6 +6615,59 @@ fn plain_attest_leaves_the_outcome_unspecified() {
         f.voucher.get_voucher(&id).outcome_code,
         crate::OUTCOME_UNSPECIFIED
     );
+}
+
+// ----- provider rating on attestation (#450) -----
+
+#[test]
+fn attest_with_rating_forwards_the_score_to_the_registry() {
+    let f = setup();
+    let first = fund(&f);
+    f.voucher.claim(&f.provider, &first);
+    f.voucher.attest_with_rating(&f.attester, &first, &5);
+
+    let v = f.voucher.get_voucher(&first);
+    assert_eq!(v.status, VoucherStatus::Attested);
+    let rating = f.registry.provider_rating(&f.provider);
+    assert_eq!((rating.total, rating.count), (5, 1));
+
+    let second = fund(&f);
+    f.voucher.claim(&f.provider, &second);
+    f.voucher.attest_with_rating(&f.attester, &second, &3);
+    let rating = f.registry.provider_rating(&f.provider);
+    assert_eq!((rating.total, rating.count), (8, 2));
+}
+
+#[test]
+fn attest_with_rating_rejects_a_score_outside_one_to_five() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    for score in [0u32, 6, u32::MAX] {
+        let err = f
+            .voucher
+            .try_attest_with_rating(&f.attester, &id, &score)
+            .err()
+            .unwrap()
+            .unwrap();
+        assert_eq!(err, VoucherError::InvalidRating);
+    }
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.status, VoucherStatus::Claimed);
+    let rating = f.registry.provider_rating(&f.provider);
+    assert_eq!((rating.total, rating.count), (0, 0));
+}
+
+#[test]
+fn plain_attest_leaves_the_provider_unrated() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+
+    let rating = f.registry.provider_rating(&f.provider);
+    assert_eq!((rating.total, rating.count), (0, 0));
 }
 
 // ----- co-funding an unclaimed voucher (#398) -----

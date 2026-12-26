@@ -176,6 +176,20 @@ pub struct DisputeUpheldRecorded {
     pub disputes_upheld: u32,
 }
 
+/// One more rating score for this provider. `total` and `count` are the new
+/// running aggregates, so `total / count` is the current average score.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RatingRecorded {
+    #[topic]
+    pub provider: Address,
+    pub attester: Address,
+    pub voucher_id: u64,
+    pub rating: u32,
+    pub total: u64,
+    pub count: u32,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifierAdded {

@@ -8,8 +8,8 @@ use soroban_sdk::{
 };
 
 use crate::{
-    AttesterStats, Provider, ProviderCategory, ProviderStatus, Registry, RegistryClient,
-    RegistryError, ServiceItem, MAX_NAME_LEN, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE,
+    AttesterStats, Provider, ProviderCategory, ProviderRating, ProviderStatus, Registry,
+    RegistryClient, RegistryError, ServiceItem, MAX_NAME_LEN, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE,
     MIN_PRICE_NOTICE_SECS,
 };
 
@@ -423,7 +423,15 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`voucher`", provider_addr),
     },
     AuthCase {
+        function: "record_rating",
+        auth: signer("`voucher`", provider_addr),
+    },
+    AuthCase {
         function: "attester_stats",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "provider_rating",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -549,8 +557,16 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             client.set_voucher_contract(&f.f.admin, &f.provider);
             client.record_dispute_upheld(&f.provider, &f.new_provider, &1);
         }
+        "record_rating" => {
+            activate(&f.f, &f.provider);
+            client.set_voucher_contract(&f.f.admin, &f.provider);
+            client.record_rating(&f.provider, &f.new_provider, &f.provider, &1, &5);
+        }
         "attester_stats" => {
             client.attester_stats(&f.provider);
+        }
+        "provider_rating" => {
+            client.provider_rating(&f.provider);
         }
         "get_storage_version" => {
             client.get_storage_version();
@@ -2096,6 +2112,8 @@ fn only_the_named_voucher_contract_records_outcomes() {
     let f = setup();
     let voucher = Address::generate(&f.env);
     let attester = Address::generate(&f.env);
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
 
     // Nobody can before it is named, and nobody else can afterwards — the
     // admin and the attester included.
@@ -2108,6 +2126,11 @@ fn only_the_named_voucher_contract_records_outcomes() {
             f.client.try_record_dispute_upheld(caller, &attester, &1),
             Err(Ok(RegistryError::NotAuthorized))
         );
+        assert_eq!(
+            f.client
+                .try_record_rating(caller, &attester, &provider, &1, &5),
+            Err(Ok(RegistryError::NotAuthorized))
+        );
     };
     refused(&voucher);
     f.client.set_voucher_contract(&f.admin, &voucher);
@@ -2118,6 +2141,77 @@ fn only_the_named_voucher_contract_records_outcomes() {
         Err(Ok(RegistryError::NotAuthorized))
     );
     assert_eq!(f.client.attester_stats(&attester), AttesterStats::default());
+    assert_eq!(
+        f.client.provider_rating(&provider),
+        ProviderRating::default()
+    );
+}
+
+#[test]
+fn provider_rating_accumulates_scores_and_rebuilds_from_events() {
+    let f = setup();
+    let voucher = Address::generate(&f.env);
+    let attester = Address::generate(&f.env);
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+    f.client.set_voucher_contract(&f.admin, &voucher);
+    assert_eq!(
+        f.client.provider_rating(&provider),
+        ProviderRating::default()
+    );
+
+    let topics = [ScVal::from(&provider)];
+    let mut expected = ProviderRating::default();
+    for (id, score) in [(1u64, 5u32), (2, 4), (3, 1)] {
+        f.client
+            .record_rating(&voucher, &attester, &provider, &id, &score);
+        let e = one_event(&f);
+        assert_layout(
+            &e,
+            "rating_recorded",
+            &topics,
+            &["attester", "count", "rating", "total", "voucher_id"],
+        );
+        assert_eq!(field_u64(&e, "voucher_id"), id);
+        assert_eq!(field_u32(&e, "rating"), score);
+        expected.total += u64::from(score);
+        expected.count += 1;
+        assert_eq!(field_u64(&e, "total"), expected.total);
+        assert_eq!(field_u32(&e, "count"), expected.count);
+    }
+    assert_eq!(f.client.provider_rating(&provider), expected);
+    // Another provider is untouched.
+    assert_eq!(
+        f.client.provider_rating(&attester),
+        ProviderRating::default()
+    );
+}
+
+#[test]
+fn record_rating_rejects_scores_outside_one_to_five_and_unknown_providers() {
+    let f = setup();
+    let voucher = Address::generate(&f.env);
+    let attester = Address::generate(&f.env);
+    let provider = Address::generate(&f.env);
+    activate(&f, &provider);
+    f.client.set_voucher_contract(&f.admin, &voucher);
+
+    for score in [0u32, 6, u32::MAX] {
+        assert_eq!(
+            f.client
+                .try_record_rating(&voucher, &attester, &provider, &1, &score),
+            Err(Ok(RegistryError::InvalidRating))
+        );
+    }
+    assert_eq!(
+        f.client
+            .try_record_rating(&voucher, &attester, &attester, &1, &5),
+        Err(Ok(RegistryError::ProviderNotFound))
+    );
+    assert_eq!(
+        f.client.provider_rating(&provider),
+        ProviderRating::default()
+    );
 }
 
 // ----- upgrade -----

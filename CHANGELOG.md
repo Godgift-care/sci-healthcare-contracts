@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **registry, voucher:** provider rating aggregation. `voucher.attest_with_rating(attester, voucher_id, rating)` attests a voucher and forwards a 1–5 score to `registry.record_rating`, which keeps a running `ProviderRating { total, count }` under `DataKey::ProviderRating(provider)`, emits `rating_recorded`, and serves the average inputs from the new `provider_rating(provider)` view. Plain `attest` leaves ratings unchanged. Scores outside 1–5 fail with `InvalidRating` (#94 in registry, #55 in voucher). Closes #450.
+- **common, faucet:** unified error handling. `sci-faucet` now converts `sci_common::CommonError` into `FaucetError` and uses the shared `require_admin`, so all contracts map the common errors consistently; an error-code uniqueness test and the developer error reference cover every variant, with `InvalidRating` allocated as registry #94 and voucher #55. Closes #468.
+- **docs:** a [domain glossary](docs/developers/glossary.md) mapping voucher, attestation, settlement, escrow cap, sponsor match, provider rating and the other core terms to their contract types, storage keys, functions and events. Closes #466.
 - **test:** TTL and archival-restore coverage for every persistent and instance entry across faucet, receipt, registry, sponsor and voucher: entries are advanced past their TTL, asserted archived (temporary entries deleted), then restored through the ordinary read/write path with values intact and TTL extended; access after archival without a restore fails cleanly with typed errors/defaults. Closes #390.
 - **voucher:** expiry grace-period warnings. `check_voucher_expiry(voucher_id)` is permissionless and emits `voucher_expiring_soon` once per configured interval before a `Funded` or `Claimed` voucher expires, so an indexer can trigger reminders. `set_expiry_warning_intervals(admin, intervals)` configures the intervals (defaults to seven days and one day; an empty list disables warnings) and `get_expiry_warning_intervals` reads them. A zero interval fails with `InvalidExpiryWarningInterval` (#54). **Indexer follow-up:** add `voucher_expiring_soon: ['funder']` to `TOPIC_FIELDS`. Closes #492.
 - **test(voucher):** property-based lifecycle tests with `proptest`. Random sequences of fund, claim, attest, settle, dispute, refund and time advances are checked against an independent model so no illegal state transition is reachable and failed calls never change status. Closes #456.
@@ -141,8 +144,26 @@ Tests: 222 (was 195).
 
 ## 0.2.0 — 2026-10-09
 
-## Unreleased
-- refactor(common): unify error handling across all contracts
+Redeployed to testnet on 2026-10-07; addresses are in `deployments/testnet.env`.
 
-## [1.0.0] - 2026-01-01
-- Initial release
+### Fixed
+- **voucher:** a `Claimed` voucher that is never attested no longer locks the funder's money forever. `refund` accepts it seven days (`CLAIM_GRACE_SECS`) after expiry.
+- **voucher:** a provider suspended after a voucher was funded can no longer `claim` it.
+- **voucher:** every state transition extends the instance TTL, not only `create_voucher`.
+- **registry:** attester entries are TTL-extended on read like providers and services.
+
+### Added
+- **registry:** paginated list of attesters on chain via `list_attesters(start, limit)`. Attesters index maintained with swap-and-pop on removal and capped page limit. Closes #103.
+- **registry:** provider categories via `ProviderCategory` enum (Clinic, Pharmacy, Laboratory, Maternity, Other). Set at registration with `register_provider` and changeable by owner via `update_provider_category`, emitting `provider_category_changed`. Closes #102.
+- "Try it in five minutes" walkthrough in the README.
+- Issue forms (bug, feature) and a pull request template; blank issues off, security reports routed to SECURITY.md.
+- **faucet** (testnet only): anyone can get 50 test USDC once a day from the app, with no server holding the issuer key. The demo token's SAC names the faucet as admin; `release_token_admin` hands it back. Deployed by `scripts/deploy-faucet.sh`, which refuses mainnet. 10 tests.
+- Two-step admin handover (`propose_admin` / `accept_admin` / `get_pending_admin`) in registry, voucher and receipt. Replaces the registry's one-step `set_admin`; the voucher admin previously could not be rotated at all.
+- `refundable_at(voucher_id)` view on the voucher contract.
+- Documented dispute reason codes 1–4.
+
+Tests: 94 (was 69).
+
+## 0.1.0 — 2026-09-02
+
+Initial registry, voucher escrow and care receipt contracts.

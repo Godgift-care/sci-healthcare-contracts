@@ -1,7 +1,9 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{AttesterStats, DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
+use crate::types::{
+    AttesterStats, DataKey, Provider, ProviderRating, ProviderStatus, RegistryError, ServiceItem,
+};
 
 /// Most providers one `list_providers` call may return.
 ///
@@ -159,6 +161,24 @@ pub(crate) fn read_attester_stats(env: &Env, attester: &Address) -> AttesterStat
 pub(crate) fn write_attester_stats(env: &Env, attester: &Address, stats: &AttesterStats) {
     let key = DataKey::AttesterStats(attester.clone());
     env.storage().persistent().set(&key, stats);
+    common::extend_persistent(env, &key);
+}
+
+/// A provider's aggregated rating; zero total and count when unrated.
+pub(crate) fn read_provider_rating(env: &Env, provider: &Address) -> ProviderRating {
+    let key = DataKey::ProviderRating(provider.clone());
+    match env.storage().persistent().get(&key) {
+        Some(rating) => {
+            common::extend_persistent(env, &key);
+            rating
+        }
+        None => ProviderRating::default(),
+    }
+}
+
+pub(crate) fn write_provider_rating(env: &Env, provider: &Address, rating: &ProviderRating) {
+    let key = DataKey::ProviderRating(provider.clone());
+    env.storage().persistent().set(&key, rating);
     common::extend_persistent(env, &key);
 }
 

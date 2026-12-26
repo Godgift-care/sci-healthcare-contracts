@@ -116,6 +116,7 @@ pub struct ServiceItem {
 | `set_voucher_contract` | `admin, voucher` | `()` | `admin` | `NotAuthorized` |
 | `record_attestation` | `voucher, attester, voucher_id: u64` | `()` | `voucher` | `NotAuthorized` |
 | `record_dispute_upheld` | `voucher, attester, voucher_id: u64` | `()` | `voucher` | `NotAuthorized` |
+| `record_rating` | `voucher, attester, provider_addr, voucher_id: u64, rating: u32` | `()` | `voucher` | `NotAuthorized`, `InvalidRating`, `ProviderNotFound` |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` | `NotAuthorized` |
 | `accept_admin` | `new_admin` | `()` | `new_admin` | `NoPendingAdmin`, `NotAuthorized` |
 | `get_pending_admin` | — | `Option<Address>` | view | — |
@@ -132,6 +133,7 @@ pub struct ServiceItem {
 | `is_attester` | `addr` | `bool` | view | — |
 | `list_attesters` | `start, limit: u32` | `Vec<Address>` | view | — |
 | `attester_stats` | `attester` | `AttesterStats` | view | — |
+| `provider_rating` | `provider_addr` | `ProviderRating` | view | — |
 | `get_voucher_contract` | — | `Option<Address>` | view | — |
 | `get_capacity` | `provider_addr` | `u32` | view | — |
 | `is_verifier` | `addr` | `bool` | view | — |
@@ -153,6 +155,12 @@ A rejected dispute, a split that pays the clinic anything, and a dispute refunde
 Only the voucher contract writes the counters. The admin names it once with `set_voucher_contract(admin, voucher)` (`scripts/deploy.sh` does this), and `record_attestation` and `record_dispute_upheld` refuse everyone else. Nothing is counted before that call. The voucher contract treats recording as best effort, so a registry that refuses never blocks an attestation or a refund.
 
 Each change emits `attestation_recorded` or `dispute_upheld_recorded` with the voucher id and the **new total**. The record can therefore be rebuilt from events by counting them, and checked against the latest total.
+
+### Provider ratings
+
+`provider_rating(provider_addr)` returns `ProviderRating { total: u64, count: u32 }`, a running sum of the 1-to-5 scores attesters submit through the voucher contract's `attest_with_rating`. The average score is `total / count`; a provider with no scores reads as zero.
+
+Only the named voucher contract may call `record_rating`, and only for a registered provider. It rejects a score outside 1 to 5 (`InvalidRating`) and an unknown provider (`ProviderNotFound`). Each accepted score adds to `total` and increments `count`, then emits `rating_recorded` with the attester, voucher id, score and new aggregates so the average can be rebuilt from events.
 
 ### Service categories
 
@@ -265,7 +273,9 @@ Every public function, with the exact signer it demands — no signature that is
 | `get_voucher_contract` | none (view) |
 | `record_attestation` | `voucher` |
 | `record_dispute_upheld` | `voucher` |
+| `record_rating` | `voucher` |
 | `attester_stats` | none (view) |
+| `provider_rating` | none (view) |
 | `get_storage_version` | none (view) |
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
@@ -300,6 +310,8 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 90 | `UnknownCategory` |
 | 91 | `CategoryDeprecated` |
 | 92 | `CategoryExists` |
+| 93 | `InvalidExpiryWarningWindow` |
+| 94 | `InvalidRating` |
 
 ### Events
 
@@ -323,6 +335,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `voucher_contract_set` | `admin` | `voucher` |
 | `attestation_recorded` | `attester` | `voucher_id`, `attestations` |
 | `dispute_upheld_recorded` | `attester` | `voucher_id`, `disputes_upheld` |
+| `rating_recorded` | `provider` | `attester`, `voucher_id`, `rating`, `total`, `count` |
 | `verifier_added` | `verifier` | — |
 | `verifier_removed` | `verifier` | — |
 
@@ -405,6 +418,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `claim_with_proof` | `provider, voucher_id, secret: Bytes` | `()` | `provider` |
 | `decline` | `provider, voucher_id, reason_code` | `()` | `provider` |
 | `attest` | `attester, voucher_id` | `()` | `attester` |
+| `attest_with_rating` | `attester, voucher_id, rating: u32` | `()` | `attester` |
 | `dispute` | `funder, voucher_id, reason_code` | `()` | `funder` |
 | `respond_to_dispute` | `provider, voucher_id, response_code` | `()` | `provider` |
 | `release_claim` | `provider, voucher_id` | `()` | `provider` |
@@ -469,6 +483,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `decline` | `provider` |
 | `release_claim` | `provider` |
 | `attest` | `attester` |
+| `attest_with_rating` | `attester` |
 | `dispute` | `funder` |
 | `respond_to_dispute` | `provider` |
 | `settle` | none (permissionless) |
@@ -536,6 +551,8 @@ rejects the voucher's own provider even if it holds that role.
 **`attest`** — caller is a registry attester; caller is **not** the provider; status is `Claimed`; the attester has attestations left today. Stores the attester on the voucher and sets `dispute_deadline = now + dispute_window`.
 
 **`attest`** — caller is a registry attester; caller is **not** the provider; status is `Claimed`; the attester has attestations left today. Stores the attester on the voucher and sets `dispute_deadline = now + window`, where `window` is the voucher's own `dispute_window` if it was funded with one and `Config.dispute_window` otherwise.
+
+**`attest_with_rating`** — the same checks as `attest`, plus `rating` must be between 1 and 5 (`InvalidRating`). After attesting, the score is forwarded to the registry's `record_rating` on a best-effort basis: a registry refusal never blocks the attestation.
 
 **`set_dispute_window_bounds`** — caller is admin; `1 ≤ min ≤ max` (`InvalidDisputeWindow`). The range a funder's per-voucher window must fall in; `DEFAULT_DISPUTE_WINDOW_BOUNDS` is one day to thirty. Applies to vouchers funded afterwards. Emits `dispute_window_bounds_changed`.
 
@@ -618,6 +635,7 @@ rejects the voucher's own provider even if it holds that role.
 | 52 | `ReceiptMintFailed` |
 | 53 | `InvalidDisputeBond` |
 | 54 | `InvalidExpiryWarningInterval` |
+| 55 | `InvalidRating` |
 
 ### Events
 
