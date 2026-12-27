@@ -111,9 +111,21 @@ pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, Receip
             .map_err(|_| ReceiptError::ReceiptNotFound);
     }
 
-    StoredReceiptV1::try_from_val(env, &raw)
-        .map(|old| old.into_receipt())
-        .map_err(|_| ReceiptError::ReceiptNotFound)
+    match StoredReceiptV1::try_from_val(env, &raw) {
+        Ok(old) => {
+            // Migrate lazily: a receipt minted before fee/net were recorded is
+            // rewritten in the current positional layout the first time it is
+            // read. `migrate` cannot enumerate receipts by itself because the
+            // receipt book has no id index over the legacy entries.
+            let receipt = old.into_receipt();
+            env.storage()
+                .persistent()
+                .set(&key, &StoredReceipt::from_receipt(&receipt));
+            sci_common::extend_persistent(env, &key);
+            Ok(receipt)
+        }
+        Err(_) => Err(ReceiptError::ReceiptNotFound),
+    }
 }
 
 pub(crate) fn write_receipt(env: &Env, receipt: &Receipt) {

@@ -71,8 +71,14 @@ git diff <running-tag> <new-tag> -- contracts/voucher/src/types.rs contracts/vou
 `cargo test --workspace stored_type_fixtures` fails if a stored value from the
 last release no longer decodes. Do not refresh the fixtures to make it pass.
 
-**What `migrate` does today.** It only adds one to the storage version. It does
-not change any other data, and calling it twice adds two. If the table says an
+**What `migrate` does today.** In the voucher contract it rewrites every
+legacy positional voucher entry (`StoredVoucherV1` through `StoredVoucherV5`)
+into the current `StoredVoucher` layout, preserving all fields and
+`updated_ledger`, then adds one to the storage version. The receipt contract
+keeps old named receipts readable with the same fallback and rewrites one into
+the current layout on its first read, because the receipt book cannot
+enumerate legacy voucher ids. Registry migrations only add one to the storage
+version. Calling `migrate` twice adds two to the version. If the table says an
 entry must be rewritten, that code has to be in the release you are installing.
 
 **Check:** you can name every stored type that changed, and point at the code

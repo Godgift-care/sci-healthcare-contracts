@@ -2,6 +2,10 @@ name: Mutation testing
 
 # Runs cargo-mutants on the voucher crate's fee and settlement arithmetic to
 # verify that every mutant in those paths is killed by an existing test.
+
+permissions:
+  contents: read
+  actions: read
 #
 # Schedule: weekly (Sundays 05:00 UTC) and on any PR that touches the voucher
 # source. Never blocks a merge: failures are reported as workflow annotations
