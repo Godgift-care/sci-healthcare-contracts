@@ -219,6 +219,89 @@ fn zero_drip_is_rejected() {
 }
 
 #[test]
+fn drip_amount_is_bounded_by_the_shared_daily_cap() {
+    let f = setup();
+    // Exactly the daily cap is allowed: one drip can spend the whole day.
+    f.faucet.set_drip(&f.admin, &DAILY_CAP, &COOLDOWN);
+    assert_eq!(f.faucet.get_config().amount, DAILY_CAP);
+
+    let err = f
+        .faucet
+        .try_set_drip(&f.admin, &(DAILY_CAP + 1), &COOLDOWN)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, FaucetError::InvalidAmount);
+    assert_eq!(f.faucet.get_config().amount, DAILY_CAP);
+}
+
+#[test]
+fn cooldown_is_bounded() {
+    let f = setup();
+    // The configured maximum works and takes effect without redeploy.
+    f.faucet
+        .set_drip(&f.admin, &DRIP, &crate::MAX_COOLDOWN_SECS);
+    let user = Address::generate(&f.env);
+    f.faucet.drip(&user);
+    assert_eq!(
+        f.faucet.next_drip_at(&user),
+        START_TIME + crate::MAX_COOLDOWN_SECS
+    );
+    let err = f.faucet.try_drip(&user).err().unwrap().unwrap();
+    assert_eq!(err, FaucetError::CoolingDown);
+
+    // One second beyond the bound is refused and leaves the config intact.
+    let err = f
+        .faucet
+        .try_set_drip(&f.admin, &DRIP, &(crate::MAX_COOLDOWN_SECS + 1))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, FaucetError::InvalidAmount);
+    assert_eq!(f.faucet.get_config().cooldown, crate::MAX_COOLDOWN_SECS);
+}
+
+#[test]
+fn initialize_rejects_out_of_bounds_drip_settings() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let issuer = Address::generate(&env);
+    let admin = Address::generate(&env);
+    let asset = env.register_stellar_asset_contract_v2(issuer);
+    let token_addr = asset.address();
+    let faucet_addr = env.register(Faucet, ());
+    let faucet = FaucetClient::new(&env, &faucet_addr);
+
+    let too_large = faucet
+        .try_initialize(
+            &admin,
+            &token_addr,
+            &(DAILY_CAP + 1),
+            &COOLDOWN,
+            &DAILY_CAP,
+            &0i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(too_large, FaucetError::InvalidAmount);
+
+    let too_slow = faucet
+        .try_initialize(
+            &admin,
+            &token_addr,
+            &DRIP,
+            &(crate::MAX_COOLDOWN_SECS + 1),
+            &DAILY_CAP,
+            &0i128,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(too_slow, FaucetError::InvalidAmount);
+}
+
+#[test]
 fn token_admin_can_be_handed_back() {
     let f = setup();
     f.faucet.release_token_admin(&f.admin, &f.issuer);
@@ -522,6 +605,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_daily_cap_exempt",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "is_daily_cap_exempt",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "release_token_admin",
         auth: signer("`admin`", admin_addr),
     },
@@ -596,6 +687,12 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "set_paused" => {
             faucet.set_paused(&f.f.admin, &true);
+        }
+        "set_daily_cap_exempt" => {
+            faucet.set_daily_cap_exempt(&f.f.admin, &f.user, &true);
+        }
+        "is_daily_cap_exempt" => {
+            faucet.is_daily_cap_exempt(&f.user);
         }
         "release_token_admin" => {
             faucet.release_token_admin(&f.f.admin, &f.new_admin);
@@ -1341,4 +1438,174 @@ fn lifetime_cap_refusals_do_not_use_up_the_daily_cap() {
     for u in &users {
         assert_eq!(f.token.balance(u), DRIP);
     }
+}
+
+// ----- storage lifetime (TTL) -----
+//
+// Soroban archives persistent and instance entries whose TTL lapses, and
+// deletes temporary ones. The faucet extends its instance (Config,
+// DailyCap) on every write, `LifetimeDripped(address)` on every drip and
+// lifetime-cap read, and `LastDrip(address)` on every drip. These tests
+// jump the ledger past each entry's full TTL — not just its threshold —
+// and prove the value that comes back is the one that was archived.
+//
+// What breaks if this is wrong: a lifetime total that resets when it lapses
+// lets one address drain the faucet forever, and a daily-cap counter that
+// resets lets the shared cap be spent twice in one day.
+
+use soroban_sdk::testutils::storage::{Instance as _, Persistent as _, Temporary as _};
+
+use crate::DataKey;
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const SEVEN_DAYS: u32 = 7 * DAY_IN_LEDGERS;
+const THIRTY_DAYS: u32 = 30 * DAY_IN_LEDGERS;
+const NINETY_DAYS: u32 = 90 * DAY_IN_LEDGERS;
+
+/// Advances both the ledger sequence (what TTLs count) and the timestamp
+/// (what the cooldown and daily cap count), the way real time passing does.
+fn advance_days(f: &Fixture, days: u32) {
+    f.env.ledger().with_mut(|li| {
+        li.sequence_number += days * DAY_IN_LEDGERS;
+        li.timestamp += u64::from(days) * SECONDS_PER_DAY;
+    });
+}
+
+/// Advances only the ledger sequence: entries lapse while the wall-clock
+/// day (and so the daily-cap bucket) stays exactly where it was.
+fn advance_sequence_days(f: &Fixture, days: u32) {
+    f.env
+        .ledger()
+        .with_mut(|li| li.sequence_number += days * DAY_IN_LEDGERS);
+}
+
+fn instance_ttl(f: &Fixture) -> u32 {
+    let contract = f.faucet.address.clone();
+    f.env
+        .as_contract(&contract, || f.env.storage().instance().get_ttl())
+}
+
+fn lifetime_ttl(f: &Fixture, user: &Address) -> u32 {
+    let contract = f.faucet.address.clone();
+    let key = DataKey::LifetimeDripped(user.clone());
+    f.env
+        .as_contract(&contract, || f.env.storage().persistent().get_ttl(&key))
+}
+
+fn last_drip_ttl(f: &Fixture, user: &Address) -> u32 {
+    let contract = f.faucet.address.clone();
+    let key = DataKey::LastDrip(user.clone());
+    f.env
+        .as_contract(&contract, || f.env.storage().temporary().get_ttl(&key))
+}
+
+#[test]
+fn lifetime_dripped_is_restored_after_it_lapses() {
+    // A lifetime cap of two drips, so the restored total is observable:
+    // after archival the address may drip exactly once more.
+    let f = setup_with_caps(DAILY_CAP, 2 * DRIP);
+    let user = Address::generate(&f.env);
+    f.faucet.drip(&user);
+    assert_eq!(lifetime_ttl(&f, &user), NINETY_DAYS);
+
+    // 95 days of silence: past the persistent entry's 90-day TTL and the
+    // instance's 30. The host restores both on the next drip; the lifetime
+    // read/write path then pushes the entry back out to 90 days.
+    advance_days(&f, 95);
+    assert!(lifetime_ttl(&f, &user) < THIRTY_DAYS);
+    assert!(instance_ttl(&f) < SEVEN_DAYS);
+
+    assert_eq!(f.faucet.drip(&user), DRIP);
+    assert_eq!(f.token.balance(&user), 2 * DRIP);
+    assert_eq!(lifetime_ttl(&f, &user), NINETY_DAYS);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+
+    // The restored total was the archived one, not a reset: the cap is now
+    // reached and stays reached.
+    advance_days(&f, 1);
+    let err = f.faucet.try_drip(&user).err().unwrap().unwrap();
+    assert_eq!(err, FaucetError::LifetimeCapReached);
+    assert_eq!(f.token.balance(&user), 2 * DRIP);
+}
+
+#[test]
+fn lifetime_cap_fails_cleanly_on_an_archived_entry() {
+    let f = setup_with_caps(DAILY_CAP, DRIP);
+    let user = Address::generate(&f.env);
+    f.faucet.drip(&user);
+
+    // Access after archival, with no explicit restore first: the host
+    // restores the entry for the read, and the refusal is the ordinary
+    // typed error — not a trap, and not a silent reset that pays out.
+    advance_days(&f, 95);
+    let err = f.faucet.try_drip(&user).err().unwrap().unwrap();
+    assert_eq!(err, FaucetError::LifetimeCapReached);
+    assert_eq!(f.token.balance(&user), DRIP);
+    // The refused drip's TTL extension rolls back with the rest of the
+    // invocation, so the restored entry is left at the host's minimum
+    // persistent TTL rather than the 90 days a successful drip sets. It
+    // lapses again soon unless a successful call (or a restore) bumps it;
+    // the value, and the cap, survive regardless.
+    assert!(lifetime_ttl(&f, &user) < SEVEN_DAYS);
+}
+
+#[test]
+fn config_and_daily_cap_survive_instance_archival() {
+    let f = setup();
+    let a = Address::generate(&f.env);
+    let b = Address::generate(&f.env);
+    let c = Address::generate(&f.env);
+    f.faucet.drip(&a);
+
+    // Lapse the instance (Config and DailyCap together) without moving the
+    // clock, so the daily-cap bucket is still today's, holding one drip.
+    advance_sequence_days(&f, 35);
+    assert!(instance_ttl(&f) < SEVEN_DAYS);
+
+    let config = f.faucet.get_config();
+    assert_eq!(config.admin, f.admin);
+    assert_eq!(config.amount, DRIP);
+    assert_eq!(config.daily_cap, DAILY_CAP);
+
+    // The second drip fills the cap exactly; if the archived counter had
+    // reset, a third address could drip too.
+    f.faucet.drip(&b);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+    let err = f.faucet.try_drip(&c).err().unwrap().unwrap();
+    assert_eq!(err, FaucetError::DailyCapReached);
+    assert_eq!(f.token.balance(&c), 0);
+}
+
+#[test]
+fn writes_bump_the_instance_before_it_lapses() {
+    let f = setup();
+    // Initialize left the instance with a 30-day TTL; 25 days of silence
+    // leaves five, below the 7-day threshold.
+    advance_days(&f, 25);
+    assert!(instance_ttl(&f) < SEVEN_DAYS);
+
+    f.faucet.set_paused(&f.admin, &true);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+    assert!(f.faucet.get_config().paused);
+
+    f.faucet.set_paused(&f.admin, &false);
+    assert!(!f.faucet.get_config().paused);
+}
+
+#[test]
+fn last_drip_temporary_entry_expires_cleanly() {
+    let f = setup();
+    let user = Address::generate(&f.env);
+    f.faucet.drip(&user);
+    assert_eq!(last_drip_ttl(&f, &user), SEVEN_DAYS);
+
+    // Temporary entries are deleted, not archived, when their TTL lapses:
+    // after 8 days there is nothing to restore, and the address — whose
+    // one-day cooldown is long past — simply drips again, writing a fresh
+    // entry at a full 7 days.
+    advance_days(&f, 8);
+    assert_eq!(f.faucet.next_drip_at(&user), 0);
+    assert_eq!(f.faucet.drip(&user), DRIP);
+    assert_eq!(f.token.balance(&user), 2 * DRIP);
+    assert_eq!(last_drip_ttl(&f, &user), SEVEN_DAYS);
 }
