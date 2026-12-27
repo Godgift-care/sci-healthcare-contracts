@@ -3117,7 +3117,7 @@ Union.
 
 ## receipt
 
-25 functions, 1 error enum, 8 events, 14 custom types.
+25 functions, 1 error enum, 8 events, 15 custom types.
 
 ### Functions
 

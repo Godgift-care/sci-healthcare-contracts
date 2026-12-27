@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **receipt:** receipts may carry an optional link to an off-chain record. `mint` takes `external_ref: Option<String>`, stored on `Receipt` and intended as an opaque pointer to an electronic health record identifier supplied by the funder — it carries no patient health information itself. A receipt minted before the field existed still decodes, with `external_ref = None`, and the voucher settlement path mints with `None` until a funder supplies one. Closes #436.
+- **common:** a `GovernanceProposal` type as the scaffolding for token-weighted voting on parameter changes (fee rates, caps) before they take effect. The type and its fields only; no voting logic is wired into any contract yet. Closes #443.
+- **test:** cross-contract integration coverage for the voucher lifecycle, exercising the settle and refund paths end to end across registry, voucher and receipt. Closes #459.
+- **docs:** `CONTRIBUTING.md` is confirmed to cover local Rust/Soroban setup, running the tests and the pull request process. No code change. Closes #465.
 - **receipt:** batch receipt issuance for group treatments via `issue_receipts_batch(minter, provider, service_code, items)` (capped at `MAX_RECEIPTS_PER_BATCH = 20`, atomic, single minter auth, shared counter read/write, emitting `receipt_minted` per item plus `batch_receipts_issued` and `EmptyBatch` #12). Closes #479.
 - **registry:** searchable provider specialisation tags (`set_provider_tags`, `get_provider_tags`, `providers_by_tag`), supporting up to 5 ASCII-lowercased `[a-z0-9_-]` tags up to 32 bytes each, stored under separate `DataKey` entries with O(1) swap-and-pop reverse index maintenance and `provider_tags_updated` events. Closes #478.
 - **docs:** multi-contract Mermaid sequence diagrams for funding, claiming, attesting, settling, and disputing at [docs/protocol/sequence-diagrams.md](docs/protocol/sequence-diagrams.md). Closes #486.

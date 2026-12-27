@@ -2592,6 +2592,7 @@ fn batch_is_atomic_on_invalid_item_or_duplicate() {
         &5_000_000,
         &0,
         &5_000_000,
+        &None,
     );
 
     // Item 2 has a split mismatch: items 0 and 1 must roll back completely.
@@ -2691,6 +2692,7 @@ fn batch_matches_n_single_mints_in_state_and_events() {
             &amount,
             &fee,
             &(amount - fee),
+            &None,
         );
         let evs = f_single
             .env
@@ -2805,6 +2807,7 @@ fn batch_uses_fewer_storage_reads_and_writes_than_single_mints() {
             &10_000_000,
             &100_000,
             &9_900_000,
+            &None,
         );
         let res = f_single.env.cost_estimate().resources();
         single_reads += res.memory_read_entries;

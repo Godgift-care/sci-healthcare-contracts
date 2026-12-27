@@ -320,7 +320,7 @@ impl ReceiptBook {
             amount,
             fee,
             net,
-            external_ref: external_ref.clone(),
+            external_ref,
             settled_at,
             &mut total_count,
             &mut total_amount,
@@ -381,6 +381,7 @@ impl ReceiptBook {
                 item.amount,
                 item.fee,
                 item.net,
+                None,
                 settled_at,
                 &mut total_count,
                 &mut total_amount,
@@ -756,6 +757,7 @@ impl ReceiptBook {
         amount: i128,
         fee: i128,
         net: i128,
+        external_ref: Option<String>,
         settled_at: u64,
         total_count: &mut u32,
         total_amount: &mut i128,
@@ -795,6 +797,7 @@ impl ReceiptBook {
             amount,
             fee,
             net,
+            external_ref,
             settled_at,
         };
         storage::write_receipt(env, &receipt);
