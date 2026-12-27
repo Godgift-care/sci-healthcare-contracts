@@ -58,10 +58,6 @@ use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, St
 pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, MaxAmountChanged,
-    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherExpiringSoon,
-    VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
     DisputeWindowBoundsChanged, EscrowCapChanged, EscrowCapWarnBpsChanged, EscrowCapWarning,
     Initialized, MaxAmountChanged, PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested,
     VoucherClaimed, VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed,
