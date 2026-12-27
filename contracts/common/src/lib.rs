@@ -11,9 +11,9 @@
 //! own `DataKey`, error type and events; only the storage mechanics are
 //! shared, so the on-chain interface is unchanged by using this crate.
 //!
-//! One module per concern: `admin`, `contract_info`, `ttl` and `paging`. The
-//! upgrade event is in its own crate, `sci-common-upgrade`, so contracts
-//! without `upgrade` do not carry it.
+//! One module per concern: `admin`, `ttl`, `paging` and `retry`. The upgrade event is in
+//! its own crate, `sci-common-upgrade`, so contracts without `upgrade` do not
+//! carry it.
 //!
 //! What breaks if this is wrong: an entry extended with a shorter TTL than the
 //! contract documents is archived early, and a handover that skips the
@@ -24,6 +24,7 @@ use soroban_sdk::{Address, String};
 mod admin;
 mod contract_info;
 mod paging;
+mod retry;
 mod ttl;
 
 use soroban_sdk::{Env, Symbol};
@@ -37,6 +38,10 @@ pub use contract_info::{
     CONTRACT_VERSION, FEATURE_UPGRADE,
 };
 pub use paging::page_bounds;
+pub use retry::{
+    emit_retry_hint, is_retryable_error, retry_delay_secs, RetryHint, RETRY_BASE_DELAY_SECS,
+    RETRY_MAX_DELAY_SECS,
+};
 pub use ttl::{
     extend_instance, extend_persistent, ATTESTATIONS_TTL, DAY_IN_LEDGERS, INSTANCE_TTL_EXTEND,
     INSTANCE_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND, PERSISTENT_TTL_THRESHOLD,

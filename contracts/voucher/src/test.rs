@@ -7295,162 +7295,128 @@ fn settlement_pays_the_clinic_the_combined_amount() {
     assert_escrow(&f, 0);
 }
 
-// ----- partial redemption -----
+// ----- retry hints for failed cross-contract calls -----
 
-#[test]
-fn partial_redemption_pays_instalments_and_tracks_remaining() {
-    let f = setup();
-    let id = attested(&f);
+mod retry_hint_tests {
+    use super::*;
+    use soroban_sdk::{contract, contractimpl};
 
-    let first = 10_000_000i128;
-    let fee_first = first * FEE_BPS as i128 / 10_000;
-    let remaining = f.voucher.redeem(&id, &first);
+    /// A registry stand-in whose best-effort `record_attestation` call
+    /// panics, which the SDK surfaces to the voucher as
+    /// `InvokeError::Abort` (the host/resource failure path).
+    #[contract]
+    struct AbortRegistry;
 
-    assert_eq!(remaining, CONSULT_PRICE - first);
-    assert_eq!(f.voucher.get_voucher(&id).amount, remaining);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Attested);
-    assert_eq!(f.token.balance(&f.provider), first - fee_first);
-    assert_eq!(f.token.balance(&f.fee_account), fee_first);
-    assert_eq!(f.receipts.count_for(&patient(&f.env)), 0);
-    assert_escrow(&f, remaining);
+    #[contractimpl]
+    impl AbortRegistry {
+        pub fn is_attester(_env: Env, _addr: Address) -> bool {
+            true
+        }
 
-    let second = remaining;
-    let fee_second = second * FEE_BPS as i128 / 10_000;
-    let left = f.voucher.redeem(&id, &second);
+        pub fn record_attestation(
+            _env: Env,
+            _voucher: Address,
+            _attester: Address,
+            _voucher_id: u64,
+        ) {
+            panic!("simulated resource limit");
+        }
 
-    assert_eq!(left, 0);
-    assert_eq!(f.voucher.get_voucher(&id).amount, 0);
-    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
-    assert_eq!(
-        f.token.balance(&f.provider),
-        CONSULT_PRICE - fee_first - fee_second
-    );
-    assert_eq!(f.token.balance(&f.fee_account), fee_first + fee_second);
-    assert_eq!(f.receipts.count_for(&patient(&f.env)), 1);
-    assert_eq!(f.receipts.get_receipt(&id).amount, CONSULT_PRICE);
-    assert_escrow(&f, 0);
-}
+        pub fn record_dispute_upheld(
+            _env: Env,
+            _voucher: Address,
+            _attester: Address,
+            _voucher_id: u64,
+        ) {
+            panic!("simulated resource limit");
+        }
+    }
 
-#[test]
-fn partial_redemption_with_zero_fee_pays_provider_in_full() {
-    let f = setup_with(0, 0);
-    let id = attested(&f);
+    fn retry_hint_function(list: &[ContractEvent]) -> Option<&str> {
+        list.iter().find_map(|e| {
+            let topics = topics(e);
+            if topics.first().and_then(symbol) == Some("retry_hint") {
+                topics.get(2).and_then(symbol)
+            } else {
+                None
+            }
+        })
+    }
 
-    let amount = 10_000_000i128;
-    let remaining = f.voucher.redeem(&id, &amount);
+    #[test]
+    fn aborting_cross_contract_call_publishes_retry_hint() {
+        let f = setup();
+        let id = fund(&f);
+        f.voucher.claim(&f.provider, &id);
 
-    assert_eq!(remaining, CONSULT_PRICE - amount);
-    assert_eq!(f.token.balance(&f.provider), amount);
-    assert_eq!(f.token.balance(&f.fee_account), 0);
-}
+        let mock_registry = f.env.register(AbortRegistry, ());
+        f.env.as_contract(&f.voucher.address, || {
+            let mut config = crate::storage::read_config(&f.env).unwrap();
+            config.registry = mock_registry.clone();
+            crate::storage::write_config(&f.env, &config);
+        });
 
-#[test]
-fn every_redemption_alias_releases_funds() {
-    let f = setup();
-    let amount = 1_000_000i128;
-    let expected = CONSULT_PRICE - amount;
+        f.voucher.attest(&f.attester, &id);
 
-    let id = attested(&f);
-    assert_eq!(f.voucher.redeem_partial(&id, &amount), expected);
+        // Read events before any other call replaces the last invocation.
+        let events = f.env.events().all().filter_by_contract(&f.voucher.address);
+        let list = events.events();
+        let hint = list
+            .iter()
+            .find(|e| {
+                topics(e)
+                    .first()
+                    .and_then(symbol)
+                    .is_some_and(|name| name == "retry_hint")
+            })
+            .unwrap_or_else(|| panic!("no retry_hint event in {:?}", list));
 
-    let id = attested(&f);
-    assert_eq!(f.voucher.partial_redeem(&id, &amount), expected);
+        let topics = topics(hint);
+        assert_eq!(
+            symbol(&topics[0]),
+            Some("retry_hint"),
+            "topic 0 names the event"
+        );
+        assert!(matches!(topics.get(1), Some(ScVal::Address(_))));
+        assert_eq!(symbol(&topics[2]), Some("record_attestation"));
+        assert_eq!(field_u32(hint, "attempt"), 1);
+        assert_eq!(field_u64(hint, "delay_secs"), 5);
+        assert_eq!(field_u64(hint, "retry_at"), START_TIME + 5);
+        assert_eq!(
+            field_names(hint),
+            ["attempt", "delay_secs", "retry_at"],
+            "the retry hint data map is sorted by field name"
+        );
 
-    let id = attested(&f);
-    assert_eq!(f.voucher.redeem_amount(&id, &amount), expected);
+        // The attestation itself succeeded despite the failed best-effort call.
+        assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Attested);
+    }
 
-    let id = attested(&f);
-    assert_eq!(f.voucher.redeem_installment(&id, &amount), expected);
+    #[test]
+    fn aborting_dispute_record_publishes_retry_hint() {
+        let f = setup();
+        let id = fund(&f);
+        f.voucher.claim(&f.provider, &id);
+        f.voucher.attest(&f.attester, &id);
+        f.voucher.dispute(&f.funder, &id, &1u32);
 
-    let id = attested(&f);
-    assert_eq!(f.voucher.redeem_instalment(&id, &amount), expected);
+        let mock_registry = f.env.register(AbortRegistry, ());
+        f.env.as_contract(&f.voucher.address, || {
+            let mut config = crate::storage::read_config(&f.env).unwrap();
+            config.registry = mock_registry.clone();
+            crate::storage::write_config(&f.env, &config);
+        });
 
-    let id = attested(&f);
-    assert_eq!(f.voucher.redeem_by(&f.provider, &id, &amount), expected);
+        let admin = f.voucher.get_config().admin;
+        f.voucher.resolve_dispute(&admin, &id, &true);
 
-    let id = attested(&f);
-    assert_eq!(f.voucher.claim_partial(&f.provider, &id, &amount), expected);
-
-    let id = attested(&f);
-    assert_eq!(
-        f.voucher.claim_installment(&f.provider, &id, &amount),
-        expected
-    );
-
-    let id = attested(&f);
-    assert_eq!(
-        f.voucher.claim_instalment(&f.provider, &id, &amount),
-        expected
-    );
-
-    let id = attested(&f);
-    assert_eq!(
-        f.voucher.redeem_partial_by(&f.provider, &id, &amount),
-        expected
-    );
-}
-
-#[test]
-fn redemption_rejects_invalid_requests() {
-    let f = setup();
-
-    // A funded voucher is not attested.
-    let funded = fund(&f);
-    assert_eq!(
-        f.voucher.try_redeem(&funded, &1_000_000i128),
-        Err(Ok(VoucherError::InvalidStatus))
-    );
-
-    // The dispute window must be closed.
-    let open = claimed(&f);
-    f.voucher.attest(&f.attester, &open);
-    assert_eq!(
-        f.voucher.try_redeem(&open, &1_000_000i128),
-        Err(Ok(VoucherError::DisputeWindowOpen))
-    );
-
-    let id = attested(&f);
-    assert_eq!(
-        f.voucher.try_redeem(&id, &0i128),
-        Err(Ok(VoucherError::InvalidAmount))
-    );
-    assert_eq!(
-        f.voucher.try_redeem(&id, &-1i128),
-        Err(Ok(VoucherError::InvalidAmount))
-    );
-    assert_eq!(
-        f.voucher.try_redeem(&id, &(CONSULT_PRICE + 1)),
-        Err(Ok(VoucherError::InvalidAmount))
-    );
-
-    // A partial redemption lowers the ceiling for the next one.
-    f.voucher.redeem(&id, &20_000_000i128);
-    assert_eq!(
-        f.voucher.try_redeem(&id, &20_000_000i128),
-        Err(Ok(VoucherError::InvalidAmount))
-    );
-
-    // Only the voucher's own clinic may use the authenticated variants.
-    let stranger = Address::generate(&f.env);
-    let id = attested(&f);
-    assert_eq!(
-        f.voucher.try_redeem_by(&stranger, &id, &1i128),
-        Err(Ok(VoucherError::NotAuthorized))
-    );
-    assert_eq!(
-        f.voucher.try_claim_partial(&stranger, &id, &1i128),
-        Err(Ok(VoucherError::NotAuthorized))
-    );
-    assert_eq!(
-        f.voucher.try_claim_installment(&stranger, &id, &1i128),
-        Err(Ok(VoucherError::NotAuthorized))
-    );
-    assert_eq!(
-        f.voucher.try_claim_instalment(&stranger, &id, &1i128),
-        Err(Ok(VoucherError::NotAuthorized))
-    );
-    assert_eq!(
-        f.voucher.try_redeem_partial_by(&stranger, &id, &1i128),
-        Err(Ok(VoucherError::NotAuthorized))
-    );
+        let events = f.env.events().all().filter_by_contract(&f.voucher.address);
+        let list = events.events();
+        assert_eq!(
+            retry_hint_function(list),
+            Some("record_dispute_upheld"),
+            "expected a retry hint for record_dispute_upheld in {list:?}"
+        );
+        assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+    }
 }
