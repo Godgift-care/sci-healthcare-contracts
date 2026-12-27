@@ -1508,7 +1508,8 @@ impl VoucherContract {
             &voucher.service_code,
             &gross,
             &fee,
-            &net,
+            &(amount - fee),
+            &None,
         ) {
             Ok(Ok(())) => Ok(()),
             _ => Err(VoucherError::ReceiptMintFailed),

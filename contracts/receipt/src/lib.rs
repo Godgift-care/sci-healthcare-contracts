@@ -138,6 +138,12 @@ pub struct Receipt {
     /// event. On a receipt minted before the fee was recorded it is `amount`,
     /// the only amount that receipt knows. Always `net + fee == amount`.
     pub net: i128,
+    /// Optional reference to an off-chain electronic health record identifier.
+    ///
+    /// Carries no patient health information: it is an opaque pointer supplied
+    /// by the funder so a receipt can be linked to an external record. `None`
+    /// when no external reference was supplied at funding time.
+    pub external_ref: Option<String>,
     pub settled_at: u64,
     /// Set once this receipt has been corrected: the voucher id of the
     /// receipt that supersedes it. `None` on every receipt not corrected.
@@ -342,6 +348,7 @@ impl ReceiptBook {
         amount: i128,
         fee: i128,
         net: i128,
+        external_ref: Option<String>,
     ) -> Result<(), ReceiptError> {
         Self::require_minter(&env, &minter)?;
         let (mut total_count, mut total_amount, mut provider_count, mut provider_total) =
@@ -357,6 +364,7 @@ impl ReceiptBook {
             amount,
             fee,
             net,
+            external_ref,
             settled_at,
             superseded_by: None,
             corrects: None,
@@ -407,6 +415,7 @@ impl ReceiptBook {
                 item.amount,
                 item.fee,
                 item.net,
+                None,
                 settled_at,
                 &mut total_count,
                 &mut total_amount,
@@ -1051,6 +1060,7 @@ impl ReceiptBook {
         amount: i128,
         fee: i128,
         net: i128,
+        external_ref: Option<String>,
         settled_at: u64,
         total_count: &mut u32,
         total_amount: &mut i128,
@@ -1090,6 +1100,7 @@ impl ReceiptBook {
             amount,
             fee,
             net,
+            external_ref,
             settled_at,
         };
         storage::write_receipt(env, &receipt);

@@ -768,6 +768,7 @@ pub struct Receipt {
     pub amount: i128,
     pub fee: i128,
     pub net: i128,
+    pub external_ref: Option<String>,
     pub settled_at: u64,
     pub superseded_by: Option<u64>,
     pub corrects: Option<u64>,
@@ -785,14 +786,7 @@ pub struct BatchReceiptItem {
 
 `amount` is the gross value of the vouchers, `fee` the protocol fee taken from it at settlement and `net` what the clinic received: always `net + fee == amount`. A receipt minted before these two fields existed still decodes, with `fee = 0` and `net = amount` — the gross amount was all that layout recorded.
 
-```rust
-pub struct ReceiptProof {
-    pub receipt: Receipt,
-    pub chain_index: u64,          // position in the hash chain, from 0
-    pub previous_hash: BytesN<32>, // previous proof's hash; zero for the first
-    pub receipt_hash: BytesN<32>,  // SHA-256 of the canonical encoding below
-}
-```
+`external_ref` is an optional opaque pointer to an off-chain electronic health record identifier. It carries no patient health information. A receipt written before this field existed (the 8-field positional layout) still decodes with `external_ref = None`.
 
 ### Functions
 
