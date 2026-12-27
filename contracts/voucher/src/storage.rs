@@ -1,7 +1,7 @@
 use sci_common as common;
 use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 
-use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
+use crate::DEFAULT_MAX_ATTESTATIONS_PER_DAY;
 
 use crate::types::{
     Config, DataKey, Exposure, PendingConfig, Voucher, VoucherError, VoucherOptions, VoucherStatus,
@@ -743,19 +743,6 @@ pub(crate) fn write_options(env: &Env, id: u64, options: &VoucherOptions) {
     common::extend_persistent(env, &key);
 }
 
-pub(crate) fn read_dispute_window_bounds(env: &Env) -> (u64, u64) {
-    env.storage()
-        .instance()
-        .get(&DataKey::DisputeWindowBounds)
-        .unwrap_or(DEFAULT_DISPUTE_WINDOW_BOUNDS)
-}
-
-pub(crate) fn write_dispute_window_bounds(env: &Env, bounds: (u64, u64)) {
-    env.storage()
-        .instance()
-        .set(&DataKey::DisputeWindowBounds, &bounds);
-}
-
 /// What `provider` currently holds in escrow; empty if nothing.
 pub(crate) fn read_exposure(env: &Env, provider: &Address) -> Exposure {
     let key = DataKey::Exposure(provider.clone());
@@ -817,85 +804,6 @@ pub(crate) fn write_escrow_cap(env: &Env, cap: i128) {
     env.storage().instance().set(&DataKey::EscrowCap, &cap);
 }
 
-/// Fraction of `EscrowCap`, in basis points, at which `EscrowCapWarning`
-/// fires; 0 (disabled) when never set.
-pub(crate) fn read_escrow_cap_warn_bps(env: &Env) -> u32 {
-    env.storage()
-        .instance()
-        .get(&DataKey::EscrowCapWarnBps)
-        .unwrap_or(0)
-}
-
-pub(crate) fn write_escrow_cap_warn_bps(env: &Env, bps: u32) {
-    env.storage()
-        .instance()
-        .set(&DataKey::EscrowCapWarnBps, &bps);
-}
-
-/// Whether `provider` is currently above the escrow-cap warning threshold.
-pub(crate) fn read_exposure_warned(env: &Env, provider: &Address) -> bool {
-    env.storage()
-        .persistent()
-        .get(&DataKey::ExposureWarned(provider.clone()))
-        .unwrap_or(false)
-}
-
-pub(crate) fn write_exposure_warned(env: &Env, provider: &Address, warned: bool) {
-    let key = DataKey::ExposureWarned(provider.clone());
-    if warned {
-        env.storage().persistent().set(&key, &true);
-        common::extend_persistent(env, &key);
-    } else {
-        // Nothing to extend once a clinic drops back under the threshold;
-        // dropping the entry keeps storage from growing per clinic forever.
-        env.storage().persistent().remove(&key);
-    }
-}
-
-/// Dispute bond in basis points of the voucher amount; 0 when never set.
-pub(crate) fn read_dispute_bond_bps(env: &Env) -> u32 {
-    env.storage()
-        .instance()
-        .get(&DataKey::DisputeBondBps)
-        .unwrap_or(0)
-}
-
-pub(crate) fn write_dispute_bond_bps(env: &Env, bps: u32) {
-    env.storage().instance().set(&DataKey::DisputeBondBps, &bps);
-}
-
-/// The bond held for a voucher's open dispute; 0 when none is.
-pub(crate) fn read_dispute_bond(env: &Env, id: u64) -> i128 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::DisputeBond(id))
-        .unwrap_or(0)
-}
-
-pub(crate) fn write_dispute_bond(env: &Env, id: u64, amount: i128) {
-    let key = DataKey::DisputeBond(id);
-    env.storage().persistent().set(&key, &amount);
-    common::extend_persistent(env, &key);
-}
-
-pub(crate) fn remove_dispute_bond(env: &Env, id: u64) {
-    env.storage().persistent().remove(&DataKey::DisputeBond(id));
-}
-
-/// Gross amount already released by partial redemptions of a voucher.
-pub(crate) fn read_redeemed(env: &Env, id: u64) -> i128 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Redeemed(id))
-        .unwrap_or(0)
-}
-
-pub(crate) fn write_redeemed(env: &Env, id: u64, amount: i128) {
-    let key = DataKey::Redeemed(id);
-    env.storage().persistent().set(&key, &amount);
-    common::extend_persistent(env, &key);
-}
-
 /// The value above which a voucher must carry a presence commitment; 0 when
 /// there is no protocol-level requirement.
 pub(crate) fn read_presence_threshold(env: &Env) -> i128 {
@@ -911,19 +819,23 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
         .set(&DataKey::PresenceThreshold, &threshold);
 }
 
-/// Seconds added after `dispute_deadline` before `settle` may release funds;
-/// 0 when the admin never set one.
-pub(crate) fn read_settlement_delay(env: &Env) -> u64 {
-    env.storage()
-        .instance()
-        .get(&DataKey::SettlementDelay)
-        .unwrap_or(0)
+/// Active (claimed, attested or disputed) vouchers for one provider and
+/// service; 0 when none.
+pub(crate) fn read_active_service_vouchers(env: &Env, provider: &Address, code: u32) -> u32 {
+    let key = DataKey::ActiveServiceVouchers(provider.clone(), code);
+    match env.storage().persistent().get(&key) {
+        Some(count) => {
+            common::extend_persistent(env, &key);
+            count
+        }
+        None => 0,
+    }
 }
 
-pub(crate) fn write_settlement_delay(env: &Env, delay: u64) {
-    env.storage()
-        .instance()
-        .set(&DataKey::SettlementDelay, &delay);
+pub(crate) fn write_active_service_vouchers(env: &Env, provider: &Address, code: u32, count: u32) {
+    let key = DataKey::ActiveServiceVouchers(provider.clone(), code);
+    env.storage().persistent().set(&key, &count);
+    common::extend_persistent(env, &key);
 }
 
 #[cfg(test)]

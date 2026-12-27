@@ -36,7 +36,7 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "function_name": "record_attestation",
+              "function_name": "record_dispute_upheld",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -90,7 +90,7 @@
                       "symbol": "attestations"
                     },
                     "val": {
-                      "u32": 1
+                      "u32": 0
                     }
                   },
                   {
@@ -98,7 +98,7 @@
                       "symbol": "disputes_upheld"
                     },
                     "val": {
-                      "u32": 0
+                      "u32": 1
                     }
                   }
                 ]
@@ -223,7 +223,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "attestation_recorded"
+                "symbol": "dispute_upheld_recorded"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
@@ -233,7 +233,7 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "attestations"
+                    "symbol": "disputes_upheld"
                   },
                   "val": {
                     "u32": 1

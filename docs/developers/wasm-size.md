@@ -56,7 +56,9 @@ Only interface spec was left to remove. Before `wasm-opt`, sponsor shrinks by
   publishes it. Otherwise give it its own crate.
 - A `///` comment on an event or type ships in the wasm. Say what the caller
   needs there, and put notes for maintainers in a `//` comment.
-- The `build-wasm` CI job prints every size under "Report contract sizes".
-  Compare it with the last run on `main` when a change touches shared code.
+- The `build-wasm` CI job runs `scripts/check-wasm-size.sh` after building. It
+  fails if any contract is over the Soroban deployment limit (131,072 bytes)
+  or grows more than 5% over the latest successful `main` build, and still
+  prints every size under "Report contract sizes".
 
 To measure locally, run `./scripts/build-wasm.sh dist && ls -l dist`.

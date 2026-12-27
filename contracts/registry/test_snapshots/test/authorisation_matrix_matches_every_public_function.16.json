@@ -98,7 +98,7 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "function_name": "schedule_service_price",
+              "function_name": "set_service_capacity",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -107,13 +107,7 @@
                   "u32": 101
                 },
                 {
-                  "i128": "30000000"
-                },
-                {
-                  "u64": "86400"
-                },
-                {
-                  "bool": false
+                  "u32": 5
                 }
               ]
             }
@@ -399,7 +393,7 @@
                       "symbol": "effective_at"
                     },
                     "val": {
-                      "u64": "86400"
+                      "u64": "0"
                     }
                   },
                   {
@@ -415,7 +409,7 @@
                       "symbol": "pending_price"
                     },
                     "val": {
-                      "i128": "30000000"
+                      "i128": "0"
                     }
                   },
                   {
@@ -444,20 +438,19 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "ServiceCodes"
+                    "symbol": "ServiceCapacity"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  },
+                  {
+                    "u32": 101
                   }
                 ]
               },
               "durability": "persistent",
               "val": {
-                "vec": [
-                  {
-                    "u32": 101
-                  }
-                ]
+                "u32": 5
               }
             }
           },
@@ -690,7 +683,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "service_price_scheduled"
+                "symbol": "service_capacity_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -703,18 +696,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "effective_at"
+                    "symbol": "max_active"
                   },
                   "val": {
-                    "u64": "86400"
-                  }
-                },
-                {
-                  "key": {
-                    "symbol": "price"
-                  },
-                  "val": {
-                    "i128": "30000000"
+                    "u32": 5
                   }
                 }
               ]
