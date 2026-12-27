@@ -189,20 +189,10 @@ pub struct VerifierRemoved {
     #[topic]
     pub verifier: Address,
 }
-
-/// A provider delegated a secondary address to act on its behalf.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OperatorDelegated {
+pub struct ProviderTagsUpdated {
     #[topic]
     pub provider: Address,
-    pub operator: Address,
-}
-
-/// A provider revoked its delegated operator.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OperatorRevoked {
-    #[topic]
-    pub provider: Address,
+    pub tags: soroban_sdk::Vec<String>,
 }
