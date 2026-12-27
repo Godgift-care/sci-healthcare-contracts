@@ -189,13 +189,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_dispute_bond_bps",
+              "function_name": "set_fee_bps",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "u32": 500
+                  "u32": 75
                 }
               ]
             }
@@ -951,7 +951,7 @@
                               "symbol": "fee_bps"
                             },
                             "val": {
-                              "u32": 100
+                              "u32": 75
                             }
                           },
                           {
@@ -987,30 +987,6 @@
                             }
                           }
                         ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "DisputeBondBps"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "u32": 500
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "UpgradeAuthority"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]
@@ -1279,7 +1255,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "dispute_bond_changed"
+                "symbol": "fee_bps_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1289,10 +1265,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "bps"
+                    "symbol": "fee_bps"
                   },
                   "val": {
-                    "u32": 500
+                    "u32": 75
                   }
                 }
               ]

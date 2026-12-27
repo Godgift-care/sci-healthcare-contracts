@@ -59,10 +59,10 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, EscrowCapWarnBpsChanged, EscrowCapWarning,
-    Initialized, MaxAmountChanged, PresenceThresholdChanged, UpgradeAuthorityChanged,
-    UpgradeAuthorityProposed, VoucherAmountReduced, VoucherAttested, VoucherClaimed,
-    VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherExpiringSoon,
-    VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
+    FeeBoundsChanged, FeeBpsChanged, Initialized, MaxAmountChanged, PresenceThresholdChanged,
+    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
+    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -76,14 +76,14 @@ use storage::{
     migrate_legacy_vouchers, move_status_totals, peek_next_id, read_attestation_cap,
     read_attestations, read_config, read_dispute_bond, read_dispute_bond_bps,
     read_dispute_window_bounds, read_escrow_cap, read_escrow_cap_warn_bps, read_expiry_warned,
-    read_expiry_warning_intervals, read_exposure, read_exposure_warned, read_open_escrow,
-    read_options, read_pending_max_amount, read_presence_threshold, read_rounding_policy,
+    read_expiry_warning_intervals, read_exposure, read_exposure_warned, read_fee_bounds,
+    read_open_escrow, read_options, read_pending_max_amount, read_presence_threshold,
     read_status_totals, read_voucher, read_voucher_without_extend, remove_dispute_bond,
     write_attestation_cap, write_attestations, write_config, write_dispute_bond,
     write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap,
     write_escrow_cap_warn_bps, write_expiry_warned, write_expiry_warning_intervals, write_exposure,
-    write_exposure_warned, write_options, write_pending_max_amount, write_presence_threshold,
-    write_rounding_policy, write_voucher,
+    write_exposure_warned, write_fee_bounds, write_options, write_pending_max_amount,
+    write_presence_threshold, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -1270,6 +1270,63 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Sets the band `set_fee_bps` must keep the protocol fee inside.
+    ///
+    /// `min` must be no more than `max`, and `max` no more than
+    /// `MAX_FEE_BPS` (`FeeOutOfBounds` otherwise): the band can only narrow
+    /// the protocol-wide ceiling, never widen it. Does not itself change the
+    /// current fee, even if it now falls outside the new band; the next
+    /// `set_fee_bps` must bring it back inside.
+    pub fn set_fee_bounds(
+        env: Env,
+        admin: Address,
+        min: u32,
+        max: u32,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if min > max || max > MAX_FEE_BPS {
+            return Err(VoucherError::FeeOutOfBounds);
+        }
+
+        write_fee_bounds(&env, (min, max));
+        extend_instance(&env);
+        FeeBoundsChanged {
+            admin,
+            min_fee_bps: min,
+            max_fee_bps: max,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Changes the protocol fee, in basis points.
+    ///
+    /// Rejected with `FeeOutOfBounds` unless `fee_bps` lies inside the
+    /// current band from `get_fee_bounds` (or the protocol-wide
+    /// `MAX_FEE_BPS` ceiling, until the band has been narrowed), and with
+    /// `InvalidAttesterShare` if it would drop below the attester share.
+    /// Applies to vouchers funded afterwards; a voucher already funded keeps
+    /// the fee quoted when it was funded.
+    pub fn set_fee_bps(env: Env, admin: Address, fee_bps: u32) -> Result<(), VoucherError> {
+        let mut config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        let (min, max) = read_fee_bounds(&env);
+        if fee_bps < min || fee_bps > max {
+            return Err(VoucherError::FeeOutOfBounds);
+        }
+        if config.attester_share_bps > fee_bps {
+            return Err(VoucherError::InvalidAttesterShare);
+        }
+
+        config.fee_bps = fee_bps;
+        write_config(&env, &config);
+        extend_instance(&env);
+        FeeBpsChanged { admin, fee_bps }.publish(&env);
+        Ok(())
+    }
+
     /// Sets the bond a funder posts to dispute, in basis points of the voucher
     /// amount. `0`, the default, makes disputing free; the most allowed is
     /// `MAX_DISPUTE_BOND_BPS` (`InvalidDisputeBond`).
@@ -1366,6 +1423,12 @@ impl VoucherEscrow {
     /// crossing it fires `EscrowCapWarning`; `0` means the warning is off.
     pub fn get_escrow_cap_warn_bps(env: Env) -> u32 {
         read_escrow_cap_warn_bps(&env)
+    }
+
+    /// The band the protocol fee must lie in: `(0, MAX_FEE_BPS)` until
+    /// narrowed with `set_fee_bounds`.
+    pub fn get_fee_bounds(env: Env) -> (u32, u32) {
+        read_fee_bounds(&env)
     }
 
     /// Value above which a voucher must carry a presence commitment; `0`

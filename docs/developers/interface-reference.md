@@ -1401,7 +1401,7 @@ Union.
 
 ## voucher
 
-63 functions, 1 error enum, 32 events, 23 custom types.
+61 functions, 1 error enum, 32 events, 22 custom types.
 
 ### Functions
 
@@ -1730,6 +1730,13 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `provider` | `Address` | — |
+
+#### `get_fee_bounds`
+
+`get_fee_bounds() -> (u32, u32)`
+
+> The band the protocol fee must lie in: `(0, MAX_FEE_BPS)` until
+> narrowed with `set_fee_bounds`.
 
 #### `get_max_escrow_per_provider`
 
@@ -2177,6 +2184,42 @@ Union.
 | `admin` | `Address` | — |
 | `intervals` | `Vec<u64>` | — |
 
+#### `set_fee_bounds`
+
+`set_fee_bounds(admin: Address, min: u32, max: u32) -> Result<(), VoucherError>`
+
+> Sets the band `set_fee_bps` must keep the protocol fee inside.
+>
+> `min` must be no more than `max`, and `max` no more than
+> `MAX_FEE_BPS` (`FeeOutOfBounds` otherwise): the band can only narrow
+> the protocol-wide ceiling, never widen it. Does not itself change the
+> current fee, even if it now falls outside the new band; the next
+> `set_fee_bps` must bring it back inside.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `min` | `u32` | — |
+| `max` | `u32` | — |
+
+#### `set_fee_bps`
+
+`set_fee_bps(admin: Address, fee_bps: u32) -> Result<(), VoucherError>`
+
+> Changes the protocol fee, in basis points.
+>
+> Rejected with `FeeOutOfBounds` unless `fee_bps` lies inside the
+> current band from `get_fee_bounds` (or the protocol-wide
+> `MAX_FEE_BPS` ceiling, until the band has been narrowed), and with
+> `InvalidAttesterShare` if it would drop below the attester share.
+> Applies to vouchers funded afterwards; a voucher already funded keeps
+> the fee quoted when it was funded.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `fee_bps` | `u32` | — |
+
 #### `set_max_escrow_per_provider`
 
 `set_max_escrow_per_provider(admin: Address, max: i128) -> Result<(), VoucherError>`
@@ -2511,6 +2554,33 @@ Topics: `escrow_cap_warning`
 | `cap` | data | `i128` | — |
 | `bps` | data | `u32` | — |
 
+#### `fee_bounds_changed`
+
+Struct `FeeBoundsChanged`; data format `map`.
+
+> The admin changed the band `set_fee_bps` must keep `fee_bps` inside.
+
+Topics: `fee_bounds_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `min_fee_bps` | data | `u32` | — |
+| `max_fee_bps` | data | `u32` | — |
+
+#### `fee_bps_changed`
+
+Struct `FeeBpsChanged`; data format `map`.
+
+> The admin changed the protocol fee, in basis points.
+
+Topics: `fee_bps_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `fee_bps` | data | `u32` | — |
+
 #### `initialized`
 
 Struct `Initialized`; data format `map`.
@@ -2830,7 +2900,7 @@ Topics: `voucher_settled`
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS`. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
-| 57 | `InvalidRoundingPolicy` | `set_rounding_policy` was given a value outside `RoundingPolicy`. |
+| 58 | `FeeOutOfBounds` | A fee or fee band fell outside the band the admin configured, or outside the protocol-wide `MAX_FEE_BPS` ceiling. |
 
 ### Types
 
@@ -3247,7 +3317,7 @@ Union.
 | --- | --- | --- |
 | `Config` | `()` | — |
 | `NextId` | `()` | — |
-| `RoundingPolicy` | `()` | How basis-point arithmetic rounds its remainder. Absent means `RoundingPolicy::Down` (the pre-configuration default). |
+| `FeeBounds` | `()` | The band `set_fee_bps` must keep the protocol fee inside. Absent means `(0, MAX_FEE_BPS)`: the protocol-wide ceiling, unnarrowed. |
 | `Voucher` | `(u64)` | — |
 | `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
 | `PendingMaxAmount` | `()` | The pending voucher amount cap and the earliest time it may be activated. |
@@ -3343,6 +3413,42 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `voucher_ids` | `Vec<u64>` | — |
+
+#### `correct_receipt`
+
+`correct_receipt(admin: Address, voucher_id: u64, new_voucher_id: u64, amount: i128, fee: i128, net: i128, reason: String) -> Result<(), ReceiptError>`
+
+> Corrects a receipt issued in error. Admin only.
+>
+> Receipts are immutable once minted, so a genuine mistake \xe2\x80\x94 the wrong
+> amount, the wrong service code \xe2\x80\x94 cannot be edited in place. This
+> instead mints a new receipt, `new_voucher_id`, carrying the right
+> `amount`/`fee`/`net` and a `reason`, flags the original `voucher_id`
+> as `superseded_by` the new one, and leaves both in storage: the full
+> history stays readable rather than being overwritten or deleted.
+>
+> The correction keeps the original's beneficiary, provider and service
+> code \xe2\x80\x94 only the money and the reason change; a correction that also
+> needs to move beneficiary or provider is a sign the original mint was
+> wrong in a way this is not meant to paper over.
+>
+> The protocol-wide and provider totals are adjusted by the difference
+> between the original and corrected amounts, so `totals` and
+> `provider_stats` reflect the corrected figures rather than double
+> counting the episode. The settled-episode counts are unchanged: this
+> is the same episode, not a new one.
+>
+> Fails w
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `new_voucher_id` | `u64` | — |
+| `amount` | `i128` | — |
+| `fee` | `i128` | — |
+| `net` | `i128` | — |
+| `reason` | `String` | — |
 
 #### `count_for`
 
@@ -3678,6 +3784,23 @@ Topics: `minter_proposed`
 | `admin` | topic list | `Address` | — |
 | `pending_minter` | data | `Address` | — |
 
+#### `receipt_corrected`
+
+Struct `ReceiptCorrected`; data format `map`.
+
+> A receipt issued in error was superseded by a correction. `voucher_id` is
+> the original, now flagged `superseded_by`; `new_voucher_id` is the
+> correction, which carries the right amounts and a `reason`.
+
+Topics: `receipt_corrected`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `voucher_id` | topic list | `u64` | — |
+| `new_voucher_id` | topic list | `u64` | — |
+| `admin` | data | `Address` | — |
+| `reason` | data | `String` | — |
+
 #### `receipt_minted`
 
 Struct `ReceiptMinted`; data format `map`.
@@ -3721,8 +3844,9 @@ Topics: `upgraded`
 | 8 | `NoPendingMinter` | — |
 | 9 | `MathOverflow` | A global or provider receipt count or total would have overflowed. Wrapping one would understate settled care, so the mint is refused. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. A receipt whose split does not add up would tell a clinic's accounts something the voucher never paid, so the mint is refused instead of storing it. |
-| 11 | `BatchTooLarge` | A `bump` or `issue_receipts_batch` call exceeded its maximum batch size. Split the items and retry. |
-| 12 | `EmptyBatch` | `issue_receipts_batch` was called with an empty item list. |
+| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so it cannot exceed the host's resource limits; split the ids and retry. |
+| 12 | `AlreadyCorrected` | This receipt has already been superseded by a correction; it cannot be corrected a second time. Correct the receipt that superseded it. |
+| 13 | `InvalidCorrection` | A correction must name a different voucher id than the receipt it corrects; re-using the original id would overwrite the audit trail. |
 
 ### Types
 
@@ -3815,11 +3939,14 @@ Struct.
 | --- | --- | --- |
 | `amount` | `i128` | The gross amount the voucher was worth when it settled. |
 | `beneficiary_ref` | `BytesN<32>` | — |
+| `correction_reason` | `Option<{"value_type":"string"}>` | Set only on a correction receipt: why the original was wrong. |
+| `corrects` | `Option<{"value_type":"u64"}>` | Set only on a correction receipt: the voucher id of the receipt it supersedes. `None` on an ordinary receipt. |
 | `fee` | `i128` | The protocol fee taken from `amount` at settlement, in the same base units. Zero on receipts minted before the fee was recorded, which were written before the protocol recorded the split at all. |
 | `net` | `i128` | `amount - fee`: what the clinic actually received. A clinic's accounts read this rather than having to pair a receipt with a settlement event. On a receipt minted before the fee was recorded it is `amount`, the only amount that receipt knows. Always `net + fee == amount`. |
 | `provider` | `Address` | — |
 | `service_code` | `u32` | — |
 | `settled_at` | `u64` | — |
+| `superseded_by` | `Option<{"value_type":"u64"}>` | Set once this receipt has been corrected: the voucher id of the receipt that supersedes it. `None` on every receipt not corrected. A superseded receipt is kept, never deleted, so the audit trail is complete; callers that want the current figures follow this link. |
 | `voucher_id` | `u64` | — |
 
 #### `StoredReceipt`
@@ -3848,6 +3975,9 @@ Struct.
 | `5` | `i128` | — |
 | `6` | `i128` | — |
 | `7` | `u64` | — |
+| `8` | `Option<{"value_type":"u64"}>` | — |
+| `9` | `Option<{"value_type":"u64"}>` | — |
+| `10` | `Option<{"value_type":"string"}>` | — |
 
 #### `StoredReceiptV1`
 
@@ -3869,6 +3999,28 @@ Struct.
 | `service_code` | `u32` | — |
 | `settled_at` | `u64` | — |
 | `voucher_id` | `u64` | — |
+
+#### `StoredReceiptV2`
+
+Struct.
+
+> The layout every receipt was written with before corrections existed.
+>
+> Kept only so a receipt minted before `correct_receipt` existed still
+> decodes. New writes always use `StoredReceipt`; a read falls back to this
+> and reports `superseded_by = None`, `corrects = None`,
+> `correction_reason = None`, meaning the receipt has never been corrected.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `u64` | — |
+| `1` | `BytesN<32>` | — |
+| `2` | `Address` | — |
+| `3` | `u32` | — |
+| `4` | `i128` | — |
+| `5` | `i128` | — |
+| `6` | `i128` | — |
+| `7` | `u64` | — |
 
 #### `SubContractInvocation`
 

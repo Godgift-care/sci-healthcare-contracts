@@ -68,17 +68,18 @@ pub struct ReceiptMinted {
     pub settled_at: u64,
 }
 
-/// Summary event emitted once when `issue_receipts_batch` mints receipts for
-/// a group treatment session. Each minted receipt still emits `ReceiptMinted`
-/// so existing indexers continue working without changes.
+/// A receipt issued in error was superseded by a correction. `voucher_id` is
+/// the original, now flagged `superseded_by`; `new_voucher_id` is the
+/// correction, which carries the right amounts and a `reason`.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BatchReceiptsIssued {
+pub struct ReceiptCorrected {
     #[topic]
-    pub provider: Address,
-    pub service_code: u32,
-    pub count: u32,
-    pub total_amount: i128,
+    pub voucher_id: u64,
+    #[topic]
+    pub new_voucher_id: u64,
+    pub admin: Address,
+    pub reason: String,
 }
 
 /// Most receipts one `receipts_of_provider` call may return.
@@ -138,6 +139,16 @@ pub struct Receipt {
     /// the only amount that receipt knows. Always `net + fee == amount`.
     pub net: i128,
     pub settled_at: u64,
+    /// Set once this receipt has been corrected: the voucher id of the
+    /// receipt that supersedes it. `None` on every receipt not corrected.
+    /// A superseded receipt is kept, never deleted, so the audit trail is
+    /// complete; callers that want the current figures follow this link.
+    pub superseded_by: Option<u64>,
+    /// Set only on a correction receipt: the voucher id of the receipt it
+    /// supersedes. `None` on an ordinary receipt.
+    pub corrects: Option<u64>,
+    /// Set only on a correction receipt: why the original was wrong.
+    pub correction_reason: Option<String>,
 }
 
 /// One patient receipt inside an `issue_receipts_batch` group-treatment call.
@@ -205,8 +216,12 @@ pub enum ReceiptError {
     /// A `bump` or `issue_receipts_batch` call exceeded its maximum batch size.
     /// Split the items and retry.
     BatchTooLarge = 11,
-    /// `issue_receipts_batch` was called with an empty item list.
-    EmptyBatch = 12,
+    /// This receipt has already been superseded by a correction; it cannot
+    /// be corrected a second time. Correct the receipt that superseded it.
+    AlreadyCorrected = 12,
+    /// A correction must name a different voucher id than the receipt it
+    /// corrects; re-using the original id would overwrite the audit trail.
+    InvalidCorrection = 13,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -314,21 +329,11 @@ impl ReceiptBook {
             fee,
             net,
             settled_at,
-            &mut total_count,
-            &mut total_amount,
-            &mut provider_count,
-            &mut provider_total,
-        )?;
-        Self::write_counters(
-            &env,
-            &provider,
-            total_count,
-            total_amount,
-            provider_count,
-            provider_total,
-        );
-        Ok(())
-    }
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
+        };
+        storage::write_receipt(&env, &receipt);
 
     /// Issues multiple receipts in one atomic transaction for a group
     /// treatment session sharing one `provider` and `service_code`.
@@ -402,6 +407,121 @@ impl ReceiptBook {
         }
         .publish(&env);
         Ok(issued_ids)
+    }
+
+    /// Corrects a receipt issued in error. Admin only.
+    ///
+    /// Receipts are immutable once minted, so a genuine mistake — the wrong
+    /// amount, the wrong service code — cannot be edited in place. This
+    /// instead mints a new receipt, `new_voucher_id`, carrying the right
+    /// `amount`/`fee`/`net` and a `reason`, flags the original `voucher_id`
+    /// as `superseded_by` the new one, and leaves both in storage: the full
+    /// history stays readable rather than being overwritten or deleted.
+    ///
+    /// The correction keeps the original's beneficiary, provider and service
+    /// code — only the money and the reason change; a correction that also
+    /// needs to move beneficiary or provider is a sign the original mint was
+    /// wrong in a way this is not meant to paper over.
+    ///
+    /// The protocol-wide and provider totals are adjusted by the difference
+    /// between the original and corrected amounts, so `totals` and
+    /// `provider_stats` reflect the corrected figures rather than double
+    /// counting the episode. The settled-episode counts are unchanged: this
+    /// is the same episode, not a new one.
+    ///
+    /// Fails with `AlreadyCorrected` if `voucher_id` was corrected before, or
+    /// `InvalidCorrection` if `new_voucher_id` repeats the original id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn correct_receipt(
+        env: Env,
+        admin: Address,
+        voucher_id: u64,
+        new_voucher_id: u64,
+        amount: i128,
+        fee: i128,
+        net: i128,
+        reason: String,
+    ) -> Result<(), ReceiptError> {
+        Self::require_admin(&env, &admin)?;
+
+        if voucher_id == new_voucher_id {
+            return Err(ReceiptError::InvalidCorrection);
+        }
+        if amount <= 0 || fee < 0 || net < 0 {
+            return Err(ReceiptError::InvalidAmount);
+        }
+        if fee.checked_add(net) != Some(amount) {
+            return Err(ReceiptError::AmountSplitMismatch);
+        }
+
+        let mut original = storage::read_receipt(&env, voucher_id)?;
+        if original.superseded_by.is_some() {
+            return Err(ReceiptError::AlreadyCorrected);
+        }
+
+        let new_key = DataKey::Receipt(new_voucher_id);
+        if env.storage().persistent().has(&new_key) {
+            return Err(ReceiptError::ReceiptExists);
+        }
+
+        let settled_at = env.ledger().timestamp();
+        let correction = Receipt {
+            voucher_id: new_voucher_id,
+            beneficiary_ref: original.beneficiary_ref.clone(),
+            provider: original.provider.clone(),
+            service_code: original.service_code,
+            amount,
+            fee,
+            net,
+            settled_at,
+            superseded_by: None,
+            corrects: Some(voucher_id),
+            correction_reason: Some(reason.clone()),
+        };
+        storage::write_receipt(&env, &correction);
+
+        let original_amount = original.amount;
+        let provider = original.provider.clone();
+        original.superseded_by = Some(new_voucher_id);
+        storage::write_receipt(&env, &original);
+
+        let provider_total_key = DataKey::ProviderTotal(provider);
+        let provider_total: i128 = env
+            .storage()
+            .persistent()
+            .get(&provider_total_key)
+            .unwrap_or(0);
+        let adjusted_provider_total = provider_total
+            .checked_sub(original_amount)
+            .and_then(|value| value.checked_add(amount))
+            .ok_or(ReceiptError::MathOverflow)?;
+        env.storage()
+            .persistent()
+            .set(&provider_total_key, &adjusted_provider_total);
+        common::extend_persistent(&env, &provider_total_key);
+
+        let total_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalAmount)
+            .unwrap_or(0);
+        let adjusted_total_amount = total_amount
+            .checked_sub(original_amount)
+            .and_then(|value| value.checked_add(amount))
+            .ok_or(ReceiptError::MathOverflow)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalAmount, &adjusted_total_amount);
+        common::extend_instance(&env);
+
+        ReceiptCorrected {
+            voucher_id,
+            new_voucher_id,
+            admin,
+            reason,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Nominates a new admin. Takes effect only once they accept.

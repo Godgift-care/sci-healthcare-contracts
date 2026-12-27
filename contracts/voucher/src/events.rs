@@ -366,11 +366,21 @@ pub struct MaxAmountChanged {
     pub new_max_amount: i128,
 }
 
-/// The admin changed the fee-rounding policy.
+/// The admin changed the band `set_fee_bps` must keep `fee_bps` inside.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RoundingPolicyChanged {
+pub struct FeeBoundsChanged {
     #[topic]
     pub admin: Address,
-    pub policy: RoundingPolicy,
+    pub min_fee_bps: u32,
+    pub max_fee_bps: u32,
+}
+
+/// The admin changed the protocol fee, in basis points.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeBpsChanged {
+    #[topic]
+    pub admin: Address,
+    pub fee_bps: u32,
 }

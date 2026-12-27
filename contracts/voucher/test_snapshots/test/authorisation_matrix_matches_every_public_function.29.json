@@ -206,8 +206,7 @@
           "sub_invocations": []
         }
       ]
-    ],
-    []
+    ]
   ],
   "ledger": {
     "protocol_version": 29,
@@ -997,12 +996,19 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "UpgradeAuthority"
+                            "symbol": "PendingMaxAmount"
                           }
                         ]
                       },
                       "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                        "vec": [
+                          {
+                            "i128": "60000000"
+                          },
+                          {
+                            "u64": "1700086400"
+                          }
+                        ]
                       }
                     }
                   ]

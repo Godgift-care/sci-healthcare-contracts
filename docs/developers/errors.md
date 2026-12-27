@@ -115,7 +115,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
-| 57 | `InvalidRoundingPolicy` | `set_rounding_policy` was given a value outside `RoundingPolicy`. | Pass `Down`, `Nearest` or `Up`. |
+| 58 | `FeeOutOfBounds` | A fee or fee band fell outside the band the admin configured, or outside the protocol-wide `MAX_FEE_BPS` ceiling (10%). | Pass a fee inside `get_fee_bounds`, and a band inside `MAX_FEE_BPS`. |
 
 ## receipt
 
@@ -133,8 +133,9 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 8 | `NoPendingMinter` | `accept_minter` was called with no minter nomination waiting. | Have the admin call `propose_minter` first. |
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
-| 11 | `BatchTooLarge` | A `bump` or `issue_receipts_batch` call exceeded its batch size limit (`MAX_RECEIPTS_PER_BUMP` or `MAX_RECEIPTS_PER_BATCH`). | Split the items into smaller batches. |
-| 12 | `EmptyBatch` | `issue_receipts_batch` was called with an empty item list. | Pass at least one `BatchReceiptItem`. |
+| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
+| 12 | `AlreadyCorrected` | The receipt has already been superseded by a correction. | Correct the receipt that superseded it instead. |
+| 13 | `InvalidCorrection` | A correction named the same voucher id as the receipt it corrects. | Pass a new, unused voucher id for the correction. |
 
 ## faucet (testnet only)
 

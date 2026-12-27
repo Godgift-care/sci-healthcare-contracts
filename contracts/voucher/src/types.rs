@@ -174,9 +174,9 @@ pub struct Config {
 pub enum DataKey {
     Config,
     NextId,
-    /// How basis-point arithmetic rounds its remainder. Absent means
-    /// `RoundingPolicy::Down` (the pre-configuration default).
-    RoundingPolicy,
+    /// The band `set_fee_bps` must keep the protocol fee inside. Absent
+    /// means `(0, MAX_FEE_BPS)`: the protocol-wide ceiling, unnarrowed.
+    FeeBounds,
     Voucher(u64),
     /// Address nominated by `propose_admin`, awaiting `accept_admin`.
     PendingAdmin,
@@ -369,8 +369,9 @@ pub enum VoucherError {
     InvalidExpiryWarningInterval = 54,
     /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
     InvalidEscrowCapWarnBps = 55,
-    /// `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`.
-    PurposeTagTooLong = 56,
+    /// A fee or fee band fell outside the band the admin configured, or
+    /// outside the protocol-wide `MAX_FEE_BPS` ceiling.
+    FeeOutOfBounds = 58,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

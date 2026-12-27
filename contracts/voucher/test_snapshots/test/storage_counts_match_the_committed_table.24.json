@@ -189,13 +189,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_rounding_policy",
+              "function_name": "set_fee_bounds",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "u32": 1
+                  "u32": 0
+                },
+                {
+                  "u32": 1000
                 }
               ]
             }
@@ -993,24 +996,19 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "RoundingPolicy"
+                            "symbol": "FeeBounds"
                           }
                         ]
                       },
                       "val": {
-                        "u32": 1
-                      }
-                    },
-                    {
-                      "key": {
                         "vec": [
                           {
-                            "symbol": "UpgradeAuthority"
+                            "u32": 0
+                          },
+                          {
+                            "u32": 1000
                           }
                         ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]
@@ -1279,7 +1277,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "rounding_policy_changed"
+                "symbol": "fee_bounds_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1289,10 +1287,18 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "policy"
+                    "symbol": "max_fee_bps"
                   },
                   "val": {
-                    "u32": 1
+                    "u32": 1000
+                  }
+                },
+                {
+                  "key": {
+                    "symbol": "min_fee_bps"
+                  },
+                  "val": {
+                    "u32": 0
                   }
                 }
               ]

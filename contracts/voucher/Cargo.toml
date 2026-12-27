@@ -21,3 +21,8 @@ soroban-sdk = { workspace = true, features = ["testutils"] }
 sci-common = { workspace = true, features = ["testutils"] }
 sci-registry = { workspace = true }
 sci-receipt = { workspace = true }
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "hot_paths"
+harness = false

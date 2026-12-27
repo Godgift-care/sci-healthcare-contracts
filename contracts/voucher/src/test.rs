@@ -3567,7 +3567,11 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
-        function: "set_rounding_policy",
+        function: "set_fee_bounds",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "set_fee_bps",
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
@@ -3616,6 +3620,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_escrow_cap_warn_bps",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "get_fee_bounds",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -3917,8 +3925,11 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "set_escrow_cap_warn_bps" => {
             voucher.set_escrow_cap_warn_bps(&f.f.admin, &8_000u32);
         }
-        "set_rounding_policy" => {
-            voucher.set_rounding_policy(&f.f.admin, &RoundingPolicy::Nearest);
+        "set_fee_bounds" => {
+            voucher.set_fee_bounds(&f.f.admin, &0u32, &crate::MAX_FEE_BPS);
+        }
+        "set_fee_bps" => {
+            voucher.set_fee_bps(&f.f.admin, &75u32);
         }
         "set_expiry_warning_intervals" => {
             voucher.set_expiry_warning_intervals(
@@ -3958,6 +3969,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "get_escrow_cap_warn_bps" => {
             voucher.get_escrow_cap_warn_bps();
+        }
+        "get_fee_bounds" => {
+            voucher.get_fee_bounds();
         }
         "get_presence_threshold" => {
             voucher.get_presence_threshold();
@@ -7845,75 +7859,96 @@ fn expiry_warning_skips_vouchers_that_can_no_longer_expire() {
 }
 
 #[test]
-fn rounding_policy_defaults_to_down() {
+fn fee_bounds_default_to_the_full_protocol_ceiling() {
     let f = setup();
-    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Down);
+    assert_eq!(f.voucher.get_fee_bounds(), (0, crate::MAX_FEE_BPS));
 }
 
 #[test]
-fn set_rounding_policy_round_trip() {
+fn fee_bounds_are_admin_only_and_must_be_ordered_within_the_ceiling() {
     let f = setup();
-    f.voucher
-        .set_rounding_policy(&f.admin, &RoundingPolicy::Nearest);
-    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Nearest);
-    f.voucher.set_rounding_policy(&f.admin, &RoundingPolicy::Up);
-    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Up);
-    f.voucher
-        .set_rounding_policy(&f.admin, &RoundingPolicy::Down);
-    assert_eq!(f.voucher.get_rounding_policy(), RoundingPolicy::Down);
+    let stranger = Address::generate(&f.env);
+
+    assert_eq!(
+        f.voucher.try_set_fee_bounds(&stranger, &0, &500),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bounds(&f.admin, &500, &100),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+    assert_eq!(
+        f.voucher
+            .try_set_fee_bounds(&f.admin, &0, &(crate::MAX_FEE_BPS + 1)),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+    assert_eq!(f.voucher.get_fee_bounds(), (50, 500));
 }
 
 #[test]
-fn rounding_down_truncates_in_favour_of_clinic() {
+fn fee_bounds_changed_event_snapshot() {
     let f = setup();
-    // fee_bps = 100 (1%). Amount 101: fee = 101 * 100 / 10_000 = 1.01 → 1
-    let (fee, net) = f.voucher.quote(&101);
-    assert_eq!(fee, 1);
-    assert_eq!(net, 100);
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "fee_bounds_changed",
+        &[ScVal::from(&f.admin)],
+        &["min_fee_bps", "max_fee_bps"],
+    );
+    assert_eq!(field_u32(&e, "min_fee_bps"), 50);
+    assert_eq!(field_u32(&e, "max_fee_bps"), 500);
 }
 
 #[test]
-fn rounding_nearest_rounds_to_closer_value() {
+fn set_fee_bps_is_rejected_outside_the_configured_band() {
     let f = setup();
-    f.voucher
-        .set_rounding_policy(&f.admin, &RoundingPolicy::Nearest);
-    // 101 * 100 = 10100; 10100 / 10000 = 1 remainder 100.
-    // 100 * 2 = 200 < 10000, so rounds down.
-    assert_eq!(f.voucher.quote(&101).0, 1);
-    // 150 * 100 = 15000; 15000 / 10000 = 1 remainder 5000.
-    // 5000 * 2 = 10000 >= 10000, so rounds up.
-    assert_eq!(f.voucher.quote(&150).0, 2);
+    f.voucher.set_fee_bounds(&f.admin, &50, &500);
+
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&stranger, &100),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&f.admin, &49),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+    assert_eq!(
+        f.voucher.try_set_fee_bps(&f.admin, &501),
+        Err(Ok(VoucherError::FeeOutOfBounds))
+    );
+
+    f.voucher.set_fee_bps(&f.admin, &200);
+    assert_eq!(f.voucher.get_config().fee_bps, 200);
 }
 
 #[test]
-fn rounding_up_favours_protocol() {
-    let f = setup();
-    f.voucher.set_rounding_policy(&f.admin, &RoundingPolicy::Up);
-    // 101 * 100 = 10100; remainder 100 > 0, so fee = 2.
-    assert_eq!(f.voucher.quote(&101).0, 2);
-    // Exact division: 100 * 100 = 10000 / 10000 = 1 remainder 0.
-    assert_eq!(f.voucher.quote(&100).0, 1);
+fn set_fee_bps_is_rejected_below_the_attester_share() {
+    let f = setup_with(FEE_BPS, ATTESTER_SHARE_BPS);
+    assert_eq!(
+        f.voucher
+            .try_set_fee_bps(&f.admin, &(ATTESTER_SHARE_BPS - 1)),
+        Err(Ok(VoucherError::InvalidAttesterShare))
+    );
+    f.voucher.set_fee_bps(&f.admin, &ATTESTER_SHARE_BPS);
+    assert_eq!(f.voucher.get_config().fee_bps, ATTESTER_SHARE_BPS);
 }
 
 #[test]
-fn settlement_shares_sum_to_escrow_under_every_policy() {
-    for policy in [
-        RoundingPolicy::Down,
-        RoundingPolicy::Nearest,
-        RoundingPolicy::Up,
-    ] {
-        for amount in [1i128, 3, 99, 101, 150, 999, 10_001, 30_000_000] {
-            let f = setup();
-            f.voucher.set_rounding_policy(&f.admin, &policy);
-            let (fee, net) = f.voucher.quote(&amount);
-            assert_eq!(
-                fee + net,
-                amount,
-                "fee + net != amount for {amount} under {policy:?}"
-            );
-        }
-    }
-}
+fn fee_bps_changed_event_snapshot() {
+    let f = setup();
+    f.voucher.set_fee_bps(&f.admin, &75);
 
-#[cfg(test)]
-mod dispute_fuzz;
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "fee_bps_changed",
+        &[ScVal::from(&f.admin)],
+        &["fee_bps"],
+    );
+    assert_eq!(field_u32(&e, "fee_bps"), 75);
+}

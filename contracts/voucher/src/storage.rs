@@ -766,18 +766,16 @@ pub(crate) fn migrate_legacy_vouchers(env: &Env) {
     }
 }
 
-/// The active fee-rounding policy; `Down` when the admin never set one.
-pub(crate) fn read_rounding_policy(env: &Env) -> crate::types::RoundingPolicy {
+/// The band `fee_bps` must lie in; `(0, MAX_FEE_BPS)` when never narrowed.
+pub(crate) fn read_fee_bounds(env: &Env) -> (u32, u32) {
     env.storage()
         .instance()
-        .get(&DataKey::RoundingPolicy)
-        .unwrap_or(crate::types::RoundingPolicy::Down)
+        .get(&DataKey::FeeBounds)
+        .unwrap_or((0, crate::MAX_FEE_BPS))
 }
 
-pub(crate) fn write_rounding_policy(env: &Env, policy: &crate::types::RoundingPolicy) {
-    env.storage()
-        .instance()
-        .set(&DataKey::RoundingPolicy, policy);
+pub(crate) fn write_fee_bounds(env: &Env, bounds: (u32, u32)) {
+    env.storage().instance().set(&DataKey::FeeBounds, &bounds);
 }
 
 #[cfg(test)]

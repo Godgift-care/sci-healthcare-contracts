@@ -14,10 +14,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "function_name": "issue_receipts_batch",
+              "function_name": "mint",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                },
+                {
+                  "u64": "1"
+                },
+                {
+                  "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
@@ -26,52 +32,50 @@
                   "u32": 101
                 },
                 {
-                  "vec": [
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "amount"
-                          },
-                          "val": {
-                            "i128": "30000000"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "beneficiary_ref"
-                          },
-                          "val": {
-                            "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "fee"
-                          },
-                          "val": {
-                            "i128": "0"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "net"
-                          },
-                          "val": {
-                            "i128": "30000000"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "voucher_id"
-                          },
-                          "val": {
-                            "u64": "1"
-                          }
-                        }
-                      ]
-                    }
-                  ]
+                  "i128": "30000000"
+                },
+                {
+                  "i128": "0"
+                },
+                {
+                  "i128": "30000000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "function_name": "correct_receipt",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                },
+                {
+                  "u64": "1"
+                },
+                {
+                  "u64": "2"
+                },
+                {
+                  "i128": "20000000"
+                },
+                {
+                  "i128": "0"
+                },
+                {
+                  "i128": "20000000"
+                },
+                {
+                  "string": "wrong amount"
                 }
               ]
             }
@@ -194,7 +198,7 @@
               },
               "durability": "persistent",
               "val": {
-                "i128": "30000000"
+                "i128": "20000000"
               }
             }
           },
@@ -245,6 +249,70 @@
                   },
                   {
                     "u64": "0"
+                  },
+                  {
+                    "u64": "2"
+                  },
+                  "void",
+                  "void"
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Receipt"
+                  },
+                  {
+                    "u64": "2"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u64": "2"
+                  },
+                  {
+                    "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+                  },
+                  {
+                    "u32": 101
+                  },
+                  {
+                    "i128": "20000000"
+                  },
+                  {
+                    "i128": "0"
+                  },
+                  {
+                    "i128": "20000000"
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  "void",
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "string": "wrong amount"
                   }
                 ]
               }
@@ -302,7 +370,7 @@
                         ]
                       },
                       "val": {
-                        "i128": "30000000"
+                        "i128": "20000000"
                       }
                     },
                     {
@@ -325,6 +393,26 @@
           "ext": "v0"
         },
         "live_until": 518400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "5541220902715666415"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
       },
       {
         "entry": {
@@ -372,95 +460,31 @@
           "v0": {
             "topics": [
               {
-                "symbol": "receipt_minted"
+                "symbol": "receipt_corrected"
               },
               {
-                "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                "u64": "1"
               },
               {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+                "u64": "2"
               }
             ],
             "data": {
               "map": [
                 {
                   "key": {
-                    "symbol": "amount"
+                    "symbol": "admin"
                   },
                   "val": {
-                    "i128": "30000000"
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                   }
                 },
                 {
                   "key": {
-                    "symbol": "service_code"
+                    "symbol": "reason"
                   },
                   "val": {
-                    "u32": 101
-                  }
-                },
-                {
-                  "key": {
-                    "symbol": "settled_at"
-                  },
-                  "val": {
-                    "u64": "0"
-                  }
-                },
-                {
-                  "key": {
-                    "symbol": "voucher_id"
-                  },
-                  "val": {
-                    "u64": "1"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      },
-      "failed_call": false
-    },
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "batch_receipts_issued"
-              },
-              {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
-              }
-            ],
-            "data": {
-              "map": [
-                {
-                  "key": {
-                    "symbol": "count"
-                  },
-                  "val": {
-                    "u32": 1
-                  }
-                },
-                {
-                  "key": {
-                    "symbol": "service_code"
-                  },
-                  "val": {
-                    "u32": 101
-                  }
-                },
-                {
-                  "key": {
-                    "symbol": "total_amount"
-                  },
-                  "val": {
-                    "i128": "30000000"
+                    "string": "wrong amount"
                   }
                 }
               ]

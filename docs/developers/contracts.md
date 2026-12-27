@@ -439,7 +439,8 @@ pub struct Exposure {            // a clinic's open vouchers
 | `get_expiry_warning_intervals` | — | `Vec<u64>` | view |
 | `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
 | `set_escrow_cap_warn_bps` | `admin, bps: u32` | `()` | `admin` |
-| `set_rounding_policy` | `admin, policy: RoundingPolicy` | `()` | `admin` |
+| `set_fee_bounds` | `admin, min: u32, max: u32` | `()` | `admin` |
+| `set_fee_bps` | `admin, fee_bps: u32` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -451,6 +452,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `statuses` | `ids: Vec<u64>` | `Vec<(u64, VoucherStatus)>` | view |
 | `get_max_escrow_per_provider` | — | `i128` | view |
 | `get_escrow_cap_warn_bps` | — | `u32` | view |
+| `get_fee_bounds` | — | `(u32, u32)` | view |
 | `get_presence_threshold` | — | `i128` | view |
 | `get_rounding_policy` | — | `RoundingPolicy` | view |
 | `get_dispute_bond_bps` | — | `u32` | view |
@@ -509,7 +511,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `check_voucher_expiry` | none (permissionless) |
 | `set_presence_threshold` | `admin` |
 | `set_escrow_cap_warn_bps` | `admin` |
-| `set_rounding_policy` | `admin` |
+| `set_fee_bounds` | `admin` |
+| `set_fee_bps` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
 | `get_pending_max_amount` | none (view) |
@@ -519,6 +522,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_voucher_options` | none (view) |
 | `get_max_escrow_per_provider` | none (view) |
 | `get_escrow_cap_warn_bps` | none (view) |
+| `get_fee_bounds` | none (view) |
 | `get_presence_threshold` | none (view) |
 | `get_rounding_policy` | none (view) |
 | `get_dispute_bond_bps` | none (view) |
@@ -681,6 +685,8 @@ rejects the voucher's own provider even if it holds that role.
 | `voucher_expiring_soon` | `funder` | `voucher_id`, `provider`, `service_code`, `amount`, `expires_at`, `interval_secs`, `now` |
 
 | `escrow_cap_warn_bps_changed` | `admin` | `bps` |
+| `fee_bounds_changed` | `admin` | `min_fee_bps`, `max_fee_bps` |
+| `fee_bps_changed` | `admin` | `fee_bps` |
 | `escrow_cap_warning` | `provider` | `exposure`, `cap`, `bps` |
 | `rounding_policy_changed` | `admin` | `policy` |
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
@@ -717,6 +723,9 @@ pub struct Receipt {
     pub fee: i128,
     pub net: i128,
     pub settled_at: u64,
+    pub superseded_by: Option<u64>,
+    pub corrects: Option<u64>,
+    pub correction_reason: Option<String>,
 }
 
 pub struct BatchReceiptItem {
@@ -730,6 +739,8 @@ pub struct BatchReceiptItem {
 
 `amount` is the gross value of the vouchers, `fee` the protocol fee taken from it at settlement and `net` what the clinic received: always `net + fee == amount`. A receipt minted before these two fields existed still decodes, with `fee = 0` and `net = amount` — the gross amount was all that layout recorded.
 
+`superseded_by`, `corrects` and `correction_reason` support `correct_receipt` (below). A receipt minted before corrections existed still decodes, with all three `None`.
+
 ### Functions
 
 | Function | Parameters | Returns | Auth |
@@ -738,7 +749,8 @@ pub struct BatchReceiptItem {
 | `propose_minter` | `admin, new_minter` | `()` | `admin` |
 | `accept_minter` | `new_minter` | `()` | `new_minter` |
 | `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net` | `()` | `minter` |
-| `issue_receipts_batch` | `minter, provider, service_code, items: Vec<BatchReceiptItem>` | `Vec<u64>` | `minter` |
+| `correct_receipt` | `admin, voucher_id, new_voucher_id, amount, fee, net, reason` | `()` | `admin` |
+| `bump` | `ids: Vec<u64>` | `()` | **none** |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |
 | `count_for` | `beneficiary_ref` | `u32` | view |
@@ -781,7 +793,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `propose_minter` | `admin` |
 | `accept_minter` | `new_minter` |
 | `mint` | `minter` |
-| `issue_receipts_batch` | `minter` |
+| `correct_receipt` | `admin` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `get_pending_admin` | none (view) |
@@ -828,7 +840,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `minter_proposed` | `admin` | `pending_minter` |
 | `minter_changed` | — | `minter` |
 | `receipt_minted` | `beneficiary_ref`, `provider` | `voucher_id`, `service_code`, `amount`, `settled_at` |
-| `batch_receipts_issued` | `provider` | `service_code`, `count`, `total_amount` |
+| `receipt_corrected` | `voucher_id`, `new_voucher_id` | `admin`, `reason` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
