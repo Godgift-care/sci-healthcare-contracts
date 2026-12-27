@@ -3652,6 +3652,50 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "ProviderDuration"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "counted"
+                    },
+                    "val": {
+                      "u32": 2
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "total_secs"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "ProviderReceipt"
                   },
                   {
@@ -3774,9 +3818,9 @@
                   {
                     "u64": "1700000000"
                   },
-                  "void",
-                  "void",
-                  "void"
+                  {
+                    "u64": "1700000000"
+                  }
                 ]
               }
             }
@@ -3830,82 +3874,8 @@
                   {
                     "u64": "1700000000"
                   },
-                  "void",
-                  "void",
-                  "void"
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 1555200
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
-              "key": {
-                "vec": [
                   {
-                    "symbol": "ReceiptProof"
-                  },
-                  {
-                    "u64": "2"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "vec": [
-                  {
-                    "u64": "0"
-                  },
-                  {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
-                  },
-                  {
-                    "bytes": "b7ef410633ae01db239ac962304657ab3eada00eea1f7c16c9048bc50259940f"
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 1555200
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "ReceiptProof"
-                  },
-                  {
-                    "u64": "3"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "vec": [
-                  {
-                    "u64": "1"
-                  },
-                  {
-                    "bytes": "b7ef410633ae01db239ac962304657ab3eada00eea1f7c16c9048bc50259940f"
-                  },
-                  {
-                    "bytes": "36b909b09fdc9e19dc7dcf3c0a505669e5ba5592e22ff1dd91cacce8f345310d"
+                    "u64": "1700000000"
                   }
                 ]
               }

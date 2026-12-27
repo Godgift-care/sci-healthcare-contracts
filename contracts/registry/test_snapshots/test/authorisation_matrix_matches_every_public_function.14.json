@@ -83,8 +83,38 @@
                 },
                 {
                   "i128": "30000000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "function_name": "schedule_service_price",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
-                "void"
+                {
+                  "u32": 101
+                },
+                {
+                  "i128": "30000000"
+                },
+                {
+                  "u64": "86400"
+                },
+                {
+                  "bool": false
+                }
               ]
             }
           },
@@ -660,7 +690,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "service_upserted"
+                "symbol": "service_price_scheduled"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -673,10 +703,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "label"
+                    "symbol": "effective_at"
                   },
                   "val": {
-                    "string": "Consult"
+                    "u64": "86400"
                   }
                 },
                 {

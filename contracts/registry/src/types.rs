@@ -212,8 +212,9 @@ pub enum DataKey {
     VoucherContract,
     /// An attester's `AttesterStats`.
     AttesterStats(Address),
-    /// A provider's aggregated `ProviderRating`.
-    ProviderRating(Address),
+    /// A provider's ISO 3166-2 subdivision code, e.g. `"LA"` for Lagos.
+    /// Absent means the provider has not declared one.
+    ProviderRegion(Address),
 }
 
 /// An attester's track record, counted from voucher outcomes.
@@ -307,11 +308,10 @@ pub enum RegistryError {
     TokenAmountMismatch = 19,
     /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
-    /// `propose_owner` was called with the provider's own address as the
-    /// nominee, which would transfer nothing.
-    InvalidNewOwner = 21,
-    /// `accept_owner` ran with no nomination waiting for that address.
-    NoPendingOwner = 22,
+    /// A region code is not an ISO 3166-2 subdivision code: one to six ASCII
+    /// uppercase letters, digits or a hyphen, and not starting or ending with
+    /// a hyphen.
+    InvalidRegion = 21,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,

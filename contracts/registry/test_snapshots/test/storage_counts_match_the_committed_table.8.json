@@ -70,13 +70,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "function_name": "update_provider_category",
+              "function_name": "set_provider_region",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "u32": 1
+                  "string": "LA"
                 }
               ]
             }
@@ -334,7 +334,7 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "ProviderTags"
+                    "symbol": "ProviderRegion"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -343,11 +343,7 @@
               },
               "durability": "persistent",
               "val": {
-                "vec": [
-                  {
-                    "string": "paediatrics"
-                  }
-                ]
+                "string": "LA"
               }
             }
           },
@@ -522,35 +518,6 @@
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                       }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "ContractInfo"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "features"
-                            },
-                            "val": {
-                              "u64": "511"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "version"
-                            },
-                            "val": {
-                              "u32": 512
-                            }
-                          }
-                        ]
-                      }
                     }
                   ]
                 }
@@ -647,7 +614,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "provider_category_changed"
+                "symbol": "provider_region_set"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -657,10 +624,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "category"
+                    "symbol": "region"
                   },
                   "val": {
-                    "u32": 1
+                    "string": "LA"
                   }
                 }
               ]

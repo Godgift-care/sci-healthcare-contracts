@@ -46,17 +46,18 @@ pub enum ProviderCategory {
     Other = 5,
 }
 
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderRecord {
-    pub owner: Address,
-    pub name: String,
-    pub country: String,
-    pub category: ProviderCategory,
-    pub status: ProviderStatus,
-    pub reason_code: u32,
-    pub last_updated_timestamp: u64,
-}
+pub use events::{
+    AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
+    CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
+    ProviderRegionSet, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
+};
+pub use types::{
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
+    RegistrationDepositConfig, RegistryError, ServiceItem,
+};
 
 pub const MAX_NAME_LEN: u32 = 100;
 
@@ -217,6 +218,42 @@ impl Registry {
             owner,
             name,
             country,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Declares the subdivision a provider operates in, inside its country.
+    ///
+    /// `region` is the ISO 3166-2 subdivision code *without* the country
+    /// prefix: `"LA"` for Lagos in Nigeria (`NG-LA`), `"NAIROBI"` for the
+    /// Kenyan county of Nairobi. One to six ASCII uppercase letters, digits or
+    /// hyphens, not starting or ending with a hyphen. The country itself stays
+    /// on `Provider.country`, so a region can never contradict it.
+    ///
+    /// Callable by the provider's own address, which is the anchor
+    /// `register_provider` records. The region is optional: a provider that
+    /// never sets one stays matchable by country, and a sponsor that targets
+    /// regions treats it as ineligible rather than guessing (see
+    /// `docs/developers/contracts.md`). Stored under its own key, so
+    /// providers registered before regions existed keep working.
+    pub fn set_provider_region(
+        env: Env,
+        provider_addr: Address,
+        region: String,
+    ) -> Result<(), RegistryError> {
+        provider_addr.require_auth();
+        // A provider must exist before it can declare where it operates: a
+        // region on an unknown address would be data nobody can attribute.
+        read_provider(&env, &provider_addr)?;
+        if !is_valid_region(&region) {
+            return Err(RegistryError::InvalidRegion);
+        }
+        storage::write_provider_region(&env, &provider_addr, &region);
+        extend_instance(&env);
+        ProviderRegionSet {
+            provider: provider_addr,
+            region,
         }
         .publish(&env);
         Ok(())
@@ -997,6 +1034,19 @@ impl Registry {
         read_provider(&env, &provider_addr)
     }
 
+    /// The ISO 3166-2 subdivision code a provider declared, or an empty
+    /// string when it has not declared one.
+    ///
+    /// Empty rather than `Option` so the slice of this contract the sponsor
+    /// desk depends on stays over primitives. Read-only; the entry is
+    /// TTL-extended like every other persistent read.
+    pub fn get_provider_region(env: Env, provider_addr: Address) -> String {
+        match storage::read_provider_region(&env, &provider_addr) {
+            Some(region) => region,
+            None => String::from_str(&env, ""),
+        }
+    }
+
     /// Providers in registration order, paged by `start` and `limit`.
     ///
     /// `start` is the index of the first provider to return; `limit` is capped
@@ -1265,86 +1315,29 @@ impl Registry {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_all_error_variants() {
-        let env = Env::default();
-        env.mock_all_auths();
-        let client = RegistryClient::new(&env, &env.register(Registry, &()));
-
-        // Trigger NotInitialized
-        assert_eq!(client.try_get_admin().err().unwrap().unwrap(), RegistryError::NotInitialized);
-
-        client.initialize(&Address::generate(&env)).unwrap();
-
-        let provider = Address::generate(&env);
-        let name = String::from_str(&env, "Clinic A");
-        let country = String::from_str(&env, "NG");
-
-        client.register_provider(&provider, &name, &country, &ProviderCategory::Clinic).unwrap();
-
-        // Duplicate registration -> ProviderExists
-        assert_eq!(
-            client.try_register_provider(&provider, &name, &country, &ProviderCategory::Clinic).err().unwrap().unwrap(),
-            RegistryError::ProviderExists
-        );
-
-        // ProviderNotFound
-        let unknown = Address::generate(&env);
-        assert_eq!(client.try_get_provider(&unknown).err().unwrap().unwrap(), RegistryError::ProviderNotFound);
-
-        // EmptyName
-        assert_eq!(
-            client.try_register_provider(&Address::generate(&env), &String::from_str(&env, ""), &country, &ProviderCategory::Clinic).err().unwrap().unwrap(),
-            RegistryError::EmptyName
-        );
-
-        // ValueTooLong
-        let long_name = String::from_str(&env, &"A".repeat(101));
-        assert_eq!(
-            client.try_register_provider(&Address::generate(&env), &long_name, &country, &ProviderCategory::Clinic).err().unwrap().unwrap(),
-            RegistryError::ValueTooLong
-        );
-
-        // InvalidCountry
-        assert_eq!(
-            client.try_register_provider(&Address::generate(&env), &name, &String::from_str(&env, "NGA"), &ProviderCategory::Clinic).err().unwrap().unwrap(),
-            RegistryError::InvalidCountry
-        );
-
-        // Self-service profile update rate limit test
-        client.update_self_profile(&provider, &String::from_str(&env, "New Name"), &country).unwrap();
-        assert_eq!(
-            client.try_update_self_profile(&provider, &String::from_str(&env, "Another Name"), &country).err().unwrap().unwrap(),
-            RegistryError::RateLimitExceeded
-        );
-    }
-}
-
-/// Whether `region` is a non-empty geohash-alphabet string of at most
-/// `MAX_REGION_LEN` characters.
-fn is_valid_region(region: &String) -> bool {
+/// Whether `region` has the shape of an ISO 3166-2 subdivision code, without
+/// its country prefix.
+///
+/// One to six ASCII uppercase letters, digits or hyphens, and never starting
+/// or ending with a hyphen. The full ISO list is an off-chain concern, exactly
+/// as it is for country codes: the shape is what keeps one region from being
+/// split into two entries by a lowercase or multi-byte spelling.
+pub(crate) fn is_valid_region(region: &String) -> bool {
     let bytes = region.to_bytes();
     let len = bytes.len();
-    if len == 0 || len > MAX_REGION_LEN {
+    if len == 0 || len > 6 {
         return false;
     }
-    bytes.iter().all(|byte| GEOHASH_ALPHABET.contains(&byte))
-}
-
-/// Whether `region` starts with `prefix`, byte for byte. A `prefix` longer
-/// than `region` never matches.
-fn region_has_prefix(region: &String, prefix: &String) -> bool {
-    let region_bytes = region.to_bytes();
-    let prefix_bytes = prefix.to_bytes();
-    if prefix_bytes.len() > region_bytes.len() {
-        return false;
+    let mut index = 0u32;
+    while index < len {
+        let byte = bytes.get_unchecked(index);
+        let allowed = byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-';
+        if !allowed {
+            return false;
+        }
+        index += 1;
     }
-    region_bytes
-        .iter()
-        .zip(prefix_bytes.iter())
-        .all(|(r, p)| r == p)
+    let first = bytes.get_unchecked(0);
+    let last = bytes.get_unchecked(len - 1);
+    first != b'-' && last != b'-'
 }

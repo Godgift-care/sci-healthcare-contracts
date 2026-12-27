@@ -163,16 +163,53 @@ pub struct Receipt {
     /// when no external reference was supplied at funding time.
     pub external_ref: Option<String>,
     pub settled_at: u64,
-    /// Set once this receipt has been corrected: the voucher id of the
-    /// receipt that supersedes it. `None` on every receipt not corrected.
-    /// A superseded receipt is kept, never deleted, so the audit trail is
-    /// complete; callers that want the current figures follow this link.
-    pub superseded_by: Option<u64>,
-    /// Set only on a correction receipt: the voucher id of the receipt it
-    /// supersedes. `None` on an ordinary receipt.
-    pub corrects: Option<u64>,
-    /// Set only on a correction receipt: why the original was wrong.
-    pub correction_reason: Option<String>,
+    /// Ledger time the voucher was funded, copied from the voucher at
+    /// settlement. `settled_at - created_at` is the real elapsed time from
+    /// funding to settlement, which is what a clinic's average settlement time
+    /// is built from.
+    ///
+    /// Zero means the voucher's creation time was not recorded: the receipt
+    /// was minted by a deployment that predates this field, or by a voucher
+    /// contract that predates `mint_with_created_at`. Such a receipt is left
+    /// out of the average rather than counted as settling instantly.
+    pub created_at: u64,
+}
+
+/// A provider's settlement-duration accumulator.
+///
+/// Stored as a sum and a count rather than a running average, so integer
+/// division happens once, on read, and no rounding error accumulates.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SettlementDuration {
+    /// Sum of `settled_at - created_at` over receipts whose creation time is
+    /// known, in seconds.
+    pub total_secs: i128,
+    /// How many receipts that sum covers.
+    pub counted: u32,
+}
+
+/// What `provider_settlement_stats` reports for one clinic.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderStats {
+    /// Receipts minted for this provider.
+    pub total_receipts: u32,
+    /// Sum of their gross amounts, in the settlement token's smallest unit.
+    pub total_settled_amount: i128,
+    /// Mean elapsed time from voucher funding to settlement, in seconds.
+    ///
+    /// Only receipts whose creation time is known are counted. `0` when there
+    /// are none: read `timed_receipts` to tell "no measured receipts" from
+    /// "measured, and they settled instantly".
+    pub average_settlement_secs: u64,
+    /// How many receipts the average is built from. Always at most
+    /// `total_receipts`: receipts written before creation times were recorded
+    /// are excluded, never counted as zero seconds.
+    pub timed_receipts: u32,
+    /// Receipts whose creation time is unknown and which are therefore left
+    /// out of the average. `total_receipts - timed_receipts`.
+    pub untimed_receipts: u32,
 }
 
 /// One patient receipt inside an `issue_receipts_batch` group-treatment call.
@@ -239,13 +276,9 @@ pub enum DataKey {
     TotalCount,
     /// Running total of the amounts of all receipts minted.
     TotalAmount,
-    /// Hash-chain proof for one receipt, keyed by voucher id.
-    ReceiptProof(u64),
-    /// Hash of the most recently minted receipt proof; absent before the
-    /// first proof, which reads as 32 zero bytes.
-    ChainHead,
-    /// Number of proofs in the hash chain; also the next `chain_index`.
-    ChainLength,
+    /// A provider's settlement-duration sum and count, for
+    /// `provider_settlement_stats`.
+    ProviderDuration(Address),
     /// Contract storage layout version for upgrades.
     StorageVersion,
 }
@@ -385,7 +418,74 @@ impl ReceiptBook {
         net: i128,
         external_ref: Option<String>,
     ) -> Result<(), ReceiptError> {
-        let _guard = common::enter(&env)?;
+        Self::mint_inner(
+            env,
+            minter,
+            voucher_id,
+            beneficiary_ref,
+            provider,
+            service_code,
+            amount,
+            fee,
+            net,
+            0,
+        )
+    }
+
+    /// Records a settled care episode with the time the voucher was funded.
+    ///
+    /// Identical to `mint`, and the function the voucher contract calls, so a
+    /// receipt can say how long the money waited: `settled_at - created_at`.
+    /// The duration is added to the provider's accumulator with checked
+    /// arithmetic, which is what `provider_settlement_stats` reports as an
+    /// average.
+    ///
+    /// `created_at` of zero means unknown and is accepted: the receipt is
+    /// stored, and it is left out of the average instead of being counted as
+    /// a zero-second settlement. A `created_at` after `settled_at` is treated
+    /// the same way, so a clock that jumped backwards cannot corrupt a
+    /// clinic's statistics. `mint` remains for callers that have no creation
+    /// time to give.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mint_with_created_at(
+        env: Env,
+        minter: Address,
+        voucher_id: u64,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        fee: i128,
+        net: i128,
+        created_at: u64,
+    ) -> Result<(), ReceiptError> {
+        Self::mint_inner(
+            env,
+            minter,
+            voucher_id,
+            beneficiary_ref,
+            provider,
+            service_code,
+            amount,
+            fee,
+            net,
+            created_at,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mint_inner(
+        env: Env,
+        minter: Address,
+        voucher_id: u64,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        fee: i128,
+        net: i128,
+        created_at: u64,
+    ) -> Result<(), ReceiptError> {
         let stored: Address = env
             .storage()
             .instance()
@@ -599,6 +699,14 @@ impl ReceiptBook {
             fee,
             net,
             settled_at,
+            // A creation time in the future is not believable, and taking it
+            // would understate the clinic's time to payment. It is recorded as
+            // unknown instead.
+            created_at: if created_at > 0 && created_at <= settled_at {
+                created_at
+            } else {
+                0
+            },
         };
         let receipt_hash = Self::receipt_hash(&env, &receipt, chain_index, &previous_hash);
 
@@ -610,7 +718,28 @@ impl ReceiptBook {
         );
         common::extend_persistent(&env, &proof_key);
 
-        env.storage().persistent().set(&count_key, &next_count);
+        // The settlement duration, when it is known, is added to the
+        // provider's accumulator before the receipt is announced. Both
+        // counters are checked, so a clinic's history can never wrap.
+        if receipt.created_at > 0 {
+            let elapsed = settled_at
+                .checked_sub(receipt.created_at)
+                .ok_or(ReceiptError::MathOverflow)?;
+            let mut duration = storage::read_settlement_duration(&env, &provider);
+            duration.total_secs = duration
+                .total_secs
+                .checked_add(elapsed as i128)
+                .ok_or(ReceiptError::MathOverflow)?;
+            duration.counted = duration
+                .counted
+                .checked_add(1)
+                .ok_or(ReceiptError::MathOverflow)?;
+            storage::write_settlement_duration(&env, &provider, &duration);
+        }
+
+        let count_key = DataKey::Count(beneficiary_ref.clone());
+        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+        env.storage().persistent().set(&count_key, &(count + 1));
         common::extend_persistent(&env, &count_key);
 
         let provider_entry_key = DataKey::ProviderReceipt(provider.clone(), provider_count);
@@ -847,6 +976,44 @@ impl ReceiptBook {
         };
 
         (count, total)
+    }
+
+    /// A clinic's full track record: receipts, money and how long payment
+    /// took.
+    ///
+    /// `average_settlement_secs` is the mean of the real elapsed time between a
+    /// voucher being funded and being settled, in seconds, over the receipts
+    /// whose voucher creation time is known. Receipts written before that time
+    /// was recorded are reported in `untimed_receipts` and excluded from the
+    /// average: counting them as zero would claim instant settlement that
+    /// nobody measured.
+    ///
+    /// Exact and read-only: no signature, no indexer. A provider with no
+    /// receipts returns all zeros. Every entry read is TTL-extended.
+    pub fn provider_settlement_stats(env: Env, provider: Address) -> ProviderStats {
+        let (total_receipts, total_settled_amount) =
+            Self::provider_stats(env.clone(), provider.clone());
+        let duration = storage::read_settlement_duration(&env, &provider);
+        let average_settlement_secs = if duration.counted == 0 || duration.total_secs <= 0 {
+            0
+        } else {
+            let mean = duration.total_secs / duration.counted as i128;
+            if mean > u64::MAX as i128 {
+                u64::MAX
+            } else {
+                mean as u64
+            }
+        };
+        // `counted` can never exceed the receipt count, but the subtraction is
+        // guarded anyway so a corrupt entry reads as zero rather than trapping.
+        let untimed_receipts = total_receipts.saturating_sub(duration.counted);
+        ProviderStats {
+            total_receipts,
+            total_settled_amount,
+            average_settlement_secs,
+            timed_receipts: duration.counted,
+            untimed_receipts,
+        }
     }
 
     /// Protocol-wide settled receipt count and total amount.

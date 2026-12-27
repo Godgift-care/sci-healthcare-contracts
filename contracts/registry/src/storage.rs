@@ -218,21 +218,25 @@ pub(crate) fn write_attester_stats(env: &Env, attester: &Address, stats: &Attest
     common::extend_persistent(env, &key);
 }
 
-/// A provider's aggregated rating; zero total and count when unrated.
-pub(crate) fn read_provider_rating(env: &Env, provider: &Address) -> ProviderRating {
-    let key = DataKey::ProviderRating(provider.clone());
-    match env.storage().persistent().get(&key) {
-        Some(rating) => {
+/// A provider's ISO 3166-2 subdivision code, e.g. `"LA"` for Lagos in
+/// `"NG-LA"`. `None` when the provider has not declared one.
+///
+/// Kept under its own key rather than in `Provider`, so providers registered
+/// before regions existed keep decoding: this entry is simply absent.
+pub(crate) fn read_provider_region(env: &Env, addr: &Address) -> Option<String> {
+    let key = DataKey::ProviderRegion(addr.clone());
+    match env.storage().persistent().get::<_, String>(&key) {
+        Some(region) => {
             common::extend_persistent(env, &key);
-            rating
+            Some(region)
         }
-        None => ProviderRating::default(),
+        None => None,
     }
 }
 
-pub(crate) fn write_provider_rating(env: &Env, provider: &Address, rating: &ProviderRating) {
-    let key = DataKey::ProviderRating(provider.clone());
-    env.storage().persistent().set(&key, rating);
+pub(crate) fn write_provider_region(env: &Env, addr: &Address, region: &String) {
+    let key = DataKey::ProviderRegion(addr.clone());
+    env.storage().persistent().set(&key, region);
     common::extend_persistent(env, &key);
 }
 

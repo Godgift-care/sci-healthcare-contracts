@@ -49,8 +49,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
 | 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
-| 21 | `InvalidNewOwner` | `propose_owner` named the current owner as the new owner. | Nominate a different address. |
-| 22 | `NoPendingOwner` | `accept_owner` was called with no ownership nomination waiting. | Have the current owner call `propose_owner` first. |
+| 21 | `InvalidRegion` | The region code is not a valid ISO 3166-2 subdivision code. | Pass one to six uppercase letters, digits or hyphens, without a leading or trailing hyphen. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
@@ -183,5 +182,10 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
 | 26 | `CapExceeded` | The match would exceed the per-provider cap set in rules. | Lower the amount, raise the cap, or pick another clinic. |
 | 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
-| 28 | `CountryCapExceeded` | The match would exceed the sponsor's per-country cap. | Wait for matches in that country to settle, or raise `cap_per_country`. |
-| 29 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
+| 28 | `RegionNotEligible` | The clinic does not operate in one of the sponsor's target regions, or it has not declared a region. | Pick a voucher at a clinic in a target region, or update the clinic's region. |
+| 29 | `InvalidGeoRules` | The geographic targets are outside what the desk accepts, or there are too many to store. | Use supported geographic targets and stay within the desk's target limit. |
+| 30 | `InvalidEpochConfig` | The epoch length is zero or longer than the desk allows. | Set an epoch length within the allowed range. |
+| 31 | `CommitmentNotFound` | There is no commitment with that id. | Check the commitment id. |
+| 32 | `InvalidSchedule` | The commitment schedule starts in the past, ends before it starts, or spans outside the allowed limits. | Provide a future start, a later end, and a span within the allowed limits. |
+| 33 | `CommitmentNotActive` | The commitment is cancelled or finished, so it cannot be used. | Use an active commitment. |
+| 34 | `TooManyCommitments` | The sponsor has as many commitments as one account may hold. | Wait for a commitment to finish or be cancelled before adding another. |
