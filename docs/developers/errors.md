@@ -107,15 +107,10 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 45 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
 | 46 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 47 | `InvalidPresenceThreshold` | The presence threshold is negative. | Pass zero or a positive threshold. |
-| 48 | `InvalidOutcomeCode` | `attest_with_outcome` was called with a code outside the allowed set. | Pass `OUTCOME_TREATED`, `OUTCOME_REFERRED` or `OUTCOME_NO_SHOW`. |
-| 49 | `CoFunderAlreadySet` | `add_co_funder` was called on a voucher that already has one. | Only one co-funder is supported per voucher. |
-| 50 | `InvalidCoFunderAmount` | A co-funder contribution was zero or negative. | Pass a positive contribution. |
-| 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
-| 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
-| 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
-| 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
-| 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
-| 58 | `FeeOutOfBounds` | A fee or fee band fell outside the band the admin configured, or outside the protocol-wide `MAX_FEE_BPS` ceiling (10%). | Pass a fee inside `get_fee_bounds`, and a band inside `MAX_FEE_BPS`. |
+| 48 | `AddressSanctioned` | An address is blocked while the optional screening hook is enabled. | Remove the address from the denylist or disable screening. |
+| 49 | `InvalidClaimGracePeriod` | The claimed-voucher grace period is outside the bounded range. | Choose a period from one hour through thirty days. |
+| 50 | `InvalidRecurringVoucher` | A recurring template has invalid count, interval, start time, or amount. | Provide positive count and interval and a future start time. |
+| 51 | `RecurringVoucherCancelled` | The recurring template is cancelled or has no remaining instalments. | Create a new template. |
 
 ## receipt
 

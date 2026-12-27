@@ -206,18 +206,16 @@ pub enum DataKey {
     /// Value above which a voucher must carry a presence commitment. Unset
     /// or 0 means no protocol-level requirement.
     PresenceThreshold,
-    /// Fraction of `EscrowCap`, in basis points, at which a clinic crossing
-    /// it fires `EscrowCapWarning`. Unset or 0 disables the warning.
-    EscrowCapWarnBps,
-    /// Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so
-    /// the warning fires once per crossing instead of on every funding call
-    /// while it stays above the threshold.
-    ExposureWarned(Address),
-    /// Running `(count, total amount)` of every voucher currently in this
-    /// status. One entry per `VoucherStatus` variant, maintained incrementally
-    /// on every status transition, so an indexer can cross-check its own
-    /// projection cheaply instead of only trusting a full event replay.
-    StatusTotals(VoucherStatus),
+    /// Configurable grace period after expiry for a claimed, unattested voucher.
+    ClaimGracePeriod,
+    /// Optional address screening hook. Instance storage: enabled is boolean.
+    AddressScreeningEnabled,
+    /// Addresses blocked by the optional screening hook.
+    SanctionedAddress(Address),
+    /// A recurring voucher template.
+    RecurringVoucher(u64),
+    /// Next recurring template id.
+    NextRecurringId,
     /// Contract code / schema version for migrations.
     StorageVersion,
     /// Address that may call `upgrade`, distinct from `Config.admin`. Set at
@@ -238,6 +236,21 @@ pub enum DataKey {
     /// Intervals already warned for a voucher. Written only after a warning
     /// fires, so an un-warned voucher pays for no extra entry.
     ExpiryWarned(u64),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecurringVoucher {
+    pub id: u64,
+    pub funder: Address,
+    pub beneficiary_ref: BytesN<32>,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    pub interval_secs: u64,
+    pub next_at: u64,
+    pub remaining: u32,
+    pub cancelled: bool,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -350,40 +363,14 @@ pub enum VoucherError {
     TokenAmountMismatch = 46,
     /// A configured presence-commitment threshold was negative.
     InvalidPresenceThreshold = 47,
-    /// An outcome code given to `attest_with_outcome` is not one of the
-    /// allowed values.
-    InvalidOutcomeCode = 48,
-    /// `add_co_funder` on a voucher that already has one: only a single
-    /// co-funder is supported per voucher.
-    CoFunderAlreadySet = 49,
-    /// A co-funder contribution was zero or negative.
-    InvalidCoFunderAmount = 50,
-    /// The co-funder is the same address as the funder, or the provider.
-    InvalidCoFunder = 51,
-    /// The receipt book refused to mint the care receipt. The payout is
-    /// rolled back with it, so the call can be retried.
-    ReceiptMintFailed = 52,
-    /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
-    InvalidDisputeBond = 53,
-    /// An expiry warning interval was zero.
-    InvalidExpiryWarningInterval = 54,
-    /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
-    InvalidEscrowCapWarnBps = 55,
-    /// A fee or fee band fell outside the band the admin configured, or
-    /// outside the protocol-wide `MAX_FEE_BPS` ceiling.
-    FeeOutOfBounds = 58,
-}
-
-/// Clinical outcome recorded alongside an attestation, bounded to a known
-/// set so the indexer and any downstream reporting can trust the value.
-pub const OUTCOME_UNSPECIFIED: u32 = 0;
-pub const OUTCOME_TREATED: u32 = 1;
-pub const OUTCOME_REFERRED: u32 = 2;
-pub const OUTCOME_NO_SHOW: u32 = 3;
-
-/// Whether `code` is one of the allowed outcome codes.
-pub fn is_valid_outcome_code(code: u32) -> bool {
-    matches!(code, OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW)
+    /// The address is blocked by the optional sanctioned-address hook.
+    AddressSanctioned = 48,
+    /// The configured claim grace period is outside the allowed bounds.
+    InvalidClaimGracePeriod = 49,
+    /// The recurring template or its remaining instalments are invalid.
+    InvalidRecurringVoucher = 50,
+    /// The recurring template is cancelled or no longer has instalments.
+    RecurringVoucherCancelled = 51,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

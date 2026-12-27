@@ -4,7 +4,8 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
 
 use crate::types::{
-    Config, DataKey, Exposure, StatusTotals, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+    Config, DataKey, Exposure, RecurringVoucher, Voucher, VoucherError, VoucherOptions,
+    VoucherStatus,
 };
 
 /// How a voucher is laid out in storage.
@@ -681,101 +682,71 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
         .set(&DataKey::PresenceThreshold, &threshold);
 }
 
-/// The intervals before expiry at which `check_voucher_expiry` warns. Absent
-/// means the default seven-day and one-day intervals.
-pub(crate) fn read_expiry_warning_intervals(env: &Env) -> Vec<u64> {
-    match env
+pub(crate) fn read_claim_grace_period(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ClaimGracePeriod)
+        .unwrap_or(crate::DEFAULT_CLAIM_GRACE_SECS)
+}
+
+pub(crate) fn write_claim_grace_period(env: &Env, period: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ClaimGracePeriod, &period);
+}
+
+pub(crate) fn read_address_screening_enabled(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::AddressScreeningEnabled)
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_address_screening_enabled(env: &Env, enabled: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::AddressScreeningEnabled, &enabled);
+}
+
+pub(crate) fn read_sanctioned_address(env: &Env, address: &Address) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::SanctionedAddress(address.clone()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_sanctioned_address(env: &Env, address: &Address, sanctioned: bool) {
+    let key = DataKey::SanctionedAddress(address.clone());
+    if sanctioned {
+        env.storage().instance().set(&key, &true);
+    } else {
+        env.storage().instance().remove(&key);
+    }
+}
+
+pub(crate) fn read_recurring_voucher(env: &Env, id: u64) -> Result<RecurringVoucher, VoucherError> {
+    env.storage()
+        .instance()
+        .get(&DataKey::RecurringVoucher(id))
+        .ok_or(VoucherError::InvalidRecurringVoucher)
+}
+
+pub(crate) fn write_recurring_voucher(env: &Env, template: &RecurringVoucher) {
+    env.storage()
+        .instance()
+        .set(&DataKey::RecurringVoucher(template.id), template);
+}
+
+pub(crate) fn bump_next_recurring_id(env: &Env) -> u64 {
+    let id = env
         .storage()
         .instance()
-        .get(&DataKey::ExpiryWarningIntervals)
-    {
-        Some(intervals) => intervals,
-        None => {
-            let (week, day) = crate::DEFAULT_EXPIRY_WARNING_INTERVALS;
-            Vec::from_array(env, [week, day])
-        }
-    }
-}
-
-pub(crate) fn write_expiry_warning_intervals(env: &Env, intervals: &Vec<u64>) {
+        .get(&DataKey::NextRecurringId)
+        .unwrap_or(1u64);
     env.storage()
         .instance()
-        .set(&DataKey::ExpiryWarningIntervals, intervals);
-}
-
-/// Intervals already warned for a voucher.
-pub(crate) fn read_expiry_warned(env: &Env, id: u64) -> Vec<u64> {
-    let key = DataKey::ExpiryWarned(id);
-    match env.storage().persistent().get(&key) {
-        Some(warned) => {
-            common::extend_persistent(env, &key);
-            warned
-        }
-        None => Vec::new(env),
-    }
-}
-
-pub(crate) fn write_expiry_warned(env: &Env, id: u64, warned: &Vec<u64>) {
-    let key = DataKey::ExpiryWarned(id);
-    env.storage().persistent().set(&key, warned);
-    common::extend_persistent(env, &key);
-}
-
-/// Decodes a legacy positional voucher entry, if it is one, into the current
-/// storage layout.
-fn legacy_voucher(raw: &Val, env: &Env, id: u64) -> Option<StoredVoucher> {
-    let fields = Vec::<Val>::try_from_val(env, raw).ok()?;
-    let voucher = match fields.len() as usize {
-        12 => StoredVoucherV1::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        13 => StoredVoucherV2::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        14 => StoredVoucherV3::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        15 => StoredVoucherV4::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        16 => StoredVoucherV5::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        _ => return None,
-    };
-    Some(StoredVoucher::from_voucher(&voucher))
-}
-
-/// Rewrites every legacy positional voucher entry as the current layout.
-///
-/// Voucher ids are sequential from `1`, so the instance counter bounds the
-/// scan. Current 18-value entries and unexpected layouts are left untouched,
-/// which makes the migration safe to run more than once. `updated_ledger` is
-/// preserved as stored rather than stamped with the migration ledger.
-pub(crate) fn migrate_legacy_vouchers(env: &Env) {
-    let next_id = peek_next_id(env);
-    for id in 1..next_id {
-        let key = DataKey::Voucher(id);
-        let Some(raw) = env.storage().persistent().get::<_, Val>(&key) else {
-            continue;
-        };
-        if let Some(stored) = legacy_voucher(&raw, env, id) {
-            env.storage().persistent().set(&key, &stored);
-            common::extend_persistent(env, &key);
-        }
-    }
-}
-
-/// The band `fee_bps` must lie in; `(0, MAX_FEE_BPS)` when never narrowed.
-pub(crate) fn read_fee_bounds(env: &Env) -> (u32, u32) {
-    env.storage()
-        .instance()
-        .get(&DataKey::FeeBounds)
-        .unwrap_or((0, crate::MAX_FEE_BPS))
-}
-
-pub(crate) fn write_fee_bounds(env: &Env, bounds: (u32, u32)) {
-    env.storage().instance().set(&DataKey::FeeBounds, &bounds);
+        .set(&DataKey::NextRecurringId, &(id + 1));
+    id
 }
 
 #[cfg(test)]
