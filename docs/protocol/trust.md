@@ -11,6 +11,8 @@ translations:
 
 This protocol is **trust-minimised, not trustless**. It is worth being exact about what that means, because overselling it would be the easiest thing to do and the most damaging.
 
+For the attacker-oriented view—assets, actors, affected entrypoints, mitigations and residual risks—see the [voucher protocol threat model](threat-model.md).
+
 ## The unavoidable problem
 
 Whether a nurse actually examined a patient is a fact about the physical world. No smart contract can observe it. Something off-chain has to assert it, and that assertion can be false.
