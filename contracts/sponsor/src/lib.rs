@@ -541,13 +541,13 @@ impl SponsorDesk {
     /// The sponsor reserves `amount_per_epoch * epochs` from its available
     /// budget, where `epochs` is how many epochs fit between `start_at` and
     /// `end_at`. Reserved money is not matchable and not withdrawable until
-    /// `process_commitment` releases the epoch it belongs to, so a commitment
-    /// can never spend money twice.
+    /// `process_commitment` releases each epoch, so a commitment can never
+    /// spend money twice.
     ///
-    /// **Nothing here runs on a schedule.** Soroban contracts do not execute
-    /// by themselves: an external caller has to invoke `process_commitment`
-    /// after each epoch boundary. It is permissionless and idempotent, so a
-    /// keeper, the app or the sponsor can all call it, as often as they like.
+    /// **Nothing runs on a schedule.** Soroban contracts do not execute by
+    /// themselves: an external caller must invoke `process_commitment` after
+    /// each epoch boundary. It is permissionless and idempotent, so anyone can
+    /// call it as often as needed.
     ///
     /// Errors:
     ///
