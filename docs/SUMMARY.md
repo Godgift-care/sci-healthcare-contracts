@@ -6,6 +6,7 @@
 ## Protocol
 
 * [How a voucher works](protocol/lifecycle.md)
+* [Multi-contract sequence diagrams](protocol/sequence-diagrams.md)
 * [Economics](protocol/economics.md)
 * [Storage and rent costs](protocol/costs.md)
 * [Trust model](protocol/trust.md)
@@ -58,6 +59,7 @@
 
 * [Local setup](developers/setup.md)
 * [Contract reference](developers/contracts.md)
+* [Contract interface reference](developers/interface-reference.md)
 * [Error code reference](developers/errors.md)
 * [Reading contract events](developers/events.md)
 * [Integrating from another app](developers/integration.md)

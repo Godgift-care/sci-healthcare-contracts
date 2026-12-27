@@ -5,7 +5,7 @@ nav_order: 10
 
 # Contract reference
 
-Looking up an `Error(Contract, #N)`? Every code, with its meaning and what to do, is in the [error code reference](errors.md).
+Looking up an `Error(Contract, #N)`? Every code, with its meaning and what to do, is in the [error code reference](errors.md). The [contract interface reference](interface-reference.md) is generated from the wasm specs and lists every function signature, type, error and event the Stellar host exposes.
 
 Three contracts. `registry` and `receipt` hold no references and deploy first; `voucher` points at both and deploys last.
 
@@ -109,6 +109,7 @@ pub struct ServiceItem {
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_service_available` | `provider_addr, code, available: bool` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_capacity` | `provider_addr, max_outstanding: u32` | `()` | `provider_addr` | `ProviderNotFound` |
+| `set_provider_tags` | `provider_addr, tags: Vec<String>` | `()` | `provider_addr` | `ProviderNotFound`, `ProviderNotActive`, `TooManyTags`, `InvalidTag`, `DuplicateTag`, `TagCapacityReached` |
 | `add_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `remove_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `add_verifier` | `admin, verifier` | `()` | `admin` | `NotAuthorized` |
@@ -123,6 +124,8 @@ pub struct ServiceItem {
 | `list_providers` | `start, limit: u32` | `Vec<Provider>` | view | — |
 | `provider_counts` | — | `(u32, u32, u32)` | view | — |
 | `providers_in` | `country: String, start, limit: u32` | `Vec<Provider>` | view | — |
+| `get_provider_tags` | `provider_addr` | `Vec<String>` | view | — |
+| `providers_by_tag` | `tag: String, start, limit: u32` | `Vec<Provider>` | view | — |
 | `is_active_provider` | `provider_addr` | `bool` | view | — |
 | `get_service` | `provider_addr, code` | `ServiceItem` | view | `ServiceNotFound` |
 | `get_services` | `provider_addr, codes: Vec<u32>` | `Vec<ServiceItem>` | view | — |
@@ -228,6 +231,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
 | `update_provider_category` | `provider_addr` |
+| `set_provider_tags` | `provider_addr` |
 | `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
 | `remove_service` | `provider_addr` |
@@ -239,6 +243,8 @@ Every public function, with the exact signer it demands — no signature that is
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `providers_in` | none (view) |
+| `get_provider_tags` | none (view) |
+| `providers_by_tag` | none (view) |
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
@@ -300,6 +306,11 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 90 | `UnknownCategory` |
 | 91 | `CategoryDeprecated` |
 | 92 | `CategoryExists` |
+| 93 | `InvalidExpiryWarningWindow` |
+| 94 | `TooManyTags` |
+| 95 | `InvalidTag` |
+| 96 | `DuplicateTag` |
+| 97 | `TagCapacityReached` |
 
 ### Events
 
@@ -310,6 +321,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `provider_updated` | `owner` | `name`, `country` |
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
+| `provider_tags_updated` | `provider` | `tags` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
 | `verification_expiry_set` | `provider` | `expires_at` |
 | `verification_expiring_soon` | `provider` | `expires_at`, `now` |
@@ -419,6 +431,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `set_expiry_warning_intervals` | `admin, intervals: Vec<u64>` | `()` | `admin` |
 | `get_expiry_warning_intervals` | — | `Vec<u64>` | view |
 | `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
+| `set_escrow_cap_warn_bps` | `admin, bps: u32` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -429,10 +442,12 @@ pub struct Exposure {            // a clinic's open vouchers
 | `refundable_at` | `voucher_id` | `u64` | view |
 | `statuses` | `ids: Vec<u64>` | `Vec<(u64, VoucherStatus)>` | view |
 | `get_max_escrow_per_provider` | — | `i128` | view |
+| `get_escrow_cap_warn_bps` | — | `u32` | view |
 | `get_presence_threshold` | — | `i128` | view |
 | `get_dispute_bond_bps` | — | `u32` | view |
 | `get_dispute_bond` | `voucher_id` | `i128` | view |
 | `get_exposure` | `provider` | `Exposure` | view |
+| `voucher_totals_by_status` | `status: VoucherStatus` | `StatusTotals` | view |
 | `get_attestation_cap` | — | `u32` | view |
 | `attestations_left` | `attester` | `u32` | view |
 | `get_pending_admin` | — | `Option<Address>` | view |
@@ -483,6 +498,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_expiry_warning_intervals` | none (view) |
 | `check_voucher_expiry` | none (permissionless) |
 | `set_presence_threshold` | `admin` |
+| `set_escrow_cap_warn_bps` | `admin` |
 | `schedule_max_amount` | `admin` |
 | `activate_max_amount` | none (permissionless) |
 | `get_pending_max_amount` | none (view) |
@@ -491,10 +507,12 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_dispute_window_bounds` | none (view) |
 | `get_voucher_options` | none (view) |
 | `get_max_escrow_per_provider` | none (view) |
+| `get_escrow_cap_warn_bps` | none (view) |
 | `get_presence_threshold` | none (view) |
 | `get_dispute_bond_bps` | none (view) |
 | `get_dispute_bond` | none (view) |
 | `get_exposure` | none (view) |
+| `voucher_totals_by_status` | none (view) |
 | `get_attestation_cap` | none (view) |
 | `attestations_left` | none (view) |
 | `get_pending_admin` | none (view) |
@@ -639,6 +657,7 @@ rejects the voucher's own provider even if it holds that role.
 | `attestation_cap_changed` | `admin` | `cap` |
 | `dispute_window_bounds_changed` | `admin` | `min`, `max` |
 | `escrow_cap_changed` | `admin` | `max` |
+| `max_amount_changed` | `admin` | `previous_max_amount`, `new_max_amount` |
 | `claim_released` | `provider` | `voucher_id` |
 | `dispute_bond_changed` | `admin` | `bps` |
 | `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |
@@ -646,6 +665,8 @@ rejects the voucher's own provider even if it holds that role.
 | `presence_threshold_changed` | `admin` | `threshold` |
 | `voucher_expiring_soon` | `funder` | `voucher_id`, `provider`, `service_code`, `amount`, `expires_at`, `interval_secs`, `now` |
 
+| `escrow_cap_warn_bps_changed` | `admin` | `bps` |
+| `escrow_cap_warning` | `provider` | `exposure`, `cap`, `bps` |
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
 > The table is checked against the `#[contractevent]` structs in `contracts/voucher/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.
@@ -681,6 +702,14 @@ pub struct Receipt {
     pub net: i128,
     pub settled_at: u64,
 }
+
+pub struct BatchReceiptItem {
+    pub voucher_id: u64,
+    pub beneficiary_ref: BytesN<32>,
+    pub amount: i128,
+    pub fee: i128,
+    pub net: i128,
+}
 ```
 
 `amount` is the gross value of the vouchers, `fee` the protocol fee taken from it at settlement and `net` what the clinic received: always `net + fee == amount`. A receipt minted before these two fields existed still decodes, with `fee = 0` and `net = amount` — the gross amount was all that layout recorded.
@@ -693,7 +722,7 @@ pub struct Receipt {
 | `propose_minter` | `admin, new_minter` | `()` | `admin` |
 | `accept_minter` | `new_minter` | `()` | `new_minter` |
 | `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net` | `()` | `minter` |
-| `bump` | `ids: Vec<u64>` | `()` | **none** |
+| `issue_receipts_batch` | `minter, provider, service_code, items: Vec<BatchReceiptItem>` | `Vec<u64>` | `minter` |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |
 | `count_for` | `beneficiary_ref` | `u32` | view |
@@ -736,6 +765,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `propose_minter` | `admin` |
 | `accept_minter` | `new_minter` |
 | `mint` | `minter` |
+| `issue_receipts_batch` | `minter` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `get_pending_admin` | none (view) |
@@ -772,6 +802,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 9 | `MathOverflow` |
 | 10 | `AmountSplitMismatch` |
 | 11 | `BatchTooLarge` |
+| 12 | `EmptyBatch` |
 
 ### Events
 
@@ -781,6 +812,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `minter_proposed` | `admin` | `pending_minter` |
 | `minter_changed` | — | `minter` |
 | `receipt_minted` | `beneficiary_ref`, `provider` | `voucher_id`, `service_code`, `amount`, `settled_at` |
+| `batch_receipts_issued` | `provider` | `service_code`, `count`, `total_amount` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
@@ -798,6 +830,8 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 | `drip` | `to` | `i128` | `to` |
 | `set_drip` | `admin, amount, cooldown` | `()` | `admin` |
 | `set_paused` | `admin, paused` | `()` | `admin` |
+| `set_daily_cap_exempt` | `admin, address, exempt` | `()` | `admin` |
+| `is_daily_cap_exempt` | `address` | `bool` | view |
 | `release_token_admin` | `admin, new_admin` | `()` | `admin` |
 | `get_config` | — | `FaucetConfig` | view |
 | `next_drip_at` | `to` | `u64` (0 if allowed now) | view |
@@ -808,6 +842,8 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 `initialize` sets a `daily_cap` — the total base units the faucet may mint per UTC day across every address combined. The counter resets at each day boundary, and drips beyond it are rejected with `DailyCapReached`. The admin can pause the faucet with `set_paused(admin, true)` without giving up the token admin role; while paused, every `drip` is rejected with `Paused`.
 
 `initialize` also sets a per-address `lifetime_cap`: the total base units one address may ever receive. It is tracked in a persistent counter per address and never resets, so an address at its cap is rejected with `LifetimeCapReached` even on a new UTC day. A `lifetime_cap` of `0` means unlimited; a negative value is rejected with `InvalidAmount`. The counter is TTL-extended on every read and write.
+
+`set_drip(admin, amount, cooldown)` changes the drip amount and per-address cooldown at runtime without redeploying, emitting `drip_changed { amount, cooldown }` so indexers and the admin audit trail see every change. Validation bounds the new settings: `amount` must be positive and no larger than the shared `daily_cap` (`InvalidAmount`), so one drip can never be permanently blocked by the cap, and `cooldown` must be at most `MAX_COOLDOWN_SECS` (30 days; `0` is allowed) so a typo cannot lock every address out for longer than a demo period. `initialize` applies the same bounds. The deployment script passes `DRIP`, `COOLDOWN`, `DAILY_CAP` and `LIFETIME_CAP` environment variables, so each network or demo deployment can choose its own configuration.
 
 On testnet the faucet drips 50 USDC once a day: [`CCB25WG7DQ2CSNXPTOHZO2PDZ324FQPZLH3LSNCCLWYM3FEH52GEXC47`](https://stellar.expert/explorer/testnet/contract/CCB25WG7DQ2CSNXPTOHZO2PDZ324FQPZLH3LSNCCLWYM3FEH52GEXC47).
 
@@ -821,6 +857,8 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `drip` | `to` |
 | `set_drip` | `admin` |
 | `set_paused` | `admin` |
+| `set_daily_cap_exempt` | `admin` |
+| `is_daily_cap_exempt` | none (view) |
 | `release_token_admin` | `admin` |
 | `get_config` | none (view) |
 | `next_drip_at` | none (view) |
@@ -843,8 +881,11 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- | --- |
 | `dripped` | `to` | `amount` |
 | `drip_changed` | — | `amount`, `cooldown` |
+| `daily_cap_exemption_changed` | `address` | `exempt` |
 
 `drip_changed` is published by `set_drip` so configuration changes are auditable. Its data map is keyed by field name; topics are unchanged.
+
+`daily_cap_exemption_changed` is published by `set_daily_cap_exempt` every time the admin adds or removes an address from the daily-cap exemption list, so the list stays auditable off-chain even though storage only holds the addresses currently exempt.
 
 ---
 
