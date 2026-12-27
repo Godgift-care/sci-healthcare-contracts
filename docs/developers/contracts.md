@@ -109,6 +109,7 @@ pub struct ServiceItem {
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_service_available` | `provider_addr, code, available: bool` | `()` | `provider_addr` | `ServiceNotFound` |
 | `set_capacity` | `provider_addr, max_outstanding: u32` | `()` | `provider_addr` | `ProviderNotFound` |
+| `set_provider_tags` | `provider_addr, tags: Vec<String>` | `()` | `provider_addr` | `ProviderNotFound`, `ProviderNotActive`, `TooManyTags`, `InvalidTag`, `DuplicateTag`, `TagCapacityReached` |
 | `add_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `remove_attester` | `admin, attester` | `()` | `admin` | `NotAuthorized` |
 | `add_verifier` | `admin, verifier` | `()` | `admin` | `NotAuthorized` |
@@ -123,6 +124,8 @@ pub struct ServiceItem {
 | `list_providers` | `start, limit: u32` | `Vec<Provider>` | view | — |
 | `provider_counts` | — | `(u32, u32, u32)` | view | — |
 | `providers_in` | `country: String, start, limit: u32` | `Vec<Provider>` | view | — |
+| `get_provider_tags` | `provider_addr` | `Vec<String>` | view | — |
+| `providers_by_tag` | `tag: String, start, limit: u32` | `Vec<Provider>` | view | — |
 | `is_active_provider` | `provider_addr` | `bool` | view | — |
 | `get_service` | `provider_addr, code` | `ServiceItem` | view | `ServiceNotFound` |
 | `get_services` | `provider_addr, codes: Vec<u32>` | `Vec<ServiceItem>` | view | — |
@@ -228,6 +231,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
 | `update_provider_category` | `provider_addr` |
+| `set_provider_tags` | `provider_addr` |
 | `retire` | `owner` |
 | `upsert_service` | `provider_addr` |
 | `remove_service` | `provider_addr` |
@@ -239,6 +243,8 @@ Every public function, with the exact signer it demands — no signature that is
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `providers_in` | none (view) |
+| `get_provider_tags` | none (view) |
+| `providers_by_tag` | none (view) |
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
@@ -300,6 +306,11 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 90 | `UnknownCategory` |
 | 91 | `CategoryDeprecated` |
 | 92 | `CategoryExists` |
+| 93 | `InvalidExpiryWarningWindow` |
+| 94 | `TooManyTags` |
+| 95 | `InvalidTag` |
+| 96 | `DuplicateTag` |
+| 97 | `TagCapacityReached` |
 
 ### Events
 
@@ -310,6 +321,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `provider_updated` | `owner` | `name`, `country` |
 | `provider_category_changed` | `provider` | `category` |
 | `provider_status_changed` | `provider` | `status`, `reason_code` |
+| `provider_tags_updated` | `provider` | `tags` |
 | `verification_evidence_set` | `provider` | `evidence_hash` |
 | `verification_expiry_set` | `provider` | `expires_at` |
 | `verification_expiring_soon` | `provider` | `expires_at`, `now` |
@@ -690,6 +702,14 @@ pub struct Receipt {
     pub net: i128,
     pub settled_at: u64,
 }
+
+pub struct BatchReceiptItem {
+    pub voucher_id: u64,
+    pub beneficiary_ref: BytesN<32>,
+    pub amount: i128,
+    pub fee: i128,
+    pub net: i128,
+}
 ```
 
 `amount` is the gross value of the vouchers, `fee` the protocol fee taken from it at settlement and `net` what the clinic received: always `net + fee == amount`. A receipt minted before these two fields existed still decodes, with `fee = 0` and `net = amount` — the gross amount was all that layout recorded.
@@ -702,7 +722,7 @@ pub struct Receipt {
 | `propose_minter` | `admin, new_minter` | `()` | `admin` |
 | `accept_minter` | `new_minter` | `()` | `new_minter` |
 | `mint` | `minter, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net` | `()` | `minter` |
-| `bump` | `ids: Vec<u64>` | `()` | **none** |
+| `issue_receipts_batch` | `minter, provider, service_code, items: Vec<BatchReceiptItem>` | `Vec<u64>` | `minter` |
 | `get_receipt` | `voucher_id` | `Receipt` | view |
 | `get_receipts` | `ids` | `Vec<Receipt>` | view |
 | `count_for` | `beneficiary_ref` | `u32` | view |
@@ -745,6 +765,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `propose_minter` | `admin` |
 | `accept_minter` | `new_minter` |
 | `mint` | `minter` |
+| `issue_receipts_batch` | `minter` |
 | `propose_admin` | `admin` |
 | `accept_admin` | `new_admin` |
 | `get_pending_admin` | none (view) |
@@ -781,6 +802,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | 9 | `MathOverflow` |
 | 10 | `AmountSplitMismatch` |
 | 11 | `BatchTooLarge` |
+| 12 | `EmptyBatch` |
 
 ### Events
 
@@ -790,6 +812,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `minter_proposed` | `admin` | `pending_minter` |
 | `minter_changed` | — | `minter` |
 | `receipt_minted` | `beneficiary_ref`, `provider` | `voucher_id`, `service_code`, `amount`, `settled_at` |
+| `batch_receipts_issued` | `provider` | `service_code`, `count`, `total_amount` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 

@@ -133,6 +133,7 @@ admin or provider calls.
 | `initialized` | — | `admin: Address` | `initialize` |
 | `provider_registered` | `provider: Address` | `name: String`, `country: String`, `registered_at: u64` | `register_provider` |
 | `provider_status_changed` | `provider: Address` | `status: ProviderStatus` (`0` pending, `1` active, `2` suspended) | `set_provider_status` |
+| `provider_tags_updated` | `provider: Address` | `tags: Vec<String>` | `set_provider_tags` |
 | `service_upserted` | `provider: Address`, `code: u32` | `label: String`, `price: i128` | `upsert_service` |
 | `service_removed` | `provider: Address` | `code: u32` | `remove_service` |
 | `service_price_scheduled` | `provider: Address`, `code: u32` | `price: i128`, `effective_at: u64` | `schedule_service_price` |
@@ -210,7 +211,8 @@ Notes:
 | `minter_changed` | — | `minter: Address` | `accept_minter` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
-| `receipt_minted` | `beneficiary_ref: BytesN<32>`, `provider: Address` | `voucher_id: u64`, `service_code: u32`, `amount: i128`, `settled_at: u64` | `mint` (called by the voucher contract on settlement) |
+| `receipt_minted` | `beneficiary_ref: BytesN<32>`, `provider: Address` | `voucher_id: u64`, `service_code: u32`, `amount: i128`, `settled_at: u64` | `mint` (called by the voucher contract on settlement), `issue_receipts_batch` |
+| `batch_receipts_issued` | `provider: Address` | `service_code: u32`, `count: u32`, `total_amount: i128` | `issue_receipts_batch` |
 
 `receipt_minted` is emitted by the receipt book, not the voucher, so filter on
 the receipt contract address. `minter_changed` is the authoritative signal that

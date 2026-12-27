@@ -6,6 +6,7 @@
 ## Protocol
 
 * [How a voucher works](protocol/lifecycle.md)
+* [Multi-contract sequence diagrams](protocol/sequence-diagrams.md)
 * [Economics](protocol/economics.md)
 * [Storage and rent costs](protocol/costs.md)
 * [Trust model](protocol/trust.md)
