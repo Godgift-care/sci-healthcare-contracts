@@ -1910,6 +1910,17 @@ fn field_text(e: &ContractEvent, name: &str) -> std::string::String {
     }
 }
 
+/// Golden-checks `event`'s XDR against the committed fixture at
+/// `fixtures/event_xdr/<name>.hex`. Regenerate after an intentional change
+/// with `UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p sci-registry`.
+fn golden(name: &str, event: &ContractEvent) {
+    sci_common::testutils::event_xdr_fixture::check_event_xdr(
+        env!("CARGO_MANIFEST_DIR"),
+        name,
+        event,
+    );
+}
+
 /// Asserts the event name (topic 0), the extra topics, and the exact set of
 /// data fields. Failing here means the layout an indexer reads has changed.
 fn assert_layout(e: &ContractEvent, name: &str, extra_topics: &[ScVal], fields: &[&str]) {
@@ -1966,6 +1977,7 @@ fn initialized_event_snapshot() {
 
     assert_layout(&e, "initialized", &[], &["admin"]);
     assert_eq!(field_address(&env, &e, "admin"), admin);
+    golden("initialized", &e);
 }
 
 #[test]
@@ -1992,6 +2004,7 @@ fn provider_registered_event_snapshot() {
     assert_eq!(field_text(&e, "country"), "NG");
     assert_eq!(field_u64(&e, "registered_at"), 1_700_000_000);
     assert_eq!(field_u32(&e, "category"), 0);
+    golden("provider_registered", &e);
 }
 
 #[test]
@@ -2010,6 +2023,7 @@ fn provider_category_changed_event_snapshot() {
         &["category"],
     );
     assert_eq!(field_u32(&e, "category"), 1);
+    golden("provider_category_changed", &e);
 }
 
 #[test]
@@ -2063,6 +2077,7 @@ fn provider_status_changed_event_snapshot() {
     // Unit enum with explicit discriminants: Suspended is 2.
     assert_eq!(field_u32(&e, "status"), 2);
     assert_eq!(field_u32(&e, "reason_code"), REASON_SUSPENDED_WHILE_TESTING);
+    golden("provider_status_changed", &e);
 }
 
 #[test]
@@ -2081,6 +2096,7 @@ fn verification_evidence_set_event_snapshot() {
         &[ScVal::from(&provider)],
         &["evidence_hash"],
     );
+    golden("verification_evidence_set", &e);
 }
 
 #[test]
@@ -2105,6 +2121,7 @@ fn service_upserted_event_snapshot() {
     );
     assert_eq!(field_text(&e, "label"), "Outpatient consult");
     assert_eq!(field_i128(&e, "price"), PRICE);
+    golden("service_upserted", &e);
 }
 
 #[test]
@@ -2124,6 +2141,7 @@ fn service_removed_event_snapshot() {
     let e = one_event(&f);
     assert_layout(&e, "service_removed", &[ScVal::from(&provider)], &["code"]);
     assert_eq!(field_u32(&e, "code"), CONSULT);
+    golden("service_removed", &e);
 }
 
 #[test]
@@ -2155,6 +2173,7 @@ fn service_price_scheduled_event_snapshot() {
     );
     assert_eq!(field_i128(&e, "price"), PRICE * 2);
     assert_eq!(field_u64(&e, "effective_at"), MIN_PRICE_NOTICE_SECS);
+    golden("service_price_scheduled", &e);
 }
 
 #[test]
@@ -2179,6 +2198,7 @@ fn service_availability_changed_event_snapshot() {
         &["available"],
     );
     assert_eq!(field(&e, "available"), ScVal::Bool(false));
+    golden("service_availability_changed", &e);
 }
 
 #[test]
@@ -2191,6 +2211,7 @@ fn attester_added_event_snapshot() {
     let e = one_event(&f);
     // Only topic fields: the data map carries nothing.
     assert_layout(&e, "attester_added", &[ScVal::from(&attester)], &[]);
+    golden("attester_added", &e);
 }
 
 #[test]
@@ -2203,6 +2224,7 @@ fn attester_removed_event_snapshot() {
 
     let e = one_event(&f);
     assert_layout(&e, "attester_removed", &[ScVal::from(&attester)], &[]);
+    golden("attester_removed", &e);
 }
 
 #[test]
@@ -2220,6 +2242,7 @@ fn admin_proposed_event_snapshot() {
         &["pending_admin"],
     );
     assert_eq!(field_address(&f.env, &e, "pending_admin"), new_admin);
+    golden("admin_proposed", &e);
 }
 
 #[test]
@@ -2235,6 +2258,7 @@ fn admin_changed_event_snapshot() {
     // list gets undefined, so the layout is pinned here.
     assert_layout(&e, "admin_changed", &[], &["new_admin"]);
     assert_eq!(field_address(&f.env, &e, "new_admin"), new_admin);
+    golden("admin_changed", &e);
 }
 
 // ----- storage lifetime (TTL) -----
@@ -2286,6 +2310,7 @@ fn capacity_changed_event_snapshot() {
         &["max_outstanding"],
     );
     assert_eq!(field_u32(&e, "max_outstanding"), 12);
+    golden("capacity_changed", &e);
 }
 
 // ----- country codes -----
@@ -2860,6 +2885,7 @@ fn verifier_added_event_snapshot() {
 
     let e = one_event(&f);
     assert_layout(&e, "verifier_added", &[ScVal::from(&verifier)], &[]);
+    golden("verifier_added", &e);
 }
 
 #[test]
@@ -2872,6 +2898,7 @@ fn verifier_removed_event_snapshot() {
 
     let e = one_event(&f);
     assert_layout(&e, "verifier_removed", &[ScVal::from(&verifier)], &[]);
+    golden("verifier_removed", &e);
 }
 
 // ----- attester track record -----

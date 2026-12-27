@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, BytesN};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
 
 /// How fractional stroops from basis-point arithmetic are rounded.
 ///
@@ -112,6 +112,12 @@ pub struct VoucherOptions {
     /// protocol-wide `Config.dispute_window`. Must lie within the dispute
     /// window bounds.
     pub dispute_window: Option<u64>,
+    /// A funder-set accounting tag, echoed back in `voucher_created` and
+    /// `voucher_settled` so downstream accounting can group vouchers by
+    /// program or purpose without an off-chain lookup. Bounded to
+    /// `MAX_PURPOSE_TAG_LEN` bytes (`PurposeTagTooLong` otherwise). Carries
+    /// no protocol meaning: the contract never reads it to make a decision.
+    pub purpose_tag: Option<String>,
 }
 
 /// Protocol-level settings, fixed at initialization.
@@ -334,8 +340,8 @@ pub enum VoucherError {
     InvalidExpiryWarningInterval = 54,
     /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
     InvalidEscrowCapWarnBps = 55,
-    /// `set_rounding_policy` was given a value outside `RoundingPolicy`.
-    InvalidRoundingPolicy = 57,
+    /// `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`.
+    PurposeTagTooLong = 56,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

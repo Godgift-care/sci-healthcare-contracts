@@ -1511,6 +1511,17 @@ fn assert_layout(e: &ContractEvent, name: &str, extra_topics: &[ScVal], fields: 
     );
 }
 
+/// Golden-checks `event`'s XDR against the committed fixture at
+/// `fixtures/event_xdr/<name>.hex`. Regenerate with
+/// `UPDATE_EVENT_XDR_FIXTURES=1 cargo test -p sci-receipt`.
+fn golden(name: &str, event: &ContractEvent) {
+    sci_common::testutils::event_xdr_fixture::check_event_xdr(
+        env!("CARGO_MANIFEST_DIR"),
+        name,
+        event,
+    );
+}
+
 #[test]
 fn initialized_event_snapshot() {
     let env = Env::default();
@@ -1523,6 +1534,7 @@ fn initialized_event_snapshot() {
     let e = one_event(&env, &address);
     assert_layout(&e, "initialized", &[], &["admin"]);
     assert_eq!(field_address(&env, &e, "admin"), admin);
+    golden("initialized", &e);
 }
 
 #[test]
@@ -1540,6 +1552,7 @@ fn minter_proposed_event_snapshot() {
         &["pending_minter"],
     );
     assert_eq!(field_address(&f.env, &e, "pending_minter"), new_minter);
+    golden("minter_proposed", &e);
 }
 
 #[test]
@@ -1555,6 +1568,7 @@ fn minter_changed_event_snapshot() {
     // gets undefined, so the layout is pinned here.
     assert_layout(&e, "minter_changed", &[], &["minter"]);
     assert_eq!(field_address(&f.env, &e, "minter"), new_minter);
+    golden("minter_changed", &e);
 }
 
 #[test]
@@ -1585,6 +1599,7 @@ fn receipt_minted_event_snapshot() {
     assert_eq!(field_u32(&e, "service_code"), 101);
     assert_eq!(field_i128(&e, "amount"), 30_000_000);
     assert_eq!(field_u64(&e, "settled_at"), 0);
+    golden("receipt_minted", &e);
 }
 
 #[test]
@@ -1602,6 +1617,7 @@ fn admin_proposed_event_snapshot() {
         &["pending_admin"],
     );
     assert_eq!(field_address(&f.env, &e, "pending_admin"), nominee);
+    golden("admin_proposed", &e);
 }
 
 #[test]
@@ -1615,6 +1631,7 @@ fn admin_changed_event_snapshot() {
     let e = one_event(&f.env, &f.client.address);
     assert_layout(&e, "admin_changed", &[], &["new_admin"]);
     assert_eq!(field_address(&f.env, &e, "new_admin"), new_admin);
+    golden("admin_changed", &e);
 }
 
 // ----- storage lifetime (TTL) -----

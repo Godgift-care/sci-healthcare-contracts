@@ -282,6 +282,14 @@
                       "val": {
                         "bytes": "043a718774c572bd8a25adbeb1bfcd5c0256ae11cecf9f9c3f925d0e52beaf89"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "purpose_tag"
+                      },
+                      "val": {
+                        "string": "program-a"
+                      }
                     }
                   ]
                 }
@@ -1092,6 +1100,14 @@
                     },
                     "val": {
                       "bytes": "043a718774c572bd8a25adbeb1bfcd5c0256ae11cecf9f9c3f925d0e52beaf89"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "purpose_tag"
+                    },
+                    "val": {
+                      "string": "program-a"
                     }
                   }
                 ]

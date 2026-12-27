@@ -72,6 +72,10 @@ storage-counts:
 stored-type-fixtures:
     ./scripts/refresh-stored-type-fixtures.sh
 
+# Regenerate the golden event-XDR fixtures after an intentional event change.
+event-xdr-fixtures:
+    ./scripts/refresh-event-xdr-fixtures.sh
+
 # Build the release wasm and SHA256SUMS into OUT (needs wasm-opt, binaryen 133).
 wasm out="dist":
     ./scripts/build-wasm.sh {{out}}

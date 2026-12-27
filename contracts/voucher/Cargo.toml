@@ -18,5 +18,6 @@ sci-common-upgrade = { workspace = true }
 [dev-dependencies]
 proptest = "1"
 soroban-sdk = { workspace = true, features = ["testutils"] }
+sci-common = { workspace = true, features = ["testutils"] }
 sci-registry = { workspace = true }
 sci-receipt = { workspace = true }

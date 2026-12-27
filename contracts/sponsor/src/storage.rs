@@ -58,6 +58,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         starts_at: 0,
         ends_at: 0,
         cap_per_provider: 0,
+        max_match_share_bps: 0,
     }
 }
 
@@ -290,6 +291,7 @@ mod per_provider_cap_coverage {
                 starts_at: 0,
                 ends_at: 0,
                 cap_per_provider: 0,
+                max_match_share_bps: 0,
             },
             open_matches: Vec::new(env),
             committed_per_provider: Vec::new(env),

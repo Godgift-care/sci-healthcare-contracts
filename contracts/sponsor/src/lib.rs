@@ -52,8 +52,8 @@ use soroban_sdk::{
 };
 
 pub use events::{
-    AdminChanged, AdminProposed, BudgetDeposited, BudgetWithdrawn, Initialized, MatchCreated,
-    MatchRefunded, MatchSettled, RulesSet,
+    AdminChanged, AdminProposed, BudgetDeposited, BudgetReclaimed, BudgetWithdrawn, Initialized,
+    MatchCreated, MatchRefunded, MatchSettled, RulesSet,
 };
 pub use types::{
     Config, DataKey, MatchRecord, OpenMatch, Rules, SponsorAccount, SponsorError, Totals,
@@ -172,6 +172,7 @@ impl SponsorDesk {
             min_voucher_age_secs: rules.min_voucher_age_secs,
             starts_at: rules.starts_at,
             ends_at: rules.ends_at,
+            max_match_share_bps: rules.max_match_share_bps,
         }
         .publish(&env);
         Ok(())
@@ -203,6 +204,8 @@ impl SponsorDesk {
     ///   sponsor's rules.
     /// - `MatchBelowPrice` — the match is worth less than the service, and
     ///   a voucher cannot be funded below the price of the care it pays for.
+    /// - `MatchExceedsShareCap` — the match would exceed `max_match_share_bps`
+    ///   of the matched voucher's own amount.
     /// - `BudgetExhausted` — the sponsor's budget cannot cover the match.
     pub fn match_voucher(env: Env, sponsor: Address, voucher_id: u64) -> Result<u64, SponsorError> {
         let config = Self::read_config(&env)?;
@@ -285,6 +288,22 @@ impl SponsorDesk {
         let match_amount = Self::match_amount(amount, &rules)?;
         if match_amount <= 0 {
             return Err(SponsorError::MatchTooSmall);
+        }
+
+        // A match may never exceed the sponsor's configured share of the
+        // matched voucher's own amount, so the original funder always keeps
+        // at least that much of the total funding. Unlike `cap_per_voucher`
+        // (a fixed amount), this scales with the voucher, and exceeding it
+        // is refused outright rather than clamped.
+        if rules.max_match_share_bps > 0 {
+            let share_cap = amount
+                .checked_mul(rules.max_match_share_bps as i128)
+                .ok_or(SponsorError::MathOverflow)?
+                .checked_div(BPS_DENOMINATOR)
+                .ok_or(SponsorError::MathOverflow)?;
+            if match_amount > share_cap {
+                return Err(SponsorError::MatchExceedsShareCap);
+            }
         }
 
         let available = Self::budget_for(&env, &config, &mut account, &mut totals, match_amount)?;
@@ -389,6 +408,62 @@ impl SponsorDesk {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Lets a sponsor pull back whatever of its budget is still unmatched
+    /// once its configured campaign expiry (`rules.ends_at`) has passed.
+    ///
+    /// This is `withdraw` narrowed to a single, auditable sweep for a
+    /// finished campaign: it always reclaims everything currently unmatched
+    /// (the books are brought up to date first, exactly as `withdraw`
+    /// does) and publishes a dedicated `budget_reclaimed` event so the
+    /// indexer can tell a campaign wind-down from an ordinary withdrawal.
+    /// Money already committed to an open or settled match is untouched —
+    /// `available_of` never counts it, so a match made before the expiry
+    /// keeps its escrow regardless of what happens to the rest of the
+    /// sponsor's budget.
+    ///
+    /// Errors:
+    ///
+    /// - `NoExpiryConfigured` — the sponsor has not set `rules.ends_at`
+    ///   (it reads `0`, the default for a sponsor with no rules or with
+    ///   rules that never set an end).
+    /// - `CampaignNotExpired` — `ends_at` has not passed yet.
+    pub fn reclaim_expired_budget(env: Env, sponsor: Address) -> Result<i128, SponsorError> {
+        let config = Self::read_config(&env)?;
+        sponsor.require_auth();
+
+        let mut account = read_account(&env, &sponsor);
+        let mut totals = read_totals(&env);
+
+        let ends_at = account.rules.ends_at;
+        if ends_at == 0 {
+            return Err(SponsorError::NoExpiryConfigured);
+        }
+        if env.ledger().timestamp() <= ends_at {
+            return Err(SponsorError::CampaignNotExpired);
+        }
+
+        Self::reconcile(&env, &config, &mut account, &mut totals)?;
+        let available = available_of(&account)?;
+        if available <= 0 {
+            return Ok(0);
+        }
+
+        let desk = env.current_contract_address();
+        token::Client::new(&env, &config.token).transfer(&desk, &sponsor, &available);
+
+        record_movement(&mut account, &mut totals, 0, 0, 0, available)?;
+        write_account(&env, &account);
+        write_totals(&env, &totals);
+
+        BudgetReclaimed {
+            sponsor,
+            amount: available,
+            available: 0,
+        }
+        .publish(&env);
+        Ok(available)
     }
 
     /// Brings a sponsor's books up to date with the matching vouchers that
@@ -553,6 +628,9 @@ impl SponsorDesk {
             return Err(SponsorError::InvalidRules);
         }
         if rules.cap_per_provider < 0 {
+            return Err(SponsorError::InvalidRules);
+        }
+        if rules.max_match_share_bps > MAX_MATCH_BPS {
             return Err(SponsorError::InvalidRules);
         }
         if rules.min_voucher_amount < 0 {
