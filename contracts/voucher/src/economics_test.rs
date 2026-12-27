@@ -171,7 +171,7 @@ proptest! {
     fn quote_fee_and_net_partition_amount(amount in 1i128..=1_000_000_000i128) {
         let env = Env::default();
         let voucher = quoting_contract(&env);
-        let (fee, net) = voucher.quote(&amount).unwrap();
+        let (fee, net) = voucher.quote(&amount);
 
         prop_assert_eq!(fee + net, amount);
         prop_assert!(fee <= amount * FEE_BPS as i128 / 10_000);
