@@ -43,6 +43,9 @@ on:
         required: false
 
 permissions:
+  # How the scan dates the head commit, to tell a fresh
+  # `security-reviewed` label from one applied before it.
+  actions: read
   contents: read
   issues: write
   pull-requests: write
