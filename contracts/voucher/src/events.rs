@@ -5,10 +5,8 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common_upgrade::Upgraded;
-use soroban_sdk::{contractevent, Address, BytesN, String};
-
-use crate::types::RoundingPolicy;
+pub use sci_common::Upgraded;
+use soroban_sdk::{contractevent, Address, Bytes, BytesN};
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -49,9 +47,7 @@ pub struct VoucherCreated {
     pub amount: i128,
     pub created_at: u64,
     pub expires_at: u64,
-    /// Appended: the funder's optional accounting tag
-    /// (`VoucherOptions.purpose_tag`), or `None` when not set.
-    pub purpose_tag: Option<String>,
+    pub programme_tag: Bytes,
 }
 
 #[contractevent]
@@ -317,19 +313,25 @@ pub struct PresenceThresholdChanged {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExtensionRequested {
+pub struct VoucherPaused {
     #[topic]
+    pub admin: Address,
     pub voucher_id: u64,
-    pub beneficiary_ref: BytesN<32>,
-    pub new_expiry: u64,
 }
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExtensionApproved {
+pub struct VoucherUnpaused {
     #[topic]
+    pub admin: Address,
     pub voucher_id: u64,
-    pub beneficiary_ref: BytesN<32>,
-    pub new_expiry: u64,
-    pub approved: bool,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherBoundsChanged {
+    #[topic]
+    pub admin: Address,
+    pub min_amount: i128,
+    pub max_amount: i128,
 }
