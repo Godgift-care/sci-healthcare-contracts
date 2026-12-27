@@ -50,10 +50,11 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
-| 93 | `TooManyTags` | `set_provider_tags` received more than `MAX_TAGS_PER_PROVIDER` (5) tags. | Pass at most 5 tags. |
-| 94 | `InvalidTag` | A tag is empty, longer than `MAX_TAG_LEN` (32 bytes), or contains characters outside `[a-zA-Z0-9_-]`. | Pass 1–32 ASCII alphanumeric, `-`, or `_` characters per tag. |
-| 95 | `DuplicateTag` | Two tags in `set_provider_tags` normalized to the same string. | Remove duplicate tags (case-insensitive). |
-| 96 | `TagCapacityReached` | The reverse search index for a tag reached `MAX_PROVIDERS_PER_TAG`. | Choose a different tag or coordinate with maintainers. |
+| 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
+| 94 | `TooManyTags` | `set_provider_tags` received more than `MAX_TAGS_PER_PROVIDER` (5) tags. | Pass at most 5 tags. |
+| 95 | `InvalidTag` | A tag is empty, longer than `MAX_TAG_LEN` (32 bytes), or contains characters outside `[a-zA-Z0-9_-]`. | Pass 1–32 ASCII alphanumeric, `-`, or `_` characters per tag. |
+| 96 | `DuplicateTag` | Two tags in `set_provider_tags` normalized to the same string. | Remove duplicate tags (case-insensitive). |
+| 97 | `TagCapacityReached` | The reverse search index for a tag reached `MAX_PROVIDERS_PER_TAG`. | Choose a different tag or coordinate with maintainers. |
 
 ## voucher
 
@@ -105,6 +106,12 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 45 | `PriceChanged` | The registry price changed between the quote and this call. | Re-quote and sign again; nothing was escrowed. |
 | 46 | `TokenAmountMismatch` | The token moved a different amount than requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 47 | `InvalidPresenceThreshold` | The presence threshold is negative. | Pass zero or a positive threshold. |
+| 48 | `InvalidOutcomeCode` | `attest_with_outcome` was called with a code outside the allowed set. | Pass `OUTCOME_TREATED`, `OUTCOME_REFERRED` or `OUTCOME_NO_SHOW`. |
+| 49 | `CoFunderAlreadySet` | `add_co_funder` was called on a voucher that already has one. | Only one co-funder is supported per voucher. |
+| 50 | `InvalidCoFunderAmount` | A co-funder contribution was zero or negative. | Pass a positive contribution. |
+| 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
+| 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
+| 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 
 ## receipt
 

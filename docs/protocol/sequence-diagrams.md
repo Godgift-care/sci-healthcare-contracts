@@ -13,12 +13,13 @@ Every participant, entrypoint, `require_auth` check, cross-contract call, token 
 
 ## 1. Funding
 
-Funding creates an escrowed voucher bound to one active provider and one available service. Optionally, a sponsor can match an existing `Funded` voucher through `SponsorDesk::match_voucher`, which creates a second voucher via `VoucherEscrow::create_voucher`.
+Funding creates an escrowed voucher bound to one active provider and one available service. While still `Funded`, a second address may top up the voucher via `add_co_funder`, and a sponsor can optionally match an existing `Funded` voucher through `SponsorDesk::match_voucher` (which creates a second voucher via `VoucherEscrow::create_voucher`).
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Funder
+    actor CoFunder
     actor Sponsor
     participant SponsorDesk as "SponsorDesk (sponsor)"
     participant Voucher as "VoucherEscrow (voucher)"
@@ -70,6 +71,15 @@ sequenceDiagram
     end
     deactivate Voucher
 
+    opt "Optional: Second funder tops up the Funded voucher"
+        CoFunder->>+Voucher: "add_co_funder(co_funder, voucher_id, contribution)"
+        Note over Voucher: "co_funder.require_auth(); check Funded, no existing co_funder, co_funder != funder & provider"
+        Voucher->>+Token: "receive(co_funder, contribution) + balance checks"
+        Token-->>-Voucher: "escrowed"
+        Note over Voucher: "Increase OpenEscrow, Exposure, voucher.amount & co_funder_share"
+        Voucher-->>-CoFunder: "Emit voucher_co_funded; Ok(())"
+    end
+
     opt "Optional: Sponsor matches the Funded voucher"
         Sponsor->>+SponsorDesk: "match_voucher(sponsor, voucher_id)"
         Note over SponsorDesk: "sponsor.require_auth(); check not Paused & RulesSet"
@@ -102,7 +112,7 @@ sequenceDiagram
 ```
 
 **Derived from:**
-- [`contracts/voucher/src/lib.rs`](../../contracts/voucher/src/lib.rs): `VoucherEscrow::create_voucher`, `VoucherEscrow::create_voucher_at_price`, `VoucherEscrow::create_voucher_with_options`, `VoucherEscrow::fund`, `VoucherEscrow::receive`
+- [`contracts/voucher/src/lib.rs`](../../contracts/voucher/src/lib.rs): `VoucherEscrow::create_voucher`, `VoucherEscrow::create_voucher_at_price`, `VoucherEscrow::create_voucher_with_options`, `VoucherEscrow::add_co_funder`, `VoucherEscrow::fund`, `VoucherEscrow::receive`
 - [`contracts/voucher/src/interfaces.rs`](../../contracts/voucher/src/interfaces.rs): `RegistryInterface`
 - [`contracts/registry/src/lib.rs`](../../contracts/registry/src/lib.rs): `Registry::is_active_provider`, `Registry::get_service_price`, `Registry::is_service_available`, `Registry::get_capacity`, `Registry::get_provider_country`
 - [`contracts/sponsor/src/lib.rs`](../../contracts/sponsor/src/lib.rs): `SponsorDesk::match_voucher`, `SponsorDesk::create_matching_voucher`, `SponsorDesk::authorize_token_transfer`
@@ -175,7 +185,7 @@ sequenceDiagram
     participant Voucher as "VoucherEscrow (voucher)"
     participant Registry as "Registry (registry)"
 
-    Attester->>+Voucher: "attest(attester, voucher_id)"
+    Attester->>+Voucher: "attest(attester, voucher_id) or attest_with_outcome(attester, voucher_id, outcome_code)"
     Note over Voucher: "attester.require_auth()"
 
     Voucher->>+Registry: "is_attester(attester)"
@@ -184,8 +194,8 @@ sequenceDiagram
     alt "Not a registered attester"
         Voucher-->>Attester: "Err: NotAuthorized"
     else "Is attester"
-        alt "Voucher missing"
-            Voucher-->>Attester: "Err: VoucherNotFound"
+        alt "Voucher missing or invalid outcome_code"
+            Voucher-->>Attester: "Err: VoucherNotFound / InvalidOutcomeCode"
         else "attester == voucher.provider"
             Voucher-->>Attester: "Err: NotAuthorized (no self-attestation)"
         else "voucher.status != Claimed"
@@ -194,16 +204,18 @@ sequenceDiagram
             Voucher-->>Attester: "Err: AttestationCapReached"
         else "Eligible attestation"
             Note over Voucher: "Increment temporary Attestations(attester, utc_day)"
-            Note over Voucher: "Set status = Attested, attested_at = now, attester = Some(attester), dispute_deadline = now + window"
-            Voucher-->>Attester: "Emit voucher_attested (with remaining_today); Ok(())"
+            Note over Voucher: "Set status = Attested, attested_at = now, attester = Some(attester), outcome_code, dispute_deadline = now + window"
+            Voucher->>Registry: "try_record_attestation(voucher_contract, attester, voucher_id) [best-effort]"
+            Note over Registry: "If voucher_contract configured, increment AttesterStats.attestations & emit attestation_recorded"
+            Voucher-->>Attester: "Emit voucher_attested (with remaining_today, outcome_code); Ok(())"
         end
     end
     deactivate Voucher
 ```
 
 **Derived from:**
-- [`contracts/voucher/src/lib.rs`](../../contracts/voucher/src/lib.rs): `VoucherEscrow::attest`
-- [`contracts/registry/src/lib.rs`](../../contracts/registry/src/lib.rs): `Registry::is_attester`
+- [`contracts/voucher/src/lib.rs`](../../contracts/voucher/src/lib.rs): `VoucherEscrow::attest`, `VoucherEscrow::attest_with_outcome`, `VoucherEscrow::attest_inner`, `VoucherEscrow::record_attestation`
+- [`contracts/registry/src/lib.rs`](../../contracts/registry/src/lib.rs): `Registry::is_attester`, `Registry::record_attestation`
 
 ---
 
@@ -277,7 +289,7 @@ sequenceDiagram
 
 ## 5. Disputing
 
-The funder can contest a `Claimed` voucher or an `Attested` voucher (before `dispute_deadline`). The clinic can record a single nonzero response code via `respond_to_dispute`. The admin resolves the dispute either all-or-nothing (`resolve_dispute`) or via a custom split (`resolve_split`); if unresolved after 30 days (`DISPUTE_RESOLUTION_SECS`), anyone can trigger a permissionless `refund`.
+The funder can contest a `Claimed` voucher or an `Attested` voucher (before `dispute_deadline`); when a dispute bond rate is configured (`dispute_bond_bps > 0`), `dispute` also escrows the refundable bond. The clinic can record a single nonzero response code via `respond_to_dispute`. The admin resolves the dispute either all-or-nothing (`resolve_dispute`) or via a custom split (`resolve_split`), releasing any bond and updating attester stats in `Registry` if upheld; if unresolved after 30 days (`DISPUTE_RESOLUTION_SECS`), anyone can trigger a permissionless `refund`.
 
 ```mermaid
 sequenceDiagram
@@ -287,6 +299,7 @@ sequenceDiagram
     actor Admin
     actor Anyone
     participant Voucher as "VoucherEscrow (voucher)"
+    participant Registry as "Registry (registry)"
     participant Token as "Token (SEP-41)"
     participant Receipt as "ReceiptBook (receipt)"
 
@@ -296,6 +309,11 @@ sequenceDiagram
         Voucher-->>Funder: "Err: NotAuthorized / InvalidStatus / DisputeWindowClosed"
     else "Claimed, or Attested within window"
         Note over Voucher: "Set status = Disputed, disputed_at = now"
+        opt "dispute_bond_bps > 0 (bond > 0)"
+            Voucher->>+Token: "receive(funder, bond) + balance checks"
+            Token-->>-Voucher: "bond escrowed"
+            Note over Voucher: "Store DisputeBond(id), increase OpenEscrow, emit dispute_bond_posted"
+        end
         Voucher-->>Funder: "Emit voucher_disputed; Ok(())"
     end
     deactivate Voucher
@@ -315,13 +333,14 @@ sequenceDiagram
         Admin->>+Voucher: "resolve_dispute(admin, voucher_id, refund_funder)"
         Note over Voucher: "admin == config.admin & admin.require_auth(); status == Disputed"
         alt "refund_funder = true"
-            Voucher->>+Token: "ensure_escrow_covers & send(funder, amount)"
-            Token-->>-Voucher: "full refund transferred"
+            Voucher->>+Token: "ensure_escrow_covers & send(funder/co_funder, amount) + release_bond(to_funder)"
+            Token-->>-Voucher: "full refund (+ bond to funder) transferred"
             Note over Voucher: "Set status = Refunded; decrease OpenEscrow & Exposure"
+            Voucher->>Registry: "try_record_dispute_upheld(voucher_contract, attester, voucher_id) [best-effort]"
             Voucher-->>Admin: "Emit voucher_refunded & dispute_resolved; Ok(())"
         else "refund_funder = false"
-            Voucher->>+Token: "ensure_escrow_covers & send(provider net, attester_share, fee_account_share)"
-            Token-->>-Voucher: "payouts transferred"
+            Voucher->>+Token: "ensure_escrow_covers & send(provider net, attester_share, fee_account_share) + release_bond(to_provider)"
+            Token-->>-Voucher: "payouts (+ bond to clinic) transferred"
             Voucher->>+Receipt: "mint(voucher_contract, voucher_id, beneficiary_ref, provider, service_code, amount, fee, net)"
             Receipt-->>-Voucher: "Emit receipt_minted; Ok(())"
             Voucher-->>Admin: "Emit voucher_settled & dispute_resolved; Ok(())"
@@ -330,11 +349,14 @@ sequenceDiagram
     else "Admin resolves with split"
         Admin->>+Voucher: "resolve_split(admin, voucher_id, to_provider)"
         Note over Voucher: "admin.require_auth(); check 0 <= to_provider <= amount"
-        Voucher->>+Token: "send(provider net if > 0, fee_account fee if > 0, funder to_funder if > 0)"
+        Voucher->>+Token: "send(provider net, fee_account fee, funder/co_funder) + pro-rata release_bond"
         Token-->>-Voucher: "split transferred"
         opt "to_provider > 0"
             Voucher->>+Receipt: "mint(voucher_contract, voucher_id, beneficiary_ref, provider, service_code, to_provider, fee, net)"
             Receipt-->>-Voucher: "Emit receipt_minted; Ok(())"
+        end
+        opt "to_provider == 0"
+            Voucher->>Registry: "try_record_dispute_upheld(voucher_contract, attester, voucher_id) [best-effort]"
         end
         Voucher-->>-Admin: "Emit dispute_resolved; Ok(())"
     else "Unresolved after 30 days (DISPUTE_RESOLUTION_SECS)"
@@ -343,8 +365,8 @@ sequenceDiagram
         alt "now < disputed_at + DISPUTE_RESOLUTION_SECS"
             Voucher-->>Anyone: "Err: NotYetExpired"
         else "Dispute resolution window elapsed"
-            Voucher->>+Token: "ensure_escrow_covers & send(funder, amount)"
-            Token-->>-Voucher: "full refund transferred"
+            Voucher->>+Token: "ensure_escrow_covers & send(funder/co_funder, amount) + release_bond(to_funder)"
+            Token-->>-Voucher: "full refund (+ bond) transferred"
             Voucher-->>Anyone: "Emit voucher_refunded; Ok(())"
         end
         deactivate Voucher
@@ -352,8 +374,9 @@ sequenceDiagram
 ```
 
 **Derived from:**
-- [`contracts/voucher/src/lib.rs`](../../contracts/voucher/src/lib.rs): `VoucherEscrow::dispute`, `VoucherEscrow::respond_to_dispute`, `VoucherEscrow::resolve_dispute`, `VoucherEscrow::resolve_split`, `VoucherEscrow::refund`, `VoucherEscrow::refundable_at_for`, `VoucherEscrow::pay_out`, `VoucherEscrow::pay_back`, `VoucherEscrow::pay_split`, `VoucherEscrow::mint_receipt`
+- [`contracts/voucher/src/lib.rs`](../../contracts/voucher/src/lib.rs): `VoucherEscrow::dispute`, `VoucherEscrow::respond_to_dispute`, `VoucherEscrow::resolve_dispute`, `VoucherEscrow::resolve_split`, `VoucherEscrow::refund`, `VoucherEscrow::refundable_at_for`, `VoucherEscrow::pay_out`, `VoucherEscrow::pay_back`, `VoucherEscrow::pay_split`, `VoucherEscrow::release_bond`, `VoucherEscrow::record_dispute_upheld`, `VoucherEscrow::mint_receipt`
 - [`contracts/receipt/src/lib.rs`](../../contracts/receipt/src/lib.rs): `ReceiptBook::mint`
+- [`contracts/registry/src/lib.rs`](../../contracts/registry/src/lib.rs): `Registry::record_dispute_upheld`
 
 ---
 

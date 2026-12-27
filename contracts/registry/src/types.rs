@@ -66,6 +66,13 @@ pub struct Provider {
     pub category: ProviderCategory,
     /// Hash of the verification evidence bundle (e.g. licence, inspection report).
     pub verification_evidence: Option<BytesN<32>>,
+    /// When this provider's verification lapses, set by `set_verification_expiry`.
+    /// Zero means no expiry is tracked.
+    pub verification_expires_at: u64,
+    /// The `verification_expires_at` value a warning has already been fired
+    /// for, so `check_verification_expiry` warns at most once per cycle.
+    /// Zero means no warning has fired for the current expiry.
+    pub verification_warned_for: u64,
 }
 
 /// Category of a care provider in the registry.
@@ -142,13 +149,24 @@ pub enum DataKey {
     /// Address of the active provider at `index` in a country's list, in
     /// insertion order. Uses swap-and-pop on removal so reads stay O(1).
     CountryAt(String, u32),
-    Verifier(Address),
-    /// Number of providers in a given lifecycle status.
+    /// Number of providers in a given status.
     StatusCount(ProviderStatus),
     /// Admin-configured registration deposit terms.
     RegistrationDepositConfig,
     /// Deposit held for a pending provider, with the original terms.
     RegistrationDeposit(Address),
+    /// Whether an address holds verifier rights.
+    Verifier(Address),
+    /// Contract code / schema version for migrations.
+    StorageVersion,
+    /// Admin-configured window before `verification_expires_at` in which
+    /// `check_verification_expiry` warns. Absent means
+    /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
+    ExpiryWarningWindow,
+    /// The voucher contract allowed to record attester outcomes.
+    VoucherContract,
+    /// An attester's `AttesterStats`.
+    AttesterStats(Address),
     /// Normalized specialisation tags for a provider (up to `MAX_TAGS_PER_PROVIDER`).
     ProviderTags(Address),
     /// Number of providers indexed under a normalized tag.
@@ -157,6 +175,17 @@ pub enum DataKey {
     TagProviderAt(String, u32),
     /// Index of a provider inside a normalized tag's list for O(1) removal.
     TagProviderIndex(String, Address),
+}
+
+/// An attester's track record, counted from voucher outcomes.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttesterStats {
+    /// Attestations made.
+    pub attestations: u32,
+    /// Disputes the admin resolved fully in the funder's favour on a voucher
+    /// this attester had attested.
+    pub disputes_upheld: u32,
 }
 
 /// Instance-storage keys for the shared service-category catalogue.
@@ -174,6 +203,14 @@ pub enum CategoryKey {
     Item(u32),
 }
 
+/// An entry in the shared catalogue of service categories.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Category {
+    pub code: u32,
+    pub label: String,
+    pub active: bool,
+}
 /// Token and destination used for refundable provider registration deposits.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -222,14 +259,16 @@ pub enum RegistryError {
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
+    /// A verification expiry warning window must be positive.
+    InvalidExpiryWarningWindow = 93,
     /// A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags.
-    TooManyTags = 93,
+    TooManyTags = 94,
     /// A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters.
-    InvalidTag = 94,
+    InvalidTag = 95,
     /// Two tags in the same list normalized to the same value.
-    DuplicateTag = 95,
+    DuplicateTag = 96,
     /// The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`.
-    TagCapacityReached = 96,
+    TagCapacityReached = 97,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
