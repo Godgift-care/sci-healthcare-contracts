@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["AdminChanged","AdminProposed","BudgetDeposited","BudgetWithdrawn","Initialized","MatchCreated","MatchRefunded","MatchSettled","RulesSet"]};
+window.SIDEBAR_ITEMS = {"struct":["AdminChanged","AdminProposed","BudgetDeposited","BudgetReclaimed","BudgetWithdrawn","Initialized","MatchCreated","MatchRefunded","MatchSettled","RulesSet"]};
