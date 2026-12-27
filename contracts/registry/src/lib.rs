@@ -30,21 +30,23 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, RegionChanged,
+    ProviderRegistered, ProviderStatusChanged, ProviderTierChanged, ProviderUpdated,
     ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
     VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
     VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
-    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
-    RegistrationDepositConfig, RegistryError, ServiceItem,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderOutcome,
+    ProviderStatus, ProviderVerificationStats, ProviderVerificationTier, RegistrationDepositConfig,
+    RegistryError, ServiceItem,
 };
 
 use storage::{
-    extend_instance, has_admin, has_provider, read_admin, read_attester,
-    read_capacity, read_expiry_warning_window, read_provider, read_service,
-    read_verifier, remove_service as storage_remove_service, write_admin, write_attester,
-    write_capacity, write_expiry_warning_window, write_provider, write_service, write_verifier,
+    extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
+    read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
+    read_verification_stats, read_verifier, remove_service as storage_remove_service, write_admin,
+    write_attester, write_capacity, write_expiry_warning_window, write_provider, write_service,
+    write_verification_stats, write_verifier,
 };
 
 /// Least notice a clinic must give before a scheduled price takes effect.
@@ -90,6 +92,16 @@ pub use storage::MAX_PROVIDERS_PER_TAG;
 /// price to call a change off, never needs the flag.
 pub const MAX_PRICE_JUMP: u32 = 5;
 
+/// Attestations needed for the Silver verification tier.
+pub const SILVER_MIN_ATTESTATIONS: u32 = 10;
+/// Attestations needed for the Gold verification tier.
+pub const GOLD_MIN_ATTESTATIONS: u32 = 50;
+/// Largest dispute share, in basis points of all recorded outcomes, that
+/// still earns Silver: 10%.
+pub const SILVER_MAX_DISPUTE_BPS: u32 = 1_000;
+/// Largest dispute share, in basis points of all recorded outcomes, that
+/// still earns Gold: 5%.
+pub const GOLD_MAX_DISPUTE_BPS: u32 = 500;
 /// Default window before `verification_expires_at` in which
 /// `check_verification_expiry` warns, until the admin sets another with
 /// `set_expiry_warning_window`. Seven days.
@@ -533,7 +545,36 @@ impl Registry {
     /// `set_provider_status` (see `docs/protocol/trust.md`). Withdrawing while
     /// pending returns any registration deposit; a failed transfer leaves the
     /// provider pending so the deposit can be released later.
-    // delegated to command module
+    pub fn retire(env: Env, owner: Address, reason_code: u32) -> Result<(), RegistryError> {
+        owner.require_auth();
+
+        let mut provider = read_provider(&env, &owner)?;
+        if provider.status == ProviderStatus::Retired {
+            return Err(RegistryError::InvalidTransition);
+        }
+        let prev_status = provider.status;
+        if prev_status == ProviderStatus::Pending {
+            Self::release_registration_deposit(&env, &owner, false)?;
+        }
+        provider.status = ProviderStatus::Retired;
+        provider.reason_code = reason_code;
+        write_provider(&env, &owner, &provider);
+        extend_instance(&env);
+
+        storage::decrement_status_count(&env, prev_status);
+        storage::increment_status_count(&env, ProviderStatus::Retired);
+        if prev_status == ProviderStatus::Active {
+            Self::remove_from_country_index(&env, &provider.country, &owner);
+        }
+
+        ProviderStatusChanged {
+            provider: owner,
+            status: ProviderStatus::Retired,
+            reason_code,
+        }
+        .publish(&env);
+        Ok(())
+    }
 
     /// Creates or updates a service the provider bills for.
     ///
@@ -729,6 +770,9 @@ impl Registry {
         if label.is_empty() {
             return Err(RegistryError::EmptyName);
         }
+        if label.len() > MAX_LABEL_LEN {
+            return Err(RegistryError::ValueTooLong);
+        }
         let key = CategoryKey::Item(code);
         if env.storage().instance().has(&key) {
             return Err(RegistryError::CategoryExists);
@@ -754,6 +798,9 @@ impl Registry {
             .instance()
             .get(&key)
             .ok_or(RegistryError::UnknownCategory)?;
+        if !cat.active {
+            return Err(RegistryError::CategoryDeprecated);
+        }
         cat.active = false;
         env.storage().instance().set(&key, &cat);
         extend_instance(&env);
@@ -852,6 +899,66 @@ impl Registry {
     /// provider verification. Proposing again replaces the earlier nominee.
 
 
+    /// Records one attestation or dispute outcome for a provider and
+    /// recomputes its verification tier. Admin or verifier only.
+    ///
+    /// Tiers are earned from history, not granted directly:
+    ///
+    /// - `Bronze`: every registered provider starts here.
+    /// - `Silver`: at least `SILVER_MIN_ATTESTATIONS` attestations and
+    ///   disputes at most `SILVER_MAX_DISPUTE_BPS` of all recorded outcomes.
+    /// - `Gold`: at least `GOLD_MIN_ATTESTATIONS` attestations and disputes
+    ///   at most `GOLD_MAX_DISPUTE_BPS` of all recorded outcomes.
+    ///
+    /// A dispute can therefore demote a provider, and further attestations
+    /// can earn the tier back. The registry cannot observe voucher
+    /// attestations or disputes by itself — it holds no voucher address — so
+    /// the admin/verifier records each outcome here; that recording step is
+    /// the seam a future voucher-to-registry call would replace. Counts are
+    /// checked: an overflowing counter fails with `MathOverflow` and records
+    /// nothing.
+    pub fn record_provider_outcome(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        outcome: ProviderOutcome,
+    ) -> Result<ProviderVerificationStats, RegistryError> {
+        Self::require_admin_or_verifier(&env, &caller)?;
+        read_provider(&env, &provider_addr)?;
+
+        let mut stats = read_verification_stats(&env, &provider_addr);
+        match outcome {
+            ProviderOutcome::Attested => {
+                stats.attestation_count = stats
+                    .attestation_count
+                    .checked_add(1)
+                    .ok_or(RegistryError::MathOverflow)?;
+            }
+            ProviderOutcome::Disputed => {
+                stats.dispute_count = stats
+                    .dispute_count
+                    .checked_add(1)
+                    .ok_or(RegistryError::MathOverflow)?;
+            }
+        }
+        stats.tier = Self::verification_tier(stats.attestation_count, stats.dispute_count);
+        stats.updated_at = env.ledger().timestamp();
+        write_verification_stats(&env, &provider_addr, &stats);
+        extend_instance(&env);
+
+        ProviderTierChanged {
+            provider: provider_addr,
+            caller,
+            outcome,
+            attestation_count: stats.attestation_count,
+            dispute_count: stats.dispute_count,
+            tier: stats.tier,
+        }
+        .publish(&env);
+        Ok(stats)
+    }
+
+    // ----- views -----
 
 
 
@@ -859,6 +966,143 @@ impl Registry {
 
 
 
+    /// The country a provider is registered in, as an ISO 3166-1 alpha-2
+    /// code. Empty when the provider is not registered.
+    ///
+    /// The check `sponsor` relies on before matching a voucher for a clinic
+    /// in one of its countries. Declared over primitives so the two
+    /// contracts share no types.
+    pub fn get_provider_country(env: Env, provider_addr: Address) -> String {
+        match read_provider(&env, &provider_addr) {
+            Ok(p) => p.country,
+            Err(_) => String::from_str(&env, ""),
+        }
+    }
+
+    /// A provider's attestation/dispute history and verification tier.
+    ///
+    /// A registered provider with no recorded outcomes returns zero counts
+    /// and `Bronze`; an unregistered address is `ProviderNotFound`, never a
+    /// misleading Bronze.
+    pub fn get_provider_verification_stats(
+        env: Env,
+        provider_addr: Address,
+    ) -> Result<ProviderVerificationStats, RegistryError> {
+        read_provider(&env, &provider_addr)?;
+        Ok(read_verification_stats(&env, &provider_addr))
+    }
+
+    /// A provider's verification tier: `Bronze`, `Silver` or `Gold`.
+    pub fn get_provider_verification_tier(
+        env: Env,
+        provider_addr: Address,
+    ) -> Result<ProviderVerificationTier, RegistryError> {
+        Ok(Self::get_provider_verification_stats(env, provider_addr)?.tier)
+    }
+
+    pub fn get_service(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+    ) -> Result<ServiceItem, RegistryError> {
+        read_service(&env, &provider_addr, code)
+    }
+
+    /// Returns the subset of `codes` that this provider actively bills for.
+    ///
+    /// Batched so a client can price a whole catalog in one RPC round trip
+    /// instead of one call per service.
+    pub fn get_services(env: Env, provider_addr: Address, codes: Vec<u32>) -> Vec<ServiceItem> {
+        let mut out = Vec::new(&env);
+        for code in codes.iter() {
+            if let Ok(item) = read_service(&env, &provider_addr, code) {
+                if item.active {
+                    out.push_back(item);
+                }
+            }
+        }
+        out
+    }
+
+    /// Price for a provider's service, or 0 if absent or inactive.
+    ///
+    /// A scheduled price is returned from its `effective_at` onwards.
+    ///
+    /// A paused service still reports its price, so `voucher` can tell
+    /// "not offered" apart from "temporarily unavailable".
+    ///
+    /// Returns a primitive rather than a struct so the voucher contract can
+    /// validate pricing over a cross-contract interface without having to
+    /// redeclare this contract's types.
+    pub fn get_service_price(env: Env, provider_addr: Address, code: u32) -> i128 {
+        match read_service(&env, &provider_addr, code) {
+            Ok(item) if item.active => item.price,
+            _ => 0,
+        }
+    }
+
+    /// The scheduled price and when it takes effect, or `(0, 0)` if no
+    /// change is pending. Lets apps warn funders about an upcoming price.
+    pub fn get_upcoming_price(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+    ) -> Result<(i128, u64), RegistryError> {
+        let item = read_service(&env, &provider_addr, code)?;
+        Ok((item.pending_price, item.effective_at))
+    }
+
+    /// Whether the service is listed, active and not paused — the second
+    /// check `voucher` makes before escrowing, after the price.
+    pub fn is_service_available(env: Env, provider_addr: Address, code: u32) -> bool {
+        match read_service(&env, &provider_addr, code) {
+            Ok(item) => item.active && item.available,
+            Err(_) => false,
+        }
+    }
+
+    pub fn is_attester(env: Env, addr: Address) -> bool {
+        read_attester(&env, &addr)
+    }
+
+    /// An attester's track record: attestations made and disputes upheld
+    /// against them. All zero for an address with no record. Kept after the
+    /// attester is removed.
+    pub fn attester_stats(env: Env, attester: Address) -> AttesterStats {
+        storage::read_attester_stats(&env, &attester)
+    }
+
+    /// The voucher contract allowed to record attester outcomes, if set.
+    pub fn get_voucher_contract(env: Env) -> Option<Address> {
+        storage::read_voucher_contract(&env)
+    }
+
+    /// Attesters in addition order, paged by `start` and `limit`.
+    pub fn list_attesters(env: Env, start: u32, limit: u32) -> Vec<Address> {
+        storage::list_attesters(&env, start, limit)
+    }
+
+    /// Most vouchers the clinic accepts outstanding at once; `0` is
+    /// unlimited. `voucher` reads this before funding.
+    pub fn get_capacity(env: Env, provider_addr: Address) -> u32 {
+        read_capacity(&env, &provider_addr)
+    }
+
+    /// The subset of providers in a given country, paged by `start` and `limit`.
+    ///
+    /// Only `Active` providers are returned. `limit` is capped at
+    /// `MAX_PROVIDERS_PAGE` so one read cannot exceed host limits. Page by
+    /// calling again with `start += returned.len()`. An empty registry or a
+    /// `start` beyond the end returns an empty list. No signature is required;
+    /// this is the on-chain discovery any app or auditor can use instead of
+    /// trusting an indexer.
+    pub fn providers_in(env: Env, country: String, start: u32, limit: u32) -> Vec<Provider> {
+        list_providers_by_country(&env, &country, start, limit)
+    }
+
+    pub fn is_verifier(env: Env, addr: Address) -> bool {
+        read_verifier(&env, &addr)
+    }
 
     /// Storage layout version, or 0 if not yet set.
     pub fn get_storage_version(env: Env) -> u32 {
@@ -939,8 +1183,51 @@ impl Registry {
             .get::<CategoryKey, Category>(&CategoryKey::Item(code))
         {
             None => Err(RegistryError::UnknownCategory),
-            Some(c) if !c.active => Err(RegistryError::CategoryDeprecated),
+            Some(category) if !category.active => Err(RegistryError::CategoryDeprecated),
             Some(_) => Ok(()),
+        }
+    }
+
+    /// The tier earned by an attestation/dispute history.
+    ///
+    /// The dispute share is disputes over all recorded outcomes, compared in
+    /// basis points with `u64` arithmetic so `u32::MAX` counts cannot
+    /// overflow the comparison.
+    fn verification_tier(attestations: u32, disputes: u32) -> ProviderVerificationTier {
+        let total = u64::from(attestations) + u64::from(disputes);
+        let dispute_share_within =
+            |max_bps: u32| total > 0 && u64::from(disputes) * 10_000 <= total * u64::from(max_bps);
+        if attestations >= GOLD_MIN_ATTESTATIONS && dispute_share_within(GOLD_MAX_DISPUTE_BPS) {
+            ProviderVerificationTier::Gold
+        } else if attestations >= SILVER_MIN_ATTESTATIONS
+            && dispute_share_within(SILVER_MAX_DISPUTE_BPS)
+        {
+            ProviderVerificationTier::Silver
+        } else {
+            ProviderVerificationTier::Bronze
+        }
+    }
+
+    /// Removes a provider from its country's active index (swap-and-pop).
+    fn remove_from_country_index(env: &Env, country: &String, provider_addr: &Address) {
+        let total = storage::read_country_count(env, country);
+        let mut idx = None;
+        for i in 0..total {
+            if let Some(addr) = storage::read_country_at(env, country, i) {
+                if &addr == provider_addr {
+                    idx = Some(i);
+                    break;
+                }
+            }
+        }
+        if let Some(i) = idx {
+            let last_idx = total.saturating_sub(1);
+            if i != last_idx {
+                if let Some(last_addr) = storage::read_country_at(env, country, last_idx) {
+                    storage::write_country_at(env, country, i, &last_addr);
+                }
+            }
+            storage::write_country_count(env, country, &(total - 1));
         }
     }
 

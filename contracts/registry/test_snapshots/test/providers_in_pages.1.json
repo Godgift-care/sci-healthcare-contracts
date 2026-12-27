@@ -713,12 +713,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -822,12 +816,6 @@
                     "val": {
                       "u32": 1
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {
@@ -937,12 +925,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -1046,12 +1028,6 @@
                     "val": {
                       "u32": 1
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {
@@ -1161,12 +1137,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -1273,12 +1243,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -1382,12 +1346,6 @@
                     "val": {
                       "u32": 1
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {

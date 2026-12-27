@@ -83,8 +83,7 @@
                 },
                 {
                   "i128": "30000000"
-                },
-                "void"
+                }
               ]
             }
           },
@@ -260,12 +259,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -423,12 +416,6 @@
                     "val": {
                       "string": "Outpatient consult"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "metadata_uri"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {

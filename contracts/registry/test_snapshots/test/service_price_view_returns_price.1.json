@@ -83,8 +83,7 @@
                 },
                 {
                   "i128": "30000000"
-                },
-                "void"
+                }
               ]
             }
           },
@@ -220,12 +219,6 @@
                     "val": {
                       "u32": 1
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {
@@ -386,12 +379,6 @@
                     "val": {
                       "string": "Consult"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "metadata_uri"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {

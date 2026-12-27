@@ -50,10 +50,6 @@ pub struct Rules {
     pub eligible_countries: Vec<String>,
     /// The service codes that qualify. Empty means any service qualifies.
     pub eligible_service_codes: Vec<u32>,
-    /// The providers (clinic addresses) that qualify. Empty means any provider
-    /// qualifies. Bounded to a reasonable length; duplicated entries are
-    /// allowed but have no extra effect.
-    pub eligible_providers: Vec<Address>,
     /// The campaign start time, in ledger seconds since the epoch. `0`
     /// means unbounded in the past; matches before this time are rejected.
     pub starts_at: u64,
@@ -65,16 +61,10 @@ pub struct Rules {
     /// committed value per clinic and refuses matches that would exceed it.
     /// The cap is reduced when a matched voucher is refunded.
     pub cap_per_provider: i128,
-    /// The most a match may be, as a share of the *matched voucher's own
-    /// amount*, in basis points. `10_000` means the match can never exceed
-    /// the voucher's own amount, so the original funder always keeps at
-    /// least half the total funding (skin in the game). `0` means no
-    /// percentage cap: only `match_bps` and `cap_per_voucher` apply.
-    ///
-    /// This is distinct from `cap_per_voucher`, which is a fixed amount: a
-    /// percentage cap scales with each voucher, a fixed cap does not.
-    /// Exceeding it is refused with `MatchExceedsShareCap`, not clamped.
-    pub max_match_share_bps: u32,
+    /// The providers (clinic addresses) that qualify. Empty means any provider
+    /// qualifies. Bounded to a reasonable length; duplicated entries are
+    /// allowed but have no extra effect.
+    pub eligible_providers: Vec<Address>,
 }
 
 /// A match the sponsor has made whose matching voucher is still open.
@@ -226,15 +216,8 @@ pub enum SponsorError {
     CapExceeded = 26,
     /// There is no admin nomination waiting to be accepted.
     NoPendingAdmin = 27,
-    /// The match would exceed `max_match_share_bps` of the matched voucher's
-    /// own amount.
-    MatchExceedsShareCap = 28,
-    /// `reclaim_expired_budget` was called but the sponsor has not set
-    /// `rules.ends_at` (it is `0`), so there is no configured expiry to
-    /// reclaim against.
-    NoExpiryConfigured = 29,
-    /// `reclaim_expired_budget` was called before `rules.ends_at`.
-    CampaignNotExpired = 30,
+    /// The sponsor's campaign has not started yet, or has ended.
+    CampaignNotActive = 28,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

@@ -1,7 +1,10 @@
 use sci_common as common;
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{AttesterStats, DataKey, Provider, ProviderStatus, RegistryError, ServiceItem};
+use crate::types::{
+    AttesterStats, DataKey, Provider, ProviderStatus, ProviderVerificationStats, RegistryError,
+    ServiceItem,
+};
 
 /// Most providers one `list_providers` call may return.
 ///
@@ -423,150 +426,29 @@ pub(crate) fn list_providers_by_country(
     out
 }
 
-pub(crate) fn read_provider_tags(env: &Env, addr: &Address) -> Vec<String> {
-    let key = DataKey::ProviderTags(addr.clone());
-    match env.storage().persistent().get::<_, Vec<String>>(&key) {
-        Some(tags) => {
-            common::extend_persistent(env, &key);
-            tags
-        }
-        None => Vec::new(env),
-    }
-}
-
-pub(crate) fn write_provider_tags(env: &Env, addr: &Address, tags: &Vec<String>) {
-    let key = DataKey::ProviderTags(addr.clone());
-    if tags.is_empty() {
-        env.storage().persistent().remove(&key);
-    } else {
-        env.storage().persistent().set(&key, tags);
-        common::extend_persistent(env, &key);
-    }
-}
-
-pub(crate) fn read_tag_count(env: &Env, tag: &String) -> u32 {
-    let key = DataKey::TagCount(tag.clone());
-    match env.storage().persistent().get::<_, u32>(&key) {
-        Some(count) => {
-            common::extend_persistent(env, &key);
-            count
-        }
-        None => 0,
-    }
-}
-
-fn write_tag_count(env: &Env, tag: &String, count: u32) {
-    let key = DataKey::TagCount(tag.clone());
-    if count == 0 {
-        env.storage().persistent().remove(&key);
-    } else {
-        env.storage().persistent().set(&key, &count);
-        common::extend_persistent(env, &key);
-    }
-}
-
-fn read_tag_provider_at(env: &Env, tag: &String, index: u32) -> Option<Address> {
-    let key = DataKey::TagProviderAt(tag.clone(), index);
-    match env.storage().persistent().get::<_, Address>(&key) {
-        Some(addr) => {
-            common::extend_persistent(env, &key);
-            Some(addr)
-        }
-        None => None,
-    }
-}
-
-fn write_tag_provider_at(env: &Env, tag: &String, index: u32, addr: &Address) {
-    let key = DataKey::TagProviderAt(tag.clone(), index);
-    env.storage().persistent().set(&key, addr);
-    common::extend_persistent(env, &key);
-}
-
-fn remove_tag_provider_at(env: &Env, tag: &String, index: u32) {
-    env.storage()
+/// A provider's verification history; the zero/Bronze default when no
+/// outcome has been recorded yet.
+pub(crate) fn read_verification_stats(env: &Env, provider: &Address) -> ProviderVerificationStats {
+    let key = DataKey::VerificationStats(provider.clone());
+    match env
+        .storage()
         .persistent()
-        .remove(&DataKey::TagProviderAt(tag.clone(), index));
-}
-
-fn read_tag_provider_index(env: &Env, tag: &String, addr: &Address) -> Option<u32> {
-    let key = DataKey::TagProviderIndex(tag.clone(), addr.clone());
-    match env.storage().persistent().get::<_, u32>(&key) {
-        Some(idx) => {
+        .get::<_, ProviderVerificationStats>(&key)
+    {
+        Some(stats) => {
             common::extend_persistent(env, &key);
-            Some(idx)
+            stats
         }
-        None => None,
+        None => ProviderVerificationStats::default(),
     }
 }
 
-fn write_tag_provider_index(env: &Env, tag: &String, addr: &Address, index: u32) {
-    let key = DataKey::TagProviderIndex(tag.clone(), addr.clone());
-    env.storage().persistent().set(&key, &index);
+pub(crate) fn write_verification_stats(
+    env: &Env,
+    provider: &Address,
+    stats: &ProviderVerificationStats,
+) {
+    let key = DataKey::VerificationStats(provider.clone());
+    env.storage().persistent().set(&key, stats);
     common::extend_persistent(env, &key);
-}
-
-fn remove_tag_provider_index(env: &Env, tag: &String, addr: &Address) {
-    env.storage()
-        .persistent()
-        .remove(&DataKey::TagProviderIndex(tag.clone(), addr.clone()));
-}
-
-pub(crate) fn add_provider_to_tag(
-    env: &Env,
-    tag: &String,
-    addr: &Address,
-) -> Result<(), RegistryError> {
-    if read_tag_provider_index(env, tag, addr).is_some() {
-        return Ok(());
-    }
-    let count = read_tag_count(env, tag);
-    if count >= MAX_PROVIDERS_PER_TAG {
-        return Err(RegistryError::TagCapacityReached);
-    }
-    write_tag_provider_at(env, tag, count, addr);
-    write_tag_provider_index(env, tag, addr, count);
-    write_tag_count(env, tag, count + 1);
-    Ok(())
-}
-
-pub(crate) fn remove_provider_from_tag(env: &Env, tag: &String, addr: &Address) {
-    let Some(idx) = read_tag_provider_index(env, tag, addr) else {
-        return;
-    };
-    let total = read_tag_count(env, tag);
-    let last_idx = total.saturating_sub(1);
-    if idx != last_idx {
-        if let Some(last_addr) = read_tag_provider_at(env, tag, last_idx) {
-            write_tag_provider_at(env, tag, idx, &last_addr);
-            write_tag_provider_index(env, tag, &last_addr, idx);
-        }
-    }
-    remove_tag_provider_at(env, tag, last_idx);
-    remove_tag_provider_index(env, tag, addr);
-    write_tag_count(env, tag, last_idx);
-}
-
-/// Active providers indexed under normalized `tag`, paged by `start` and `limit`.
-pub(crate) fn list_providers_by_tag(
-    env: &Env,
-    tag: &String,
-    start: u32,
-    limit: u32,
-) -> Vec<Provider> {
-    let mut out = Vec::new(env);
-    let total = read_tag_count(env, tag);
-    let Some((start, end)) = common::page_bounds(start, limit, total, MAX_PROVIDERS_PAGE) else {
-        return out;
-    };
-
-    for index in start..end {
-        if let Some(addr) = read_tag_provider_at(env, tag, index) {
-            if let Ok(provider) = read_provider(env, &addr) {
-                if provider.status == ProviderStatus::Active {
-                    out.push_back(provider);
-                }
-            }
-        }
-    }
-    out
 }

@@ -47,7 +47,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
 | 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
-| 21 | `InvalidRegion` | The region is empty, longer than `MAX_REGION_LEN`, or contains a character outside the geohash base32 alphabet. | Pass 1–12 characters from `0123456789bcdefghjkmnpqrstuvwxyz`, or `None`. |
+| 21 | `MathOverflow` | A verification-history counter would overflow. | Report it; the outcome was not recorded. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
@@ -129,8 +129,7 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
 | 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
-| 12 | `AlreadyCorrected` | The receipt has already been superseded by a correction. | Correct the receipt that superseded it instead. |
-| 13 | `InvalidCorrection` | A correction named the same voucher id as the receipt it corrects. | Pass a new, unused voucher id for the correction. |
+| 12 | `ProofNotFound` | The receipt was minted before hash-chain proofs existed. | No proof exists for it; read the receipt itself. |
 
 ## faucet (testnet only)
 
@@ -178,8 +177,6 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 23 | `ServiceUnavailable` | The clinic has paused this service. | Wait until the service is available again. |
 | 24 | `MatchTooSmall` | The match works out to nothing. | Raise the ratio, or match a larger voucher. |
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
-| 26 | `CapExceeded` | The sponsor has exceeded the per-provider cap set in its rules. | Wait for matches to settle, or raise `cap_per_provider`. |
+| 26 | `CapExceeded` | The sponsor has exceeded its per-provider cap. | Match another clinic or raise the cap in the rules. |
 | 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
-| 28 | `MatchExceedsShareCap` | The match would exceed `max_match_share_bps` of the matched voucher's own amount. | Lower `max_match_share_bps`, raise it, or match a larger voucher. |
-| 29 | `NoExpiryConfigured` | `reclaim_expired_budget` was called but `rules.ends_at` is `0`. | Set a campaign end time with `set_rules` first. |
-| 30 | `CampaignNotExpired` | `reclaim_expired_budget` was called before `rules.ends_at`. | Wait until the configured end time, or call `withdraw` instead. |
+| 28 | `CampaignNotActive` | The sponsor campaign has not started or has ended. | Match inside the inclusive campaign window. |

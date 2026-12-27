@@ -83,8 +83,7 @@
                 },
                 {
                   "i128": "10000000"
-                },
-                "void"
+                }
               ]
             }
           },
@@ -277,12 +276,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "region"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -440,12 +433,6 @@
                     "val": {
                       "string": "Malaria RDT"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "metadata_uri"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {
