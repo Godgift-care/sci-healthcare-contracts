@@ -188,20 +188,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_expiry_warning_intervals",
+              "function_name": "set_dispute_bond_bps",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "vec": [
-                    {
-                      "u64": "604800"
-                    },
-                    {
-                      "u64": "86400"
-                    }
-                  ]
+                  "u32": 500
                 }
               ]
             }
@@ -987,19 +980,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ExpiryWarningIntervals"
+                            "symbol": "DisputeBondBps"
                           }
                         ]
                       },
                       "val": {
-                        "vec": [
-                          {
-                            "u64": "604800"
-                          },
-                          {
-                            "u64": "86400"
-                          }
-                        ]
+                        "u32": 500
                       }
                     }
                   ]
@@ -1258,5 +1244,38 @@
       }
     ]
   },
-  "events": []
+  "events": [
+    {
+      "event": {
+        "ext": "v0",
+        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
+        "type": "contract",
+        "body": {
+          "v0": {
+            "topics": [
+              {
+                "symbol": "dispute_bond_changed"
+              },
+              {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+              }
+            ],
+            "data": {
+              "map": [
+                {
+                  "key": {
+                    "symbol": "bps"
+                  },
+                  "val": {
+                    "u32": 500
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "failed_call": false
+    }
+  ]
 }

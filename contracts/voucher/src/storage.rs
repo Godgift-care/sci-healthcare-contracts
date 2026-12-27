@@ -4,7 +4,7 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
 
 use crate::types::{
-    Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+    Config, DataKey, Exposure, StatusTotals, Voucher, VoucherError, VoucherOptions, VoucherStatus,
 };
 
 /// How a voucher is laid out in storage.
@@ -558,6 +558,37 @@ pub(crate) fn write_exposure(env: &Env, provider: &Address, exposure: &Exposure)
     common::extend_persistent(env, &key);
 }
 
+/// Current `(count, value)` of every voucher in `status`.
+pub(crate) fn read_status_totals(env: &Env, status: VoucherStatus) -> StatusTotals {
+    let key = DataKey::StatusTotals(status);
+    env.storage().instance().get(&key).unwrap_or_default()
+}
+
+/// Moves one voucher of `amount` from `from`'s bucket to `to`'s bucket. A
+/// freshly created voucher has no `from`; a bucket's count is saturating so a
+/// voucher funded before this tracking existed cannot underflow it.
+pub(crate) fn move_status_totals(
+    env: &Env,
+    from: Option<VoucherStatus>,
+    to: VoucherStatus,
+    amount: i128,
+) {
+    if let Some(from) = from {
+        let mut totals = read_status_totals(env, from);
+        totals.count = totals.count.saturating_sub(1);
+        totals.value = (totals.value - amount).max(0);
+        env.storage()
+            .instance()
+            .set(&DataKey::StatusTotals(from), &totals);
+    }
+    let mut totals = read_status_totals(env, to);
+    totals.count += 1;
+    totals.value += amount;
+    env.storage()
+        .instance()
+        .set(&DataKey::StatusTotals(to), &totals);
+}
+
 /// The per-clinic escrow cap; 0 (unlimited) when never set.
 pub(crate) fn read_escrow_cap(env: &Env) -> i128 {
     env.storage()
@@ -568,6 +599,41 @@ pub(crate) fn read_escrow_cap(env: &Env) -> i128 {
 
 pub(crate) fn write_escrow_cap(env: &Env, cap: i128) {
     env.storage().instance().set(&DataKey::EscrowCap, &cap);
+}
+
+/// Fraction of `EscrowCap`, in basis points, at which `EscrowCapWarning`
+/// fires; 0 (disabled) when never set.
+pub(crate) fn read_escrow_cap_warn_bps(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&DataKey::EscrowCapWarnBps)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_escrow_cap_warn_bps(env: &Env, bps: u32) {
+    env.storage()
+        .instance()
+        .set(&DataKey::EscrowCapWarnBps, &bps);
+}
+
+/// Whether `provider` is currently above the escrow-cap warning threshold.
+pub(crate) fn read_exposure_warned(env: &Env, provider: &Address) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::ExposureWarned(provider.clone()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_exposure_warned(env: &Env, provider: &Address, warned: bool) {
+    let key = DataKey::ExposureWarned(provider.clone());
+    if warned {
+        env.storage().persistent().set(&key, &true);
+        common::extend_persistent(env, &key);
+    } else {
+        // Nothing to extend once a clinic drops back under the threshold;
+        // dropping the entry keeps storage from growing per clinic forever.
+        env.storage().persistent().remove(&key);
+    }
 }
 
 /// Dispute bond in basis points of the voucher amount; 0 when never set.

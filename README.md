@@ -149,7 +149,7 @@ Thick arrows are cross-contract calls, declared in [`contracts/voucher/src/inter
     └── refund (claimed, never attested, 7 days past expiry)
 ```
 
-`settle` and `refund` are **permissionless** — a clinic never depends on the funder or an operator to get paid.
+`settle` and `refund` are **permissionless** — a clinic never depends on the funder or an operator to get paid. For step-by-step cross-contract call flows across funding, claiming, attesting, settling, and disputing, see [Multi-contract sequence diagrams](docs/protocol/sequence-diagrams.md).
 
 ## Trust model, stated plainly
 
@@ -292,6 +292,7 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `initialize(admin)` | once | Sets the administrator |
 | `register_provider(owner, name, country)` | owner | Self-registers a clinic as `Pending` |
 | `set_provider_status(caller, provider, status)` | admin or verifier | `Pending` → `Active` → `Suspended` |
+| `set_provider_tags(provider, tags)` | provider | Sets up to 5 searchable specialisation tags |
 | `upsert_service(provider, code, label, price)` | provider | Lists a billable service or lowers its price; requires `Active` |
 | `schedule_service_price(provider, code, price, effective_at, confirm_large_change)` | provider | Schedules a price change at least 24 h ahead; a 5× rise needs `confirm_large_change = true` |
 | `remove_service(provider, code)` | provider | Delists a service |
@@ -308,6 +309,8 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `get_upcoming_price(provider, code)` | view | Scheduled price and when it applies, or `(0, 0)` |
 | `is_attester(addr)` | view | Attester check |
 | `is_verifier(addr)` | view | Verifier check |
+| `get_provider_tags(provider)` | view | Normalized specialisation tags for a provider |
+| `providers_by_tag(tag, start, limit)` | view | Paginated `Active` providers matching a tag |
 
 ### `voucher`
 
@@ -337,6 +340,7 @@ KEEPER_SECRET=<funded account seed> npm run keeper -- --watch
 | `propose_minter(admin, new_minter)` | admin | Nominates a new voucher contract |
 | `accept_minter(new_minter)` | new_minter | Completes the handover |
 | `mint(minter, voucher_id, beneficiary_ref, provider, service_code, amount)` | minter | Records a settled episode |
+| `issue_receipts_batch(minter, provider, service_code, items)` | minter | Atomically records up to 20 group-treatment receipts |
 | `totals()` | view | Protocol-wide receipt count and total amount paid |
 | `bump(ids)` | none | Extends up to 50 receipt TTLs; anyone can call |
 | `count_for(beneficiary_ref)` | view | Settled episodes for a beneficiary |
@@ -384,6 +388,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Issues labelled `good first issue
 <a href="https://github.com/Godgift-care/sci-healthcare-contracts/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=Godgift-care/sci-healthcare-contracts" />
 </a>
+
 
 ## License
 

@@ -181,28 +181,7 @@
         }
       ]
     ],
-    [
-      [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "upgrade",
-              "args": [
-                {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                },
-                {
-                  "bytes": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6"
-                }
-              ]
-            }
-          },
-          "sub_invocations": []
-        }
-      ]
-    ]
+    []
   ],
   "ledger": {
     "protocol_version": 29,
@@ -285,26 +264,6 @@
               "key": {
                 "ledger_key_nonce": {
                   "nonce": "4837995959683129791"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "key": {
-                "ledger_key_nonce": {
-                  "nonce": "6277191135259896685"
                 }
               },
               "durability": "temporary",
@@ -888,7 +847,7 @@
               "val": {
                 "contract_instance": {
                   "executable": {
-                    "wasm": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6"
+                    "wasm": "80adeeb8d4b6e7d0d2f2ca848e4d0776ac80266b89199f13c6b3245cca76017e"
                   },
                   "storage": [
                     {
@@ -1193,37 +1152,6 @@
           "last_modified_ledger_seq": 0,
           "data": {
             "contract_code": {
-              "ext": {
-                "v1": {
-                  "ext": "v0",
-                  "cost_inputs": {
-                    "ext": "v0",
-                    "n_instructions": 0,
-                    "n_functions": 0,
-                    "n_globals": 0,
-                    "n_table_entries": 0,
-                    "n_types": 0,
-                    "n_data_segments": 1,
-                    "n_elem_segments": 0,
-                    "n_imports": 0,
-                    "n_exports": 0,
-                    "n_data_segment_bytes": 29
-                  }
-                }
-              },
-              "hash": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6",
-              "code": "0061736d01000000001e11636f6e7472616374656e766d6574617630000000000000001700000000"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 518400
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_code": {
               "ext": "v0",
               "hash": "80adeeb8d4b6e7d0d2f2ca848e4d0776ac80266b89199f13c6b3245cca76017e",
               "code": "746573745f636f6e74726163745f666f725f636f6e74726163745f69645f4341414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414154594f4e"
@@ -1263,75 +1191,5 @@
       }
     ]
   },
-  "events": [
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-        "type": "system",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "executable_update"
-              },
-              {
-                "vec": [
-                  {
-                    "symbol": "Wasm"
-                  },
-                  {
-                    "bytes": "80adeeb8d4b6e7d0d2f2ca848e4d0776ac80266b89199f13c6b3245cca76017e"
-                  }
-                ]
-              },
-              {
-                "vec": [
-                  {
-                    "symbol": "Wasm"
-                  },
-                  {
-                    "bytes": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6"
-                  }
-                ]
-              }
-            ],
-            "data": {
-              "vec": []
-            }
-          }
-        }
-      },
-      "failed_call": false
-    },
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "upgraded"
-              }
-            ],
-            "data": {
-              "map": [
-                {
-                  "key": {
-                    "symbol": "new_wasm_hash"
-                  },
-                  "val": {
-                    "bytes": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      },
-      "failed_call": false
-    }
-  ]
+  "events": []
 }
