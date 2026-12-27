@@ -191,3 +191,10 @@ pub struct VerifierRemoved {
     #[topic]
     pub verifier: Address,
 }
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderTagsUpdated {
+    #[topic]
+    pub provider: Address,
+    pub tags: soroban_sdk::Vec<String>,
+}

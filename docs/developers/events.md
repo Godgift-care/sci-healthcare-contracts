@@ -210,7 +210,8 @@ Notes:
 | `minter_changed` | — | `minter: Address` | `accept_minter` |
 | `admin_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` |
 | `admin_changed` | — | `new_admin: Address` | `accept_admin` |
-| `receipt_minted` | `beneficiary_ref: BytesN<32>`, `provider: Address` | `voucher_id: u64`, `service_code: u32`, `amount: i128`, `settled_at: u64` | `mint` (called by the voucher contract on settlement) |
+| `receipt_minted` | `beneficiary_ref: BytesN<32>`, `provider: Address` | `voucher_id: u64`, `service_code: u32`, `amount: i128`, `settled_at: u64` | `mint` (called by the voucher contract on settlement), `issue_receipts_batch` |
+| `batch_receipts_issued` | `provider: Address` | `service_code: u32`, `count: u32`, `total_amount: i128` | `issue_receipts_batch` |
 
 `receipt_minted` is emitted by the receipt book, not the voucher, so filter on
 the receipt contract address. `minter_changed` is the authoritative signal that
