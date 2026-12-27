@@ -157,6 +157,80 @@ pub struct VoucherAttested {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherDisputed {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub reason_code: u32,
+    /// Appended, after the original fields; see `VoucherClaimed`.
+    pub service_code: u32,
+    pub amount: i128,
+}
+
+/// The admin changed the bond a funder posts to dispute. `bps` is 0 when
+/// disputing is free.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondChanged {
+    #[topic]
+    pub admin: Address,
+    pub bps: u32,
+}
+
+/// The admin changed the band `set_fee_bps` must keep `fee_bps` inside.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeBoundsChanged {
+    #[topic]
+    pub admin: Address,
+    pub min_fee_bps: u32,
+    pub max_fee_bps: u32,
+}
+
+/// The admin changed the protocol fee, in basis points.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeBpsChanged {
+    #[topic]
+    pub admin: Address,
+    pub fee_bps: u32,
+}
+
+/// A funder posted a bond with their dispute.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondPosted {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub amount: i128,
+}
+
+/// A dispute ended and its bond was paid out: `returned` to the funder and
+/// `forfeited` to the clinic. The two sum to the bond posted.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeBondReleased {
+    #[topic]
+    pub funder: Address,
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub returned: i128,
+    pub forfeited: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeResponded {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub response_code: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoucherSettled {
     #[topic]
     pub provider: Address,

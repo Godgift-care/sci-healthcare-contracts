@@ -819,10 +819,43 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
         .set(&DataKey::PresenceThreshold, &threshold);
 }
 
-/// Active (claimed, attested or disputed) vouchers for one provider and
-/// service; 0 when none.
-pub(crate) fn read_active_service_vouchers(env: &Env, provider: &Address, code: u32) -> u32 {
-    let key = DataKey::ActiveServiceVouchers(provider.clone(), code);
+/// The band `fee_bps` must lie in; `(0, MAX_FEE_BPS)` when never narrowed.
+pub(crate) fn read_fee_bounds(env: &Env) -> (u32, u32) {
+    env.storage()
+        .instance()
+        .get(&DataKey::FeeBounds)
+        .unwrap_or((0, crate::MAX_FEE_BPS))
+}
+
+pub(crate) fn write_fee_bounds(env: &Env, bounds: (u32, u32)) {
+    env.storage().instance().set(&DataKey::FeeBounds, &bounds);
+}
+
+/// The intervals before expiry at which `check_voucher_expiry` warns. Absent
+/// means the default seven-day and one-day intervals.
+pub(crate) fn read_expiry_warning_intervals(env: &Env) -> Vec<u64> {
+    match env
+        .storage()
+        .instance()
+        .get(&DataKey::ExpiryWarningIntervals)
+    {
+        Some(intervals) => intervals,
+        None => {
+            let (week, day) = crate::DEFAULT_EXPIRY_WARNING_INTERVALS;
+            Vec::from_array(env, [week, day])
+        }
+    }
+}
+
+pub(crate) fn write_expiry_warning_intervals(env: &Env, intervals: &Vec<u64>) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ExpiryWarningIntervals, intervals);
+}
+
+/// Intervals already warned for a voucher.
+pub(crate) fn read_expiry_warned(env: &Env, id: u64) -> Vec<u64> {
+    let key = DataKey::ExpiryWarned(id);
     match env.storage().persistent().get(&key) {
         Some(count) => {
             common::extend_persistent(env, &key);
