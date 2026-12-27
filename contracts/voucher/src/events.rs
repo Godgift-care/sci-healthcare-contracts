@@ -375,3 +375,23 @@ pub struct VoucherExtended {
     pub old_expires_at: u64,
     pub new_expires_at: u64,
 }
+
+/// A funded voucher moved to another beneficiary reference.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherTransferred {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub old_ref: BytesN<32>,
+    pub new_ref: BytesN<32>,
+}
+
+/// The admin turned beneficiary transfers on or off.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransferGateChanged {
+    #[topic]
+    pub admin: Address,
+    pub enabled: bool,
+}

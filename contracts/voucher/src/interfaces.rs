@@ -19,14 +19,7 @@ pub trait RegistryInterface {
     fn get_service_capacity(env: Env, provider_addr: Address, code: u32) -> u32;
     fn record_attestation(env: Env, voucher: Address, attester: Address, voucher_id: u64);
     fn record_dispute_upheld(env: Env, voucher: Address, attester: Address, voucher_id: u64);
-    fn record_rating(
-        env: Env,
-        voucher: Address,
-        attester: Address,
-        provider_addr: Address,
-        voucher_id: u64,
-        rating: u32,
-    );
+    fn is_operator(env: Env, provider_addr: Address, operator: Address) -> bool;
 }
 
 /// The slice of `sci-receipt` this contract depends on.

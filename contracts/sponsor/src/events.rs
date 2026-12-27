@@ -7,8 +7,6 @@ pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
 use soroban_sdk::{contractevent, Address, Vec};
 
-use crate::types::RegionTarget;
-
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Initialized {
@@ -165,6 +163,15 @@ pub struct MatchRefunded {
     pub matched_voucher_id: u64,
     /// What came back to the sponsor's budget.
     pub amount: i128,
+}
+
+/// A sponsor restricted or widened the service categories it matches.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CategoriesSet {
+    #[topic]
+    pub sponsor: Address,
+    pub categories: Vec<u32>,
 }
 
 #[contractevent]

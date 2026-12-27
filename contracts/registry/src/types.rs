@@ -173,6 +173,8 @@ pub enum DataKey {
     RegistrationDeposit(Address),
     /// Whether an address holds verifier rights.
     Verifier(Address),
+    /// Address a provider has delegated to act on its behalf.
+    Operator(Address),
     /// Contract code / schema version for migrations.
     StorageVersion,
     /// Admin-configured window before `verification_expires_at` in which
@@ -292,10 +294,8 @@ pub enum RegistryError {
     TokenAmountMismatch = 19,
     /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
-    /// A region code is not an ISO 3166-2 subdivision code: one to six ASCII
-    /// uppercase letters, digits or a hyphen, and not starting or ending with
-    /// a hyphen.
-    InvalidRegion = 21,
+    /// The delegated operator address must differ from the provider.
+    InvalidOperator = 21,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,

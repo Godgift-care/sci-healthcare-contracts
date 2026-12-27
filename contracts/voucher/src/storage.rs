@@ -871,6 +871,66 @@ pub(crate) fn write_active_service_vouchers(env: &Env, provider: &Address, code:
     common::extend_persistent(env, &key);
 }
 
+/// Decodes a legacy positional voucher entry, if it is one, into the current
+/// storage layout.
+fn legacy_voucher(raw: &Val, env: &Env, id: u64) -> Option<StoredVoucher> {
+    let fields = Vec::<Val>::try_from_val(env, raw).ok()?;
+    let voucher = match fields.len() as usize {
+        12 => StoredVoucherV1::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        13 => StoredVoucherV2::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        14 => StoredVoucherV3::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        15 => StoredVoucherV4::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        16 => StoredVoucherV5::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        _ => return None,
+    };
+    Some(StoredVoucher::from_voucher(&voucher))
+}
+
+/// Rewrites every legacy positional voucher entry as the current layout.
+///
+/// Voucher ids are sequential from `1`, so the instance counter bounds the
+/// scan. Current 18-value entries and unexpected layouts are left untouched,
+/// which makes the migration safe to run more than once. `updated_ledger` is
+/// preserved as stored rather than stamped with the migration ledger.
+pub(crate) fn migrate_legacy_vouchers(env: &Env) {
+    let next_id = peek_next_id(env);
+    for id in 1..next_id {
+        let key = DataKey::Voucher(id);
+        let Some(raw) = env.storage().persistent().get::<_, Val>(&key) else {
+            continue;
+        };
+        if let Some(stored) = legacy_voucher(&raw, env, id) {
+            env.storage().persistent().set(&key, &stored);
+            common::extend_persistent(env, &key);
+        }
+    }
+}
+
+/// Whether beneficiary transfers are enabled; disabled by default.
+pub(crate) fn read_transfer_enabled(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::TransferEnabled)
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_transfer_enabled(env: &Env, enabled: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::TransferEnabled, &enabled);
+    extend_instance(env);
+}
+
 #[cfg(test)]
 mod storage_coverage {
     use super::*;

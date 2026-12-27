@@ -353,6 +353,28 @@ pub(crate) fn decrement_status_count(env: &Env, status: ProviderStatus) {
     write_status_count(env, status, &(count.saturating_sub(1)));
 }
 
+/// The address `provider` delegated to act on its behalf, if any.
+pub(crate) fn read_operator(env: &Env, provider: &Address) -> Option<Address> {
+    let key = DataKey::Operator(provider.clone());
+    let operator: Option<Address> = env.storage().persistent().get(&key);
+    if operator.is_some() {
+        common::extend_persistent(env, &key);
+    }
+    operator
+}
+
+pub(crate) fn write_operator(env: &Env, provider: &Address, operator: &Address) {
+    let key = DataKey::Operator(provider.clone());
+    env.storage().persistent().set(&key, operator);
+    common::extend_persistent(env, &key);
+}
+
+pub(crate) fn remove_operator(env: &Env, provider: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Operator(provider.clone()));
+}
+
 /// Total number of registered providers.
 pub(crate) fn read_provider_count(env: &Env) -> u32 {
     match env

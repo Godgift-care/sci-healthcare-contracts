@@ -13,13 +13,8 @@ pub trait RegistryInterface {
     /// code. Empty when the clinic is not registered.
     fn get_provider_country(env: Env, provider_addr: Address) -> String;
 
-    /// The ISO 3166-2 subdivision a clinic declared, without the country
-    /// prefix. Empty when it has not declared one.
-    ///
-    /// A registry deployed before regions existed does not have this
-    /// function; the desk treats that refusal as "no region", which makes the
-    /// clinic ineligible for a region-specific target rather than eligible.
-    fn get_provider_region(env: Env, provider_addr: Address) -> String;
+    /// Whether a service category exists and is active in the catalogue.
+    fn is_category_active(env: Env, code: u32) -> bool;
 }
 
 /// The slice of `sci-voucher` this contract depends on.

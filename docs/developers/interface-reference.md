@@ -15,7 +15,7 @@ Reference version: `0.2.0`.
 
 ## registry
 
-56 functions, 1 error enum, 24 events, 18 custom types.
+62 functions, 1 error enum, 26 events, 18 custom types.
 
 ### Functions
 
@@ -91,6 +91,18 @@ Reference version: `0.2.0`.
 | --- | --- | --- |
 | `provider_addr` | `Address` | — |
 
+#### `delegate_operator`
+
+`delegate_operator(provider: Address, operator: Address) -> Result<(), RegistryError>`
+
+> Delegates a secondary address that may claim and attest vouchers on
+> this provider's behalf. Callable by the provider owner only.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider` | `Address` | — |
+| `operator` | `Address` | — |
+
 #### `deprecate_category`
 
 `deprecate_category(admin: Address, code: u32) -> Result<(), RegistryError>`
@@ -121,9 +133,21 @@ Reference version: `0.2.0`.
 
 `get_category(code: u32) -> Option<{"value_type":{"udt":{"name":"Category"}}}>`
 
+> The metadata for a service category, if it was added.
+
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `code` | `u32` | — |
+
+#### `get_operator`
+
+`get_operator(provider: Address) -> Option<{"value_type":"address"}>`
+
+> The operator a provider delegated, if any.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider` | `Address` | — |
 
 #### `get_pending_admin`
 
@@ -266,9 +290,22 @@ Reference version: `0.2.0`.
 
 `is_category_active(code: u32) -> bool`
 
+> Whether the category exists and is active.
+
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `code` | `u32` | — |
+
+#### `is_operator`
+
+`is_operator(provider: Address, operator: Address) -> bool`
+
+> Whether `operator` is the address `provider` delegated.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider` | `Address` | — |
+| `operator` | `Address` | — |
 
 #### `is_service_available`
 
@@ -510,6 +547,17 @@ Reference version: `0.2.0`.
 | `owner` | `Address` | — |
 | `reason_code` | `u32` | — |
 
+#### `revoke_operator`
+
+`revoke_operator(provider: Address) -> Result<(), RegistryError>`
+
+> Revokes the provider's delegated operator. Callable by the provider
+> owner only.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider` | `Address` | — |
+
 #### `schedule_service_price`
 
 `schedule_service_price(provider_addr: Address, code: u32, price: i128, effective_at: u64, confirm_large_change: bool) -> Result<(), RegistryError>`
@@ -577,29 +625,16 @@ Reference version: `0.2.0`.
 | `admin` | `Address` | — |
 | `window` | `u64` | — |
 
-#### `set_provider_region`
+#### `set_operator`
 
-`set_provider_region(provider_addr: Address, region: String) -> Result<(), RegistryError>`
+`set_operator(provider: Address, operator: Address) -> Result<(), RegistryError>`
 
-> Declares the subdivision a provider operates in, inside its country.
->
-> `region` is the ISO 3166-2 subdivision code *without* the country
-> prefix: `"LA"` for Lagos in Nigeria (`NG-LA`), `"NAIROBI"` for the
-> Kenyan county of Nairobi. One to six ASCII uppercase letters, digits or
-> hyphens, not starting or ending with a hyphen. The country itself stays
-> on `Provider.country`, so a region can never contradict it.
->
-> Callable by the provider's own address, which is the anchor
-> `register_provider` records. The region is optional: a provider that
-> never sets one stays matchable by country, and a sponsor that targets
-> regions treats it as ineligible rather than guessing (see
-> `docs/developers/contracts.md`). Stored under its own key, so
-> providers registered before regions existed keep working.
+> Alias for `delegate_operator`, matching the delegation terminology.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `provider_addr` | `Address` | — |
-| `region` | `String` | — |
+| `provider` | `Address` | — |
+| `operator` | `Address` | — |
 
 #### `set_provider_status`
 
@@ -896,6 +931,31 @@ Topics: `initialized`
 | --- | --- | --- | --- |
 | `admin` | data | `Address` | — |
 
+#### `operator_delegated`
+
+Struct `OperatorDelegated`; data format `map`.
+
+> A provider delegated an operator.
+
+Topics: `operator_delegated`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `operator` | data | `Address` | — |
+
+#### `operator_revoked`
+
+Struct `OperatorRevoked`; data format `map`.
+
+> A provider revoked its delegated operator.
+
+Topics: `operator_revoked`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+
 #### `provider_category_changed`
 
 Struct `ProviderCategoryChanged`; data format `map`.
@@ -1138,7 +1198,7 @@ Topics: `voucher_contract_set`
 | 18 | `TokenTransferFailed` | — |
 | 19 | `TokenAmountMismatch` | — |
 | 20 | `ValueTooLong` | A provider name or service label exceeds its maximum length. |
-| 21 | `InvalidRegion` | A region code is not an ISO 3166-2 subdivision code: one to six ASCII uppercase letters, digits or a hyphen, and not starting or ending with a hyphen. |
+| 21 | `InvalidOperator` | The delegated operator address must differ from the provider. |
 | 90 | `UnknownCategory` | — |
 | 91 | `CategoryDeprecated` | — |
 | 92 | `CategoryExists` | — |
@@ -1400,6 +1460,7 @@ Union.
 | `RegistrationDepositConfig` | `()` | Admin-configured registration deposit terms. |
 | `RegistrationDeposit` | `(Address)` | Deposit held for a pending provider, with the original terms. |
 | `Verifier` | `(Address)` | Whether an address holds verifier rights. |
+| `Operator` | `(Address)` | Address a provider has delegated to act on its behalf. |
 | `StorageVersion` | `()` | Contract code / schema version for migrations. |
 | `ExpiryWarningWindow` | `()` | Admin-configured window before `verification_expires_at` in which `check_verification_expiry` warns. Absent means `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`. |
 | `VoucherContract` | `()` | The voucher contract allowed to record attester outcomes. |
@@ -1438,7 +1499,7 @@ Union.
 
 ## voucher
 
-59 functions, 1 error enum, 30 events, 22 custom types.
+62 functions, 1 error enum, 32 events, 22 custom types.
 
 ### Functions
 
@@ -1816,12 +1877,11 @@ Union.
 
 > Storage layout version, or 0 if not yet set.
 
-#### `get_upgrade_authority`
+#### `get_transfer_enabled`
 
-`get_upgrade_authority() -> Option<{"value_type":"address"}>`
+`get_transfer_enabled() -> bool`
 
-> The address currently allowed to call `upgrade`, or `None` before
-> `initialize` has run.
+> Whether beneficiary transfers are enabled; disabled until admin opts in.
 
 #### `get_voucher`
 
@@ -2314,21 +2374,16 @@ Union.
 | `admin` | `Address` | — |
 | `threshold` | `i128` | — |
 
-#### `set_rounding_policy`
+#### `set_transfer_enabled`
 
-`set_rounding_policy(admin: Address, policy: RoundingPolicy) -> Result<(), VoucherError>`
+`set_transfer_enabled(admin: Address, enabled: bool) -> Result<(), VoucherError>`
 
-> Sets how basis-point arithmetic rounds its remainder. Admin only.
->
-> The protocol fee is `amount * fee_bps / 10_000`; when that does not
-> divide evenly the policy decides who keeps the fraction. `Down`, the
-> default, leaves it with the clinic, which is what the contract did
-> before the policy was configurable.
+> Turns admin opt-in beneficiary transfers on or off. Off by default.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `admin` | `Address` | — |
-| `policy` | `RoundingPolicy` | — |
+| `enabled` | `bool` | — |
 
 #### `settle`
 
@@ -2358,6 +2413,35 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `ids` | `Vec<u64>` | — |
+
+#### `transfer_beneficiary`
+
+`transfer_beneficiary(funder: Address, voucher_id: u64, new_beneficiary_ref: BytesN<32>) -> Result<(), VoucherError>`
+
+> Alias for `transfer_voucher` using the beneficiary terminology.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `new_beneficiary_ref` | `BytesN<32>` | — |
+
+#### `transfer_voucher`
+
+`transfer_voucher(funder: Address, voucher_id: u64, new_beneficiary_ref: BytesN<32>) -> Result<(), VoucherError>`
+
+> Transfers a funded voucher to a different beneficiary reference.
+>
+> Admin opt-in: the desk-level transfer gate is off until the admin
+> calls `set_transfer_enabled`. Only the funder may move the voucher,
+> and only while it is still `Funded` and unexpired. Nothing else about
+> the voucher changes: provider, service, amount and escrow stay put.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `new_beneficiary_ref` | `BytesN<32>` | — |
 
 #### `upgrade`
 
@@ -2681,31 +2765,18 @@ Topics: `presence_threshold_changed`
 | `admin` | topic list | `Address` | — |
 | `threshold` | data | `i128` | — |
 
-#### `upgrade_authority_changed`
+#### `transfer_gate_changed`
 
-Struct `UpgradeAuthorityChanged`; data format `map`.
+Struct `TransferGateChanged`; data format `map`.
 
-> Emitted when the nominee accepts and becomes the upgrade authority.
+> The admin turned beneficiary transfers on or off.
 
-Topics: `upgrade_authority_changed`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `new_upgrade_authority` | data | `Address` | — |
-
-#### `upgrade_authority_proposed`
-
-Struct `UpgradeAuthorityProposed`; data format `map`.
-
-> Emitted when the upgrade authority nominates a successor. The nominee
-> must call `accept_upgrade_authority` to complete the handover.
-
-Topics: `upgrade_authority_proposed`
+Topics: `transfer_gate_changed`
 
 | Field | Location | Type | Description |
 | --- | --- | --- | --- |
-| `upgrade_authority` | topic list | `Address` | — |
-| `pending_upgrade_authority` | data | `Address` | — |
+| `admin` | topic list | `Address` | — |
+| `enabled` | data | `bool` | — |
 
 #### `upgraded`
 
@@ -2904,6 +2975,21 @@ Topics: `voucher_settled`
 | `attester_share` | data | `i128` | Appended: the part of `fee` routed to the attester. The fee account received `fee - attester_share`, so `net + fee == amount`. |
 | `purpose_tag` | data | `Option<{"value_type":"string"}>` | Appended: the same accounting tag the voucher was funded with (`VoucherOptions.purpose_tag`), or `None` when not set. Echoed here too so a settlement can be grouped without looking the voucher up. |
 
+#### `voucher_transferred`
+
+Struct `VoucherTransferred`; data format `map`.
+
+> A funded voucher moved to another beneficiary reference.
+
+Topics: `voucher_transferred`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `funder` | topic list | `Address` | — |
+| `voucher_id` | data | `u64` | — |
+| `old_ref` | data | `BytesN<32>` | — |
+| `new_ref` | data | `BytesN<32>` | — |
+
 ### Errors
 
 #### `VoucherError`
@@ -2962,8 +3048,7 @@ Topics: `voucher_settled`
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS`. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
-| 56 | `EmptyBatch` | `resolve_stale_disputes` was called with an empty list of ids. |
-| 57 | `BatchTooLarge` | `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`. |
+| 56 | `TransfersDisabled` | Beneficiary transfers are disabled; the admin has not opted in. |
 
 ### Types
 
@@ -3402,6 +3487,7 @@ Union.
 | `DisputeBond` | `(u64)` | Bond held for a voucher's open dispute. Absent when none was posted. |
 | `ExpiryWarningIntervals` | `()` | Seconds before a voucher expires at which `check_voucher_expiry` warns. Absent means the default intervals. |
 | `ExpiryWarned` | `(u64)` | Intervals already warned for a voucher. Written only after a warning fires, so an un-warned voucher pays for no extra entry. |
+| `TransferEnabled` | `()` | Whether funded vouchers may be transferred to another beneficiary. Unset means disabled (admin opt-in). |
 
 #### `Executable`
 
@@ -4255,7 +4341,7 @@ Union.
 
 ## sponsor
 
-32 functions, 2 error enums, 15 events, 23 custom types.
+22 functions, 2 error enums, 10 events, 17 custom types.
 
 ### Functions
 
@@ -4418,20 +4504,11 @@ Union.
 
 `get_config() -> Result<Config, SponsorError>`
 
-#### `get_epoch_config`
+#### `get_eligible_categories`
 
-`get_epoch_config() -> Result<EpochConfig, SponsorError>`
+`get_eligible_categories(sponsor: Address) -> Result<Vec<u32>, SponsorError>`
 
-> The epoch length and start the desk uses.
-
-#### `get_geo_rules`
-
-`get_geo_rules(sponsor: Address) -> Result<Option<{"value_type":{"udt":{"name":"GeoRules"}}}>, SponsorError>`
-
-> The geographic targets a sponsor set, if any.
->
-> `None` means the sponsor never set any, so matching is by country only.
-> An empty list means the restriction was deliberately cleared.
+> The service categories this sponsor restricts matches to.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4479,6 +4556,17 @@ Union.
 >
 > A sponsor that has never used the desk reads as an empty account
 > rather than an error: it simply has no budget and no rules yet.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
+#### `get_sponsor_dashboard`
+
+`get_sponsor_dashboard(sponsor: Address) -> Result<SponsorDashboard, SponsorError>`
+
+> One read for a sponsor dashboard: matched total, remaining budget,
+> beneficiaries reached and the active rules.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4632,53 +4720,21 @@ Union.
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
 
-#### `reserved_budget`
+#### `set_eligible_categories`
 
-`reserved_budget(sponsor: Address) -> Result<i128, SponsorError>`
+`set_eligible_categories(sponsor: Address, categories: Vec<u32>) -> Result<(), SponsorError>`
 
-> Money set aside for a sponsor's commitments: not matchable and not
-> withdrawable until the epoch that releases it.
+> Restricts this sponsor's matches to specific service categories.
+>
+> The codes refer to the registry's admin-managed category catalogue
+> (for example a maternal-care or vaccination category). An empty list
+> removes the restriction and lets any category qualify. The sponsor
+> signs for its own rules.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
-
-#### `set_epoch_config`
-
-`set_epoch_config(admin: Address, epoch_secs: u64, epoch_start: u64) -> Result<(), SponsorError>`
-
-> Sets the length of one sponsorship epoch and when the first began.
->
-> One definition, used by recurring commitments and by the leaderboard.
-> Changing it does not move money: a commitment records the epoch index
-> it starts at, and `process_commitment` keeps releasing the epochs it
-> has left. Admin only.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `admin` | `Address` | — |
-| `epoch_secs` | `u64` | — |
-| `epoch_start` | `u64` | — |
-
-#### `set_geo_rules`
-
-`set_geo_rules(sponsor: Address, rules: GeoRules) -> Result<(), SponsorError>`
-
-> Sets the places a sponsor will match care in, down to a subdivision.
->
-> Stored apart from `Rules`, so a sponsor whose rules were written before
-> region targeting existed keeps working: no `GeoRules` means "match by
-> country, as before". An empty list clears the geographic restriction.
->
-> Each target is an ISO 3166-1 country code and either an ISO 3166-2
-> subdivision code (`"LA"` for `NG-LA`) or an empty string for the whole
-> country. A clinic qualifies when any target matches; a clinic that has
-> not declared a region never matches a region-specific target.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `sponsor` | `Address` | — |
-| `rules` | `GeoRules` | — |
+| `categories` | `Vec<u32>` | — |
 
 #### `set_paused`
 
@@ -4706,6 +4762,16 @@ Union.
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
 | `rules` | `Rules` | — |
+
+#### `sponsor_dashboard`
+
+`sponsor_dashboard(sponsor: Address) -> Result<SponsorDashboard, SponsorError>`
+
+> Alias for `get_sponsor_dashboard`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
 
 #### `version`
 
@@ -4795,83 +4861,18 @@ Topics: `budget_withdrawn`
 | `amount` | data | `i128` | What was withdrawn. |
 | `available` | data | `i128` | The sponsor's unused budget after the withdrawal. |
 
-#### `commitment_cancelled`
+#### `categories_set`
 
-Struct `CommitmentCancelled`; data format `map`.
+Struct `CategoriesSet`; data format `map`.
 
-Topics: `commitment_cancelled`
+> A sponsor restricted or widened the service categories it matches.
 
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `sponsor` | topic list | `Address` | — |
-| `commitment_id` | topic list | `u64` | — |
-| `released` | data | `i128` | What came back to the sponsor's available budget. |
-
-#### `commitment_completed`
-
-Struct `CommitmentCompleted`; data format `map`.
-
-Topics: `commitment_completed`
+Topics: `categories_set`
 
 | Field | Location | Type | Description |
 | --- | --- | --- | --- |
 | `sponsor` | topic list | `Address` | — |
-| `commitment_id` | topic list | `u64` | — |
-| `epochs` | data | `u32` | How many epochs were released in total. |
-
-#### `commitment_created`
-
-Struct `CommitmentCreated`; data format `map`.
-
-Topics: `commitment_created`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `sponsor` | topic list | `Address` | — |
-| `commitment_id` | topic list | `u64` | — |
-| `amount_per_epoch` | data | `i128` | What each epoch releases into the matching budget. |
-| `epochs` | data | `u32` | How many epochs the commitment covers. |
-| `reserved` | data | `i128` | Everything reserved up front, in the same base units. |
-| `start_at` | data | `u64` | — |
-| `end_at` | data | `u64` | — |
-
-#### `commitment_epoch_released`
-
-Struct `CommitmentEpochReleased`; data format `map`.
-
-Topics: `commitment_epoch_released`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `sponsor` | topic list | `Address` | — |
-| `commitment_id` | topic list | `u64` | — |
-| `epoch` | data | `u32` | The epoch whose share was released. |
-| `amount` | data | `i128` | What was released into the matching budget. |
-| `reserved` | data | `i128` | What is still reserved for later epochs. |
-
-#### `epoch_config_set`
-
-Struct `EpochConfigSet`; data format `map`.
-
-Topics: `epoch_config_set`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `admin` | topic list | `Address` | — |
-| `epoch_secs` | data | `u64` | Length of one epoch, in seconds. |
-| `epoch_start` | data | `u64` | Ledger time epoch 0 began at. |
-
-#### `geo_rules_set`
-
-Struct `GeoRulesSet`; data format `map`.
-
-Topics: `geo_rules_set`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `sponsor` | topic list | `Address` | — |
-| `targets` | data | `u32` | How many `(country, region)` targets the sponsor now has. |
-| `eligible_regions` | data | `Vec<RegionTarget>` | The targets themselves, so an indexer can answer "who targets Lagos?" without reading storage. |
+| `categories` | data | `Vec<u32>` | — |
 
 #### `initialized`
 
@@ -5240,18 +5241,19 @@ Struct.
 | `sponsor` | `Address` | The sponsor this account belongs to. |
 | `withdrawn` | `i128` | Everything the sponsor has ever withdrawn. |
 
-#### `SponsorRank`
+#### `SponsorDashboard`
 
 Struct.
 
-> One row of the leaderboard.
+> The sponsor dashboard view: budget, reach and active rules in one read.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `beneficiaries` | `u32` | — |
-| `matched` | `i128` | — |
-| `rank` | `u32` | Position, starting at 1. |
-| `sponsor` | `Address` | — |
+| `active_rules` | `Rules` | The rules the sponsor set; an empty ratio means none are set yet. |
+| `beneficiaries_reached` | `u32` | Number of distinct beneficiary references this sponsor has reached. |
+| `eligible_categories` | `Vec<u32>` | Service category restrictions, empty when any category qualifies. |
+| `remaining_budget` | `i128` | Budget the sponsor can still match with or withdraw. |
+| `total_matched` | `i128` | Cumulative amount this sponsor has committed to matches. |
 
 #### `SubContractInvocation`
 
@@ -5320,18 +5322,9 @@ Union.
 | `Match` | `(u64)` | The match a voucher received, keyed by the original voucher id. |
 | `OriginalOf` | `(u64)` | The original voucher id a matching voucher belongs to, keyed by the matching voucher id. |
 | `Totals` | `()` | Totals across every sponsor. |
-| `GeoRules` | `(Address)` | A sponsor's geographic targeting. Absent means country-only matching. |
-| `EpochConfig` | `()` | The shared epoch length and start. Absent means the defaults. |
-| `CommitmentCount` | `()` | Number of commitments created: the next id. |
-| `Commitment` | `(u64)` | One commitment. |
-| `SponsorCommitments` | `(Address)` | A sponsor's commitment ids, in creation order. |
-| `Reserved` | `(Address)` | Money reserved for a sponsor's commitments. |
-| `ReservedTotal` | `()` | Money reserved for every sponsor's commitments. |
-| `CommitmentLedgerCount` | `(Address)` | Number of commitment ledger entries a sponsor has. |
-| `CommitmentLedger` | `(Address, u32)` | One ledger entry, keyed by sponsor and index. |
-| `EpochStats` | `(u32, Address)` | One sponsor's stats for one epoch. |
-| `EpochBeneficiary` | `(u32, Address, BytesN<32>)` | Whether a beneficiary has been counted for a sponsor in an epoch. |
-| `EpochRanking` | `(u32)` | Sponsors ranked for one epoch, best first. |
+| `TotalMatched` | `(Address)` | Cumulative amount a sponsor has committed to matches. |
+| `Beneficiaries` | `(Address)` | Unique beneficiary references a sponsor has matched. |
+| `EligibleCategories` | `(Address)` | Service category codes a sponsor restricts matches to. |
 
 #### `Executable`
 

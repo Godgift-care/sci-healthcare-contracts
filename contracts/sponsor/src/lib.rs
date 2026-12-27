@@ -52,15 +52,12 @@ use soroban_sdk::{
 };
 
 pub use events::{
-    AdminChanged, AdminProposed, BudgetDeposited, BudgetWithdrawn, CommitmentCancelled,
-    CommitmentCompleted, CommitmentCreated, CommitmentEpochReleased, EpochConfigSet, GeoRulesSet,
-    Initialized, MatchCreated, MatchRefunded, MatchSettled, RulesSet,
+    AdminChanged, AdminProposed, BudgetDeposited, BudgetWithdrawn, CategoriesSet, Initialized,
+    MatchCreated, MatchRefunded, MatchSettled, RulesSet,
 };
 pub use types::{
-    Commitment, CommitmentEntry, Config, DataKey, EpochConfig, EpochStats, GeoRules, MatchRecord,
-    OpenMatch, RegionTarget, Rules, SponsorAccount, SponsorError, SponsorRank, Totals,
-    COMMITMENT_ENTRY_CANCELLED, COMMITMENT_ENTRY_COMPLETED, COMMITMENT_ENTRY_CREATED,
-    COMMITMENT_ENTRY_EPOCH,
+    Config, DataKey, MatchRecord, OpenMatch, Rules, SponsorAccount, SponsorDashboard, SponsorError,
+    Totals,
 };
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
@@ -262,6 +259,28 @@ impl SponsorDesk {
         Ok(())
     }
 
+    /// Restricts this sponsor's matches to specific service categories.
+    ///
+    /// The codes refer to the registry's admin-managed category catalogue
+    /// (for example a maternal-care or vaccination category). An empty list
+    /// removes the restriction and lets any category qualify. The sponsor
+    /// signs for its own rules.
+    pub fn set_eligible_categories(
+        env: Env,
+        sponsor: Address,
+        categories: Vec<u32>,
+    ) -> Result<(), SponsorError> {
+        Self::read_config(&env)?;
+        sponsor.require_auth();
+        storage::write_eligible_categories(&env, &sponsor, &categories);
+        CategoriesSet {
+            sponsor,
+            categories,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Matches a voucher: the sponsor's budget pays for a second voucher
     /// for the same care.
     ///
@@ -379,6 +398,17 @@ impl SponsorDesk {
         {
             return Err(SponsorError::ServiceNotEligible);
         }
+        // Category restrictions use the registry's service-category metadata:
+        // the code must be in the sponsor's list and active in the registry.
+        let eligible_categories = storage::read_eligible_categories(&env, &sponsor);
+        if !eligible_categories.is_empty() {
+            if !eligible_categories.contains(service_code) {
+                return Err(SponsorError::ServiceNotEligible);
+            }
+            if !RegistryClient::new(&env, &config.registry).is_category_active(&service_code) {
+                return Err(SponsorError::ServiceNotEligible);
+            }
+        }
 
         let match_amount = Self::match_amount(amount, &rules)?;
         if match_amount <= 0 {
@@ -462,10 +492,17 @@ impl SponsorDesk {
         write_account(&env, &account);
         write_totals(&env, &totals);
 
-        // The leaderboard counts this match in the epoch it happened in. The
-        // beneficiary is the matched voucher's own reference, which the desk
-        // never interprets: counting sightings is all it needs.
-        Self::record_epoch_match(&env, &sponsor, &beneficiary_ref, match_amount, now)?;
+        // Dashboard counters: cumulative matched amount and unique
+        // beneficiaries reached by this sponsor.
+        let total_matched = storage::read_total_matched(&env, &sponsor)
+            .checked_add(match_amount)
+            .ok_or(SponsorError::MathOverflow)?;
+        storage::write_total_matched(&env, &sponsor, total_matched);
+        let mut beneficiaries = storage::read_beneficiaries(&env, &sponsor);
+        if !beneficiaries.contains(beneficiary_ref.clone()) {
+            beneficiaries.push_back(beneficiary_ref.clone());
+            storage::write_beneficiaries(&env, &sponsor, &beneficiaries);
+        }
 
         MatchCreated {
             sponsor,
@@ -1039,119 +1076,34 @@ impl SponsorDesk {
         Ok(Some(rules))
     }
 
-    /// The geographic targets a sponsor set, if any.
-    ///
-    /// `None` means the sponsor never set any, so matching is by country only.
-    /// An empty list means the restriction was deliberately cleared.
-    pub fn get_geo_rules(env: Env, sponsor: Address) -> Result<Option<GeoRules>, SponsorError> {
-        Self::read_config(&env)?;
-        Ok(read_geo_rules(&env, &sponsor))
-    }
-
-    /// The epoch length and start the desk uses.
-    pub fn get_epoch_config(env: Env) -> Result<EpochConfig, SponsorError> {
-        Self::read_config(&env)?;
-        Ok(read_epoch_config(&env))
-    }
-
-    /// The epoch the current ledger time falls in.
-    ///
-    /// The leaderboard and the recurring commitments both use this index.
-    pub fn current_epoch(env: Env) -> Result<u32, SponsorError> {
-        Self::read_config(&env)?;
-        Ok(read_epoch_config(&env).epoch_of(env.ledger().timestamp()))
-    }
-
-    /// One commitment, if it exists.
-    pub fn get_commitment(
-        env: Env,
-        commitment_id: u64,
-    ) -> Result<Option<Commitment>, SponsorError> {
-        Self::read_config(&env)?;
-        Ok(read_commitment(&env, commitment_id))
-    }
-
-    /// A sponsor's commitment ids, in creation order. Bounded to
-    /// `MAX_COMMITMENTS_PER_SPONSOR`.
-    pub fn commitments_of(env: Env, sponsor: Address) -> Result<Vec<u64>, SponsorError> {
-        Self::read_config(&env)?;
-        Ok(read_sponsor_commitments(&env, &sponsor))
-    }
-
-    /// A sponsor's commitment ledger, oldest first, paged by `start` and
-    /// `limit`.
-    ///
-    /// `limit` is capped at `MAX_LEDGER_PAGE` so one read cannot exceed the
-    /// host's limits. Page by calling again with `start += returned.len()`.
-    pub fn commitment_ledger(
+    /// One read for a sponsor dashboard: matched total, remaining budget,
+    /// beneficiaries reached and the active rules.
+    pub fn get_sponsor_dashboard(
         env: Env,
         sponsor: Address,
-        start: u32,
-        limit: u32,
-    ) -> Result<Vec<CommitmentEntry>, SponsorError> {
+    ) -> Result<SponsorDashboard, SponsorError> {
         Self::read_config(&env)?;
-        let mut out = Vec::new(&env);
-        let total = read_ledger_count(&env, &sponsor);
-        let Some((start, end)) = common::page_bounds(start, limit, total, MAX_LEDGER_PAGE) else {
-            return Ok(out);
-        };
-        for index in start..end {
-            if let Some(entry) = read_ledger_entry(&env, &sponsor, index) {
-                out.push_back(entry);
-            }
-        }
-        Ok(out)
+        let account = read_account(&env, &sponsor);
+        let remaining_budget = available_of(&account)?;
+        let beneficiaries = storage::read_beneficiaries(&env, &sponsor);
+        Ok(SponsorDashboard {
+            total_matched: storage::read_total_matched(&env, &sponsor),
+            remaining_budget,
+            beneficiaries_reached: beneficiaries.len(),
+            active_rules: account.rules,
+            eligible_categories: storage::read_eligible_categories(&env, &sponsor),
+        })
     }
 
-    /// Money set aside for a sponsor's commitments: not matchable and not
-    /// withdrawable until the epoch that releases it.
-    pub fn reserved_budget(env: Env, sponsor: Address) -> Result<i128, SponsorError> {
-        Self::read_config(&env)?;
-        Ok(read_reserved(&env, &sponsor))
+    /// Alias for `get_sponsor_dashboard`.
+    pub fn sponsor_dashboard(env: Env, sponsor: Address) -> Result<SponsorDashboard, SponsorError> {
+        Self::get_sponsor_dashboard(env, sponsor)
     }
 
-    /// One sponsor's leaderboard row for one epoch, without ranking it.
-    ///
-    /// A sponsor that matched nothing in the epoch reads as zeros.
-    pub fn epoch_stats(env: Env, epoch: u32, sponsor: Address) -> Result<EpochStats, SponsorError> {
+    /// The service categories this sponsor restricts matches to.
+    pub fn get_eligible_categories(env: Env, sponsor: Address) -> Result<Vec<u32>, SponsorError> {
         Self::read_config(&env)?;
-        Ok(read_epoch_stats(&env, epoch, &sponsor))
-    }
-
-    /// The leaderboard for one epoch, best first.
-    ///
-    /// Ranked by matched amount (descending), then by distinct beneficiaries
-    /// served (descending). Ties keep the order they first entered the epoch's
-    /// ranking, which is their first match of the epoch, so the order is
-    /// deterministic. `limit` is capped at `MAX_LEADERBOARD_PAGE`.
-    ///
-    /// Only sponsors seen in this epoch appear; a finished epoch keeps its
-    /// ranking, so last week's leaderboard stays readable.
-    pub fn leaderboard(
-        env: Env,
-        epoch: u32,
-        start: u32,
-        limit: u32,
-    ) -> Result<Vec<SponsorRank>, SponsorError> {
-        Self::read_config(&env)?;
-        let ranking = read_epoch_ranking(&env, epoch);
-        let mut out = Vec::new(&env);
-        let total = ranking.len();
-        let Some((start, end)) = common::page_bounds(start, limit, total, MAX_LEADERBOARD_PAGE)
-        else {
-            return Ok(out);
-        };
-        for index in start..end {
-            let sponsor = ranking.get_unchecked(index);
-            let stats = read_epoch_stats(&env, epoch, &sponsor);
-            out.push_back(SponsorRank {
-                rank: index.saturating_add(1),
-                sponsor,
-                matched: stats.matched,
-                beneficiaries: stats.beneficiaries,
-            });
-        }
-        Ok(out)
+        Ok(storage::read_eligible_categories(&env, &sponsor))
     }
 
     /// The sponsor's unused budget: what it can still match with, or

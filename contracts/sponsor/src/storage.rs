@@ -1,5 +1,5 @@
 use sci_common as common;
-use soroban_sdk::{Address, BytesN, Env, Vec};
+use soroban_sdk::{Address, BytesN, Env};
 
 use crate::types::{
     Commitment, CommitmentEntry, Config, DataKey, EpochConfig, EpochStats, GeoRules, MatchRecord,
@@ -296,6 +296,71 @@ pub(crate) fn reduce_committed_for_provider(
     }
     account.committed_per_provider = new_vec;
     Ok(())
+}
+
+/// Cumulative amount this sponsor has committed to matches.
+pub(crate) fn read_total_matched(env: &Env, sponsor: &Address) -> i128 {
+    let key = DataKey::TotalMatched(sponsor.clone());
+    let total: Option<i128> = env.storage().persistent().get(&key);
+    if total.is_some() {
+        common::extend_persistent(env, &key);
+    }
+    total.unwrap_or(0)
+}
+
+pub(crate) fn write_total_matched(env: &Env, sponsor: &Address, total: i128) {
+    let key = DataKey::TotalMatched(sponsor.clone());
+    env.storage().persistent().set(&key, &total);
+    common::extend_persistent(env, &key);
+    extend_instance(env);
+}
+
+/// Distinct beneficiary references this sponsor has matched.
+pub(crate) fn read_beneficiaries(env: &Env, sponsor: &Address) -> soroban_sdk::Vec<BytesN<32>> {
+    let key = DataKey::Beneficiaries(sponsor.clone());
+    let refs: Option<soroban_sdk::Vec<BytesN<32>>> = env.storage().persistent().get(&key);
+    match refs {
+        Some(refs) => {
+            common::extend_persistent(env, &key);
+            refs
+        }
+        None => soroban_sdk::Vec::new(env),
+    }
+}
+
+pub(crate) fn write_beneficiaries(
+    env: &Env,
+    sponsor: &Address,
+    beneficiaries: &soroban_sdk::Vec<BytesN<32>>,
+) {
+    let key = DataKey::Beneficiaries(sponsor.clone());
+    env.storage().persistent().set(&key, beneficiaries);
+    common::extend_persistent(env, &key);
+    extend_instance(env);
+}
+
+/// Service category codes a sponsor restricts matches to; empty means any.
+pub(crate) fn read_eligible_categories(env: &Env, sponsor: &Address) -> soroban_sdk::Vec<u32> {
+    let key = DataKey::EligibleCategories(sponsor.clone());
+    let categories: Option<soroban_sdk::Vec<u32>> = env.storage().persistent().get(&key);
+    match categories {
+        Some(categories) => {
+            common::extend_persistent(env, &key);
+            categories
+        }
+        None => soroban_sdk::Vec::new(env),
+    }
+}
+
+pub(crate) fn write_eligible_categories(
+    env: &Env,
+    sponsor: &Address,
+    categories: &soroban_sdk::Vec<u32>,
+) {
+    let key = DataKey::EligibleCategories(sponsor.clone());
+    env.storage().persistent().set(&key, categories);
+    common::extend_persistent(env, &key);
+    extend_instance(env);
 }
 
 /// A sponsor's unused budget: what is still theirs to match with or to

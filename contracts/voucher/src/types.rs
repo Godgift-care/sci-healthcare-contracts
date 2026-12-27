@@ -297,9 +297,9 @@ pub enum DataKey {
     /// Intervals already warned for a voucher. Written only after a warning
     /// fires, so an un-warned voucher pays for no extra entry.
     ExpiryWarned(u64),
-    /// The band `set_fee_bps` must keep the protocol fee inside. Unset means
-    /// `(0, MAX_FEE_BPS)`: the protocol-wide ceiling, never narrowed.
-    FeeBounds,
+    /// Whether funded vouchers may be transferred to another beneficiary.
+    /// Unset means disabled (admin opt-in).
+    TransferEnabled,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -432,9 +432,8 @@ pub enum VoucherError {
     InvalidExpiryWarningInterval = 54,
     /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
     InvalidEscrowCapWarnBps = 55,
-    /// A fee change fell outside the band `set_fee_bounds` allows, or the
-    /// band itself was invalid (`min > max`, or `max > MAX_FEE_BPS`).
-    FeeOutOfBounds = 56,
+    /// Beneficiary transfers are disabled; the admin has not opted in.
+    TransfersDisabled = 56,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

@@ -273,3 +273,20 @@ pub struct OwnerChanged {
     /// The address that now owns the provider.
     pub new_owner: Address,
 }
+
+/// A provider delegated an operator.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperatorDelegated {
+    #[topic]
+    pub provider: Address,
+    pub operator: Address,
+}
+
+/// A provider revoked its delegated operator.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperatorRevoked {
+    #[topic]
+    pub provider: Address,
+}
