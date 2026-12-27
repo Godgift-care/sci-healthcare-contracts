@@ -11,8 +11,10 @@ does not say which contract raised it, so read it together with the contract
 you called (or, for a cross-contract failure, the contract named in the
 diagnostic events).
 
-Codes are stable: a variant is never renumbered, and new errors take the next
-free code. This page is checked against the source by
+Codes are stable: a variant is never renumbered, new errors take the next free
+code, and no two variants within one contract share a code. The pair
+`(contract, code)` is what an indexer maps back to a named failure. This page is
+checked against the source by
 `contracts/common/tests/error_docs.rs`, which fails when a variant of any
 contract's error enum is missing here or listed with the wrong code.
 
@@ -51,10 +53,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
 | 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
-| 94 | `TooManyTags` | `set_provider_tags` received more than `MAX_TAGS_PER_PROVIDER` (5) tags. | Pass at most 5 tags. |
-| 95 | `InvalidTag` | A tag is empty, longer than `MAX_TAG_LEN` (32 bytes), or contains characters outside `[a-zA-Z0-9_-]`. | Pass 1–32 ASCII alphanumeric, `-`, or `_` characters per tag. |
-| 96 | `DuplicateTag` | Two tags in `set_provider_tags` normalized to the same string. | Remove duplicate tags (case-insensitive). |
-| 97 | `TagCapacityReached` | The reverse search index for a tag reached `MAX_PROVIDERS_PER_TAG`. | Choose a different tag or coordinate with maintainers. |
+| 94 | `InvalidRating` | A provider score given to `record_rating` is outside 1 to 5. | Pass a whole number from 1 to 5. |
 
 ## voucher
 
@@ -113,9 +112,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
-| 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
-| 56 | `EmptyBatch` | `resolve_stale_disputes` was called with no voucher ids. | Pass at least one id. |
-| 57 | `BatchTooLarge` | `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`. | Split the list into smaller calls. |
+| 55 | `InvalidRating` | The provider score given to `attest_with_rating` is outside 1 to 5. | Pass a whole number from 1 to 5. |
 
 ## receipt
 

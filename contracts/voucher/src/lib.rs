@@ -985,7 +985,7 @@ impl VoucherContract {
     /// Each attester may attest at most the attestation cap per UTC day
     /// (`AttestationCapReached` beyond it); the counter resets at midnight.
     pub fn attest(env: Env, attester: Address, voucher_id: u64) -> Result<(), VoucherError> {
-        Self::attest_inner(env, attester, voucher_id, types::OUTCOME_UNSPECIFIED)
+        Self::attest_inner(env, attester, voucher_id, types::OUTCOME_UNSPECIFIED, None)
     }
 
     /// Attests like `attest`, additionally recording a bounded clinical
@@ -1002,7 +1002,28 @@ impl VoucherContract {
         if !types::is_valid_outcome_code(outcome_code) {
             return Err(VoucherError::InvalidOutcomeCode);
         }
-        Self::attest_inner(env, attester, voucher_id, outcome_code)
+        Self::attest_inner(env, attester, voucher_id, outcome_code, None)
+    }
+
+    /// Attests like `attest`, additionally submitting a provider quality score
+    /// in `1..=5`. The score is forwarded to the registry, which keeps a
+    /// running total and count per provider for `provider_rating` queries.
+    pub fn attest_with_rating(
+        env: Env,
+        attester: Address,
+        voucher_id: u64,
+        rating: u32,
+    ) -> Result<(), VoucherError> {
+        if !types::is_valid_rating(rating) {
+            return Err(VoucherError::InvalidRating);
+        }
+        Self::attest_inner(
+            env,
+            attester,
+            voucher_id,
+            types::OUTCOME_UNSPECIFIED,
+            Some(rating),
+        )
     }
 
     fn attest_inner(
@@ -1010,6 +1031,7 @@ impl VoucherContract {
         attester: Address,
         voucher_id: u64,
         outcome_code: u32,
+        rating: Option<u32>,
     ) -> Result<(), VoucherError> {
         attester.require_auth();
 
@@ -1061,6 +1083,9 @@ impl VoucherContract {
         }
         .publish(&env);
         Self::record_attestation(&env, &config, &voucher);
+        if let Some(rating) = rating {
+            Self::record_rating(&env, &config, &voucher, rating);
+        }
         Ok(())
     }
 
@@ -2365,6 +2390,20 @@ impl VoucherContract {
                 &env.current_contract_address(),
                 attester,
                 &voucher.id,
+            );
+        }
+    }
+
+    /// Forwards the attester's provider score to the registry, best effort:
+    /// a registry failure must not block attestation or the voucher write.
+    fn record_rating(env: &Env, config: &Config, voucher: &Voucher, rating: u32) {
+        if let Some(attester) = &voucher.attester {
+            let _ = RegistryClient::new(env, &config.registry).try_record_rating(
+                &env.current_contract_address(),
+                attester,
+                &voucher.provider,
+                &voucher.id,
+                &rating,
             );
         }
     }

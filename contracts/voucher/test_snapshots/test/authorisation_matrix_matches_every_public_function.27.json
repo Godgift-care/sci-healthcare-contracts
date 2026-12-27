@@ -993,12 +993,19 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "PresenceThreshold"
+                            "symbol": "PendingMaxAmount"
                           }
                         ]
                       },
                       "val": {
-                        "i128": "30000000"
+                        "vec": [
+                          {
+                            "i128": "60000000"
+                          },
+                          {
+                            "u64": "1700086400"
+                          }
+                        ]
                       }
                     }
                   ]

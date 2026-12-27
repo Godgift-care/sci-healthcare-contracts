@@ -67,6 +67,7 @@ different payloads are distinct XDR vectors too.
 | `ExpiryWarningWindow` | unit | instance |
 | `VoucherContract` | unit | instance |
 | `AttesterStats(Address)` | address | persistent |
+| `ProviderRating(Address)` | address | persistent |
 
 Registry also defines a separate `CategoryKey` enum for the service category
 catalogue: `Gate` and `Item(u32)`. It is a distinct Rust type used in the same

@@ -82,6 +82,26 @@ fn documented(text: &str) -> Vec<(String, u32)> {
 }
 
 #[test]
+fn error_codes_are_unique_within_each_contract() {
+    let mut problems = Vec::new();
+    for (_, name, source) in ENUMS {
+        let mut seen = std::collections::BTreeMap::new();
+        for (variant, code) in variants(source, name) {
+            if let Some(first) = seen.insert(code, variant.clone()) {
+                problems.push(format!(
+                    "{name}::{variant} and {name}::{first} both use code {code}"
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "every contract error enum must map each code to one variant:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
 fn every_error_variant_is_documented() {
     let mut problems = Vec::new();
     for (heading, name, source) in ENUMS {
