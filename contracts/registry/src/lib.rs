@@ -28,10 +28,10 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
-    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
-    VerificationExpiringSoon, VerificationExpirySet, VerifierAdded, VerifierRemoved,
-    VoucherContractSet,
+    ProviderRegistered, ProviderStatusChanged, ProviderTagsUpdated, ProviderUpdated,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
     AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
@@ -54,9 +54,20 @@ pub const MAX_NAME_LEN: u32 = 64;
 
 /// Maximum length of a service label in characters.
 pub const MAX_LABEL_LEN: u32 = 48;
+/// Longest `metadata_uri` a service may carry, in bytes.
+pub const MAX_METADATA_URI_LEN: u32 = 256;
+
+/// Maximum number of specialisation tags a single provider may set.
+pub const MAX_TAGS_PER_PROVIDER: u32 = 5;
+
+/// Maximum byte length of a single specialisation tag.
+pub const MAX_TAG_LEN: u32 = 32;
 
 /// Most providers one `list_providers` call may return.
 pub use storage::MAX_PROVIDERS_PAGE;
+
+/// Maximum number of providers indexed per specialisation tag.
+pub use storage::MAX_PROVIDERS_PER_TAG;
 
 /// A scheduled price at least this many times the current one is treated as
 /// a probable typo and rejected unless the caller passes
@@ -291,6 +302,62 @@ impl Registry {
         ProviderCategoryChanged {
             provider: provider_addr,
             category,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets up to `MAX_TAGS_PER_PROVIDER` (5) searchable specialisation tags
+    /// for an active provider, replacing any previous tag list.
+    ///
+    /// Tags are ASCII-lowercased and restricted to `[a-z0-9_-]` with length
+    /// `1..=MAX_TAG_LEN` (32 bytes). Duplicates (after normalization) are
+    /// rejected with `DuplicateTag`. The reverse search index (`providers_by_tag`)
+    /// is updated atomically: removed tags drop the provider via O(1) swap-and-pop,
+    /// and newly added tags append it up to `MAX_PROVIDERS_PER_TAG`.
+    pub fn set_provider_tags(
+        env: Env,
+        provider_addr: Address,
+        tags: Vec<String>,
+    ) -> Result<(), RegistryError> {
+        provider_addr.require_auth();
+
+        if tags.len() > MAX_TAGS_PER_PROVIDER {
+            return Err(RegistryError::TooManyTags);
+        }
+
+        let provider = read_provider(&env, &provider_addr)?;
+        if provider.status != ProviderStatus::Active {
+            return Err(RegistryError::ProviderNotActive);
+        }
+
+        let mut normalized = Vec::new(&env);
+        for raw in tags.iter() {
+            let tag = Self::normalize_tag(&env, &raw)?;
+            if normalized.contains(&tag) {
+                return Err(RegistryError::DuplicateTag);
+            }
+            normalized.push_back(tag);
+        }
+
+        let old_tags = storage::read_provider_tags(&env, &provider_addr);
+        for old_tag in old_tags.iter() {
+            if !normalized.contains(&old_tag) {
+                storage::remove_provider_from_tag(&env, &old_tag, &provider_addr);
+            }
+        }
+        for new_tag in normalized.iter() {
+            if !old_tags.contains(&new_tag) {
+                storage::add_provider_to_tag(&env, &new_tag, &provider_addr)?;
+            }
+        }
+
+        storage::write_provider_tags(&env, &provider_addr, &normalized);
+        extend_instance(&env);
+
+        ProviderTagsUpdated {
+            provider: provider_addr,
+            tags: normalized,
         }
         .publish(&env);
         Ok(())
@@ -574,6 +641,7 @@ impl Registry {
         code: u32,
         label: String,
         price: i128,
+        metadata_uri: Option<String>,
     ) -> Result<(), RegistryError> {
         provider_addr.require_auth();
 
@@ -585,6 +653,11 @@ impl Registry {
         }
         if label.len() > MAX_LABEL_LEN {
             return Err(RegistryError::ValueTooLong);
+        }
+        if let Some(ref uri) = metadata_uri {
+            if uri.len() > MAX_METADATA_URI_LEN {
+                return Err(RegistryError::MetadataUriTooLong);
+            }
         }
 
         let provider = read_provider(&env, &provider_addr)?;
@@ -603,6 +676,7 @@ impl Registry {
                     label: label.clone(),
                     price,
                     active: true,
+                    metadata_uri: metadata_uri.clone(),
                     ..existing
                 }
             }
@@ -617,6 +691,7 @@ impl Registry {
                     available: true,
                     pending_price: 0,
                     effective_at: 0,
+                    metadata_uri: metadata_uri.clone(),
                 }
             }
         };
@@ -628,6 +703,7 @@ impl Registry {
             code,
             label,
             price,
+            metadata_uri,
         }
         .publish(&env);
         Ok(())
@@ -1146,6 +1222,22 @@ impl Registry {
         list_providers_by_country(&env, &country, start, limit)
     }
 
+    /// Returns the normalized specialisation tags set by `provider_addr`.
+    pub fn get_provider_tags(env: Env, provider_addr: Address) -> Vec<String> {
+        storage::read_provider_tags(&env, &provider_addr)
+    }
+
+    /// Returns `Active` providers matching `tag` (case-insensitive ASCII),
+    /// paged by `start` and `limit` (capped at `MAX_PROVIDERS_PAGE`).
+    ///
+    /// Invalid or unknown tags return an empty list.
+    pub fn providers_by_tag(env: Env, tag: String, start: u32, limit: u32) -> Vec<Provider> {
+        let Ok(norm) = Self::normalize_tag(&env, &tag) else {
+            return Vec::new(&env);
+        };
+        storage::list_providers_by_tag(&env, &norm, start, limit)
+    }
+
     pub fn is_verifier(env: Env, addr: Address) -> bool {
         read_verifier(&env, &addr)
     }
@@ -1194,6 +1286,26 @@ impl Registry {
     }
 
     // ----- internal -----
+    fn normalize_tag(env: &Env, raw: &String) -> Result<String, RegistryError> {
+        const MAX_LEN: usize = MAX_TAG_LEN as usize;
+        let bytes = raw.to_bytes();
+        let len = bytes.len() as usize;
+        if len == 0 || len > MAX_LEN {
+            return Err(RegistryError::InvalidTag);
+        }
+        let mut buf = [0u8; MAX_LEN];
+        for (idx, byte) in bytes.iter().enumerate() {
+            let normalized = match byte {
+                b'A'..=b'Z' => byte.to_ascii_lowercase(),
+                b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => byte,
+                _ => return Err(RegistryError::InvalidTag),
+            };
+            buf[idx] = normalized;
+        }
+        let text = core::str::from_utf8(&buf[..len]).map_err(|_| RegistryError::InvalidTag)?;
+        Ok(String::from_str(env, text))
+    }
+
     fn check_category(env: &Env, code: u32) -> Result<(), RegistryError> {
         let gate: bool = env
             .storage()

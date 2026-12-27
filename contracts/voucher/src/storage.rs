@@ -766,6 +766,20 @@ pub(crate) fn migrate_legacy_vouchers(env: &Env) {
     }
 }
 
+/// The active fee-rounding policy; `Down` when the admin never set one.
+pub(crate) fn read_rounding_policy(env: &Env) -> crate::types::RoundingPolicy {
+    env.storage()
+        .instance()
+        .get(&DataKey::RoundingPolicy)
+        .unwrap_or(crate::types::RoundingPolicy::Down)
+}
+
+pub(crate) fn write_rounding_policy(env: &Env, policy: &crate::types::RoundingPolicy) {
+    env.storage()
+        .instance()
+        .set(&DataKey::RoundingPolicy, policy);
+}
+
 #[cfg(test)]
 mod storage_coverage {
     use super::*;

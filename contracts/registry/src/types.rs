@@ -108,6 +108,9 @@ pub struct ServiceItem {
     pub pending_price: i128,
     /// When `pending_price` takes effect. 0 if nothing is scheduled.
     pub effective_at: u64,
+    /// Optional off-chain metadata URI describing this service, bounded to
+    /// `MAX_METADATA_URI_LEN` bytes. `None` for services without one.
+    pub metadata_uri: Option<String>,
 }
 
 impl ServiceItem {
@@ -167,6 +170,14 @@ pub enum DataKey {
     VoucherContract,
     /// An attester's `AttesterStats`.
     AttesterStats(Address),
+    /// Normalized specialisation tags for a provider (up to `MAX_TAGS_PER_PROVIDER`).
+    ProviderTags(Address),
+    /// Number of providers indexed under a normalized tag.
+    TagCount(String),
+    /// Provider address at `index` in a normalized tag's list (swap-and-pop on removal).
+    TagProviderAt(String, u32),
+    /// Index of a provider inside a normalized tag's list for O(1) removal.
+    TagProviderIndex(String, Address),
 }
 
 /// An attester's track record, counted from voucher outcomes.
@@ -203,7 +214,6 @@ pub struct Category {
     pub label: String,
     pub active: bool,
 }
-
 /// Token and destination used for refundable provider registration deposits.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -249,11 +259,22 @@ pub enum RegistryError {
     TokenAmountMismatch = 19,
     /// A provider name or service label exceeds its maximum length.
     ValueTooLong = 20,
+    /// `upsert_service` was given a `metadata_uri` longer than
+    /// `MAX_METADATA_URI_LEN`.
+    MetadataUriTooLong = 22,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
     /// A verification expiry warning window must be positive.
     InvalidExpiryWarningWindow = 93,
+    /// A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags.
+    TooManyTags = 94,
+    /// A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters.
+    InvalidTag = 95,
+    /// Two tags in the same list normalized to the same value.
+    DuplicateTag = 96,
+    /// The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`.
+    TagCapacityReached = 97,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -361,6 +382,7 @@ mod tests {
             available: true,
             pending_price: 200,
             effective_at: 1000,
+            metadata_uri: None,
         };
         // Before effective_at: no change
         item.apply_due_price(999);

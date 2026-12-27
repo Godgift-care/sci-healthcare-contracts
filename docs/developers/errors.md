@@ -47,10 +47,15 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
 | 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 22 | `MetadataUriTooLong` | `upsert_service` was given a `metadata_uri` longer than `MAX_METADATA_URI_LEN` (256 bytes). | Shorten the URI, or leave it unset. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
 | 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
+| 94 | `TooManyTags` | `set_provider_tags` received more than `MAX_TAGS_PER_PROVIDER` (5) tags. | Pass at most 5 tags. |
+| 95 | `InvalidTag` | A tag is empty, longer than `MAX_TAG_LEN` (32 bytes), or contains characters outside `[a-zA-Z0-9_-]`. | Pass 1–32 ASCII alphanumeric, `-`, or `_` characters per tag. |
+| 96 | `DuplicateTag` | Two tags in `set_provider_tags` normalized to the same string. | Remove duplicate tags (case-insensitive). |
+| 97 | `TagCapacityReached` | The reverse search index for a tag reached `MAX_PROVIDERS_PER_TAG`. | Choose a different tag or coordinate with maintainers. |
 
 ## voucher
 
@@ -110,7 +115,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
-| 56 | `PurposeTagTooLong` | `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`. | Shorten the tag, or leave it unset. |
+| 57 | `InvalidRoundingPolicy` | `set_rounding_policy` was given a value outside `RoundingPolicy`. | Pass `Down`, `Nearest` or `Up`. |
 
 ## receipt
 
@@ -128,7 +133,8 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 8 | `NoPendingMinter` | `accept_minter` was called with no minter nomination waiting. | Have the admin call `propose_minter` first. |
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
-| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
+| 11 | `BatchTooLarge` | A `bump` or `issue_receipts_batch` call exceeded its batch size limit (`MAX_RECEIPTS_PER_BUMP` or `MAX_RECEIPTS_PER_BATCH`). | Split the items into smaller batches. |
+| 12 | `EmptyBatch` | `issue_receipts_batch` was called with an empty item list. | Pass at least one `BatchReceiptItem`. |
 
 ## faucet (testnet only)
 

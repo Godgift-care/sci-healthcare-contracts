@@ -15,7 +15,7 @@ Reference version: `0.2.0`.
 
 ## registry
 
-54 functions, 1 error enum, 23 events, 18 custom types.
+57 functions, 1 error enum, 24 events, 18 custom types.
 
 ### Functions
 
@@ -147,6 +147,16 @@ Reference version: `0.2.0`.
 > The check `sponsor` relies on before matching a voucher for a clinic
 > in one of its countries. Declared over primitives so the two
 > contracts share no types.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+
+#### `get_provider_tags`
+
+`get_provider_tags(provider_addr: Address) -> Vec<String>`
+
+> Returns the normalized specialisation tags set by `provider_addr`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -333,6 +343,21 @@ Reference version: `0.2.0`.
 `provider_counts() -> (u32, u32, u32)`
 
 > Returns provider counts by lifecycle status: `(pending, active, suspended)`.
+
+#### `providers_by_tag`
+
+`providers_by_tag(tag: String, start: u32, limit: u32) -> Vec<Provider>`
+
+> Returns `Active` providers matching `tag` (case-insensitive ASCII),
+> paged by `start` and `limit` (capped at `MAX_PROVIDERS_PAGE`).
+>
+> Invalid or unknown tags return an empty list.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `tag` | `String` | — |
+| `start` | `u32` | — |
+| `limit` | `u32` | — |
 
 #### `providers_in`
 
@@ -563,6 +588,24 @@ Reference version: `0.2.0`.
 | `status` | `ProviderStatus` | — |
 | `reason_code` | `u32` | — |
 
+#### `set_provider_tags`
+
+`set_provider_tags(provider_addr: Address, tags: Vec<String>) -> Result<(), RegistryError>`
+
+> Sets up to `MAX_TAGS_PER_PROVIDER` (5) searchable specialisation tags
+> for an active provider, replacing any previous tag list.
+>
+> Tags are ASCII-lowercased and restricted to `[a-z0-9_-]` with length
+> `1..=MAX_TAG_LEN` (32 bytes). Duplicates (after normalization) are
+> rejected with `DuplicateTag`. The reverse search index (`providers_by_tag`)
+> is updated atomically: removed tags drop the provider via O(1) swap-and-pop,
+> and newly added tags append it up to `MAX_PROVIDERS_PER_TAG`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+| `tags` | `Vec<String>` | — |
+
 #### `set_registration_deposit`
 
 `set_registration_deposit(admin: Address, token: Address, amount: i128, fee_account: Address) -> Result<(), RegistryError>`
@@ -677,7 +720,7 @@ Reference version: `0.2.0`.
 
 #### `upsert_service`
 
-`upsert_service(provider_addr: Address, code: u32, label: String, price: i128) -> Result<(), RegistryError>`
+`upsert_service(provider_addr: Address, code: u32, label: String, price: i128, metadata_uri: Option<{"value_type":"string"}>) -> Result<(), RegistryError>`
 
 > Creates or updates a service the provider bills for.
 >
@@ -696,6 +739,7 @@ Reference version: `0.2.0`.
 | `code` | `u32` | — |
 | `label` | `String` | — |
 | `price` | `i128` | — |
+| `metadata_uri` | `Option<{"value_type":"string"}>` | — |
 
 #### `version`
 
@@ -844,6 +888,17 @@ Topics: `provider_status_changed`
 | `status` | data | `ProviderStatus` | — |
 | `reason_code` | data | `u32` | Why the status changed, as documented in `docs/protocol/trust.md`. |
 
+#### `provider_tags_updated`
+
+Struct `ProviderTagsUpdated`; data format `map`.
+
+Topics: `provider_tags_updated`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `tags` | data | `Vec<String>` | — |
+
 #### `provider_updated`
 
 Struct `ProviderUpdated`; data format `map`.
@@ -904,6 +959,7 @@ Topics: `service_upserted`
 | `code` | topic list | `u32` | — |
 | `label` | data | `String` | — |
 | `price` | data | `i128` | — |
+| `metadata_uri` | data | `Option<{"value_type":"string"}>` | The service's off-chain metadata URI, or `None` when it has none. |
 
 #### `upgraded`
 
@@ -1013,10 +1069,15 @@ Topics: `voucher_contract_set`
 | 18 | `TokenTransferFailed` | — |
 | 19 | `TokenAmountMismatch` | — |
 | 20 | `ValueTooLong` | A provider name or service label exceeds its maximum length. |
+| 22 | `MetadataUriTooLong` | `upsert_service` was given a `metadata_uri` longer than `MAX_METADATA_URI_LEN`. |
 | 90 | `UnknownCategory` | — |
 | 91 | `CategoryDeprecated` | — |
 | 92 | `CategoryExists` | — |
 | 93 | `InvalidExpiryWarningWindow` | A verification expiry warning window must be positive. |
+| 94 | `TooManyTags` | A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags. |
+| 95 | `InvalidTag` | A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters. |
+| 96 | `DuplicateTag` | Two tags in the same list normalized to the same value. |
+| 97 | `TagCapacityReached` | The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`. |
 
 ### Types
 
@@ -1150,6 +1211,7 @@ Struct.
 | `code` | `u32` | — |
 | `effective_at` | `u64` | When `pending_price` takes effect. 0 if nothing is scheduled. |
 | `label` | `String` | — |
+| `metadata_uri` | `Option<{"value_type":"string"}>` | Optional off-chain metadata URI describing this service, bounded to `MAX_METADATA_URI_LEN` bytes. `None` for services without one. |
 | `pending_price` | `i128` | Price scheduled by `schedule_service_price`, or 0 if none. Replaces `price` once the ledger reaches `effective_at`. |
 | `price` | `i128` | Price in the smallest unit of the settlement token. |
 
@@ -1272,6 +1334,10 @@ Union.
 | `ExpiryWarningWindow` | `()` | Admin-configured window before `verification_expires_at` in which `check_verification_expiry` warns. Absent means `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`. |
 | `VoucherContract` | `()` | The voucher contract allowed to record attester outcomes. |
 | `AttesterStats` | `(Address)` | An attester's `AttesterStats`. |
+| `ProviderTags` | `(Address)` | Normalized specialisation tags for a provider (up to `MAX_TAGS_PER_PROVIDER`). |
+| `TagCount` | `(String)` | Number of providers indexed under a normalized tag. |
+| `TagProviderAt` | `(String, u32)` | Provider address at `index` in a normalized tag's list (swap-and-pop on removal). |
+| `TagProviderIndex` | `(String, Address)` | Index of a provider inside a normalized tag's list for O(1) removal. |
 
 #### `Executable`
 
@@ -1305,7 +1371,7 @@ Union.
 
 ## voucher
 
-58 functions, 1 error enum, 30 events, 22 custom types.
+60 functions, 1 error enum, 31 events, 23 custom types.
 
 ### Functions
 
@@ -1647,6 +1713,12 @@ Union.
 
 > Value above which a voucher must carry a presence commitment; `0`
 > means the protocol imposes no requirement.
+
+#### `get_rounding_policy`
+
+`get_rounding_policy() -> RoundingPolicy`
+
+> The active fee-rounding policy. `Down` when the admin never set one.
 
 #### `get_storage_version`
 
@@ -2042,6 +2114,22 @@ Union.
 | `admin` | `Address` | — |
 | `threshold` | `i128` | — |
 
+#### `set_rounding_policy`
+
+`set_rounding_policy(admin: Address, policy: RoundingPolicy) -> Result<(), VoucherError>`
+
+> Sets how basis-point arithmetic rounds its remainder. Admin only.
+>
+> The protocol fee is `amount * fee_bps / 10_000`; when that does not
+> divide evenly the policy decides who keeps the fraction. `Down`, the
+> default, leaves it with the clinic, which is what the contract did
+> before the policy was configurable.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `policy` | `RoundingPolicy` | — |
+
 #### `settle`
 
 `settle(voucher_id: u64) -> Result<(), VoucherError>`
@@ -2365,6 +2453,19 @@ Topics: `presence_threshold_changed`
 | `admin` | topic list | `Address` | — |
 | `threshold` | data | `i128` | — |
 
+#### `rounding_policy_changed`
+
+Struct `RoundingPolicyChanged`; data format `map`.
+
+> The admin changed the fee-rounding policy.
+
+Topics: `rounding_policy_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `policy` | data | `RoundingPolicy` | — |
+
 #### `upgraded`
 
 Struct `Upgraded`; data format `map`.
@@ -2620,7 +2721,7 @@ Topics: `voucher_settled`
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS`. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
-| 56 | `PurposeTagTooLong` | `options.purpose_tag` is longer than `MAX_PURPOSE_TAG_LEN`. |
+| 57 | `InvalidRoundingPolicy` | `set_rounding_policy` was given a value outside `RoundingPolicy`. |
 
 ### Types
 
@@ -2941,6 +3042,21 @@ Struct.
 | `presence_commitment` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | SHA-256 of a secret the funder gives the patient. When set, the clinic can only claim with `claim_with_proof`, revealing the secret, which shows it had the patient in front of it. |
 | `purpose_tag` | `Option<{"value_type":"string"}>` | A funder-set accounting tag, echoed back in `voucher_created` and `voucher_settled` so downstream accounting can group vouchers by program or purpose without an off-chain lookup. Bounded to `MAX_PURPOSE_TAG_LEN` bytes (`PurposeTagTooLong` otherwise). Carries no protocol meaning: the contract never reads it to make a decision. |
 
+#### `RoundingPolicy`
+
+Enum.
+
+> How fractional stroops from basis-point arithmetic are rounded.
+>
+> The protocol fee is `amount * fee_bps / 10_000`. When this does not divide
+> evenly, the remainder must go somewhere. The policy decides where.
+
+| Case | Value | Description |
+| --- | --- | --- |
+| `Down` | 0 | Truncate toward zero \xe2\x80\x94 the clinic keeps the fraction. This is the implicit behaviour before the policy was configurable. |
+| `Nearest` | 1 | Round to the nearest stroop; ties go to the protocol. |
+| `Up` | 2 | Round up \xe2\x80\x94 the protocol keeps the fraction. |
+
 #### `VoucherStatus`
 
 Enum.
@@ -3007,6 +3123,7 @@ Union.
 | --- | --- | --- |
 | `Config` | `()` | — |
 | `NextId` | `()` | — |
+| `RoundingPolicy` | `()` | How basis-point arithmetic rounds its remainder. Absent means `RoundingPolicy::Down` (the pre-configuration default). |
 | `Voucher` | `(u64)` | — |
 | `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
 | `PendingMaxAmount` | `()` | The pending voucher amount cap and the earliest time it may be activated. |
@@ -3059,7 +3176,7 @@ Union.
 
 ## receipt
 
-24 functions, 1 error enum, 7 events, 13 custom types.
+25 functions, 1 error enum, 8 events, 14 custom types.
 
 ### Functions
 
@@ -3177,6 +3294,29 @@ Union.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 | `minter` | `Address` | — |
+
+#### `issue_receipts_batch`
+
+`issue_receipts_batch(minter: Address, provider: Address, service_code: u32, items: Vec<BatchReceiptItem>) -> Result<Vec<u64>, ReceiptError>`
+
+> Issues multiple receipts in one atomic transaction for a group
+> treatment session sharing one `provider` and `service_code`.
+>
+> Callable only by the configured minter (authenticated once per batch).
+> Reuses the exact per-item validation, receipt storage, index updates,
+> and `ReceiptMinted` event emission as `mint`, while reading and writing
+> shared global and per-provider counters once per batch. All-or-nothing:
+> if any item is invalid or collides (including duplicate `voucher_id`s
+> within the batch), the entire transaction reverts.
+>
+> Returns the issued receipt (`voucher_id`) list in input order.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `minter` | `Address` | — |
+| `provider` | `Address` | — |
+| `service_code` | `u32` | — |
+| `items` | `Vec<BatchReceiptItem>` | — |
 
 #### `migrate`
 
@@ -3361,6 +3501,23 @@ Topics: `admin_proposed`
 | `admin` | topic list | `Address` | — |
 | `pending_admin` | data | `Address` | — |
 
+#### `batch_receipts_issued`
+
+Struct `BatchReceiptsIssued`; data format `map`.
+
+> Summary event emitted once when `issue_receipts_batch` mints receipts for
+> a group treatment session. Each minted receipt still emits `ReceiptMinted`
+> so existing indexers continue working without changes.
+
+Topics: `batch_receipts_issued`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `service_code` | data | `u32` | — |
+| `count` | data | `u32` | — |
+| `total_amount` | data | `i128` | — |
+
 #### `initialized`
 
 Struct `Initialized`; data format `map`.
@@ -3438,9 +3595,28 @@ Topics: `upgraded`
 | 8 | `NoPendingMinter` | — |
 | 9 | `MathOverflow` | A global or provider receipt count or total would have overflowed. Wrapping one would understate settled care, so the mint is refused. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. A receipt whose split does not add up would tell a clinic's accounts something the voucher never paid, so the mint is refused instead of storing it. |
-| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so it cannot exceed the host's resource limits; split the ids and retry. |
+| 11 | `BatchTooLarge` | A `bump` or `issue_receipts_batch` call exceeded its maximum batch size. Split the items and retry. |
+| 12 | `EmptyBatch` | `issue_receipts_batch` was called with an empty item list. |
 
 ### Types
+
+#### `BatchReceiptItem`
+
+Struct.
+
+> One patient receipt inside an `issue_receipts_batch` group-treatment call.
+>
+> `provider` and `service_code` are shared across the session at the batch
+> level; each item supplies the voucher id, opaque beneficiary reference, and
+> settlement split.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `amount` | `i128` | — |
+| `beneficiary_ref` | `BytesN<32>` | — |
+| `fee` | `i128` | — |
+| `net` | `i128` | — |
+| `voucher_id` | `u64` | — |
 
 #### `ContractContext`
 
