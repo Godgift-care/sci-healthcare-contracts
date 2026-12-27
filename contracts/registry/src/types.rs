@@ -80,24 +80,9 @@ pub struct Provider {
     /// for, so `check_verification_expiry` warns at most once per cycle.
     /// Zero means no warning has fired for the current expiry.
     pub verification_warned_for: u64,
-    /// Expiry timestamp for provider verification. When `now > verified_until`,
-    /// `is_active_provider` returns false. Zero means no expiry is tracked
-    /// (provider stays active indefinitely). Set when activating a provider
-    /// with a validity duration, or renewed with `renew_verification`.
-    pub verified_until: u64,
-}
-
-/// One provider entry in an admin `register_providers_batch` call.
-///
-/// Carries the same fields as `register_provider`, without requiring each
-/// owner's signature: the admin signs the whole batch.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderRegistration {
-    pub owner: Address,
-    pub name: String,
-    pub country: String,
-    pub category: ProviderCategory,
+    /// After a failed or cancelled registration, the address must wait until
+    /// this ledger time before it may register again. Zero means unlimited.
+    pub cooldown_until: u64,
 }
 
 /// Category of a care provider in the registry.
@@ -212,9 +197,8 @@ pub enum DataKey {
     VoucherContract,
     /// An attester's `AttesterStats`.
     AttesterStats(Address),
-    /// A provider's ISO 3166-2 subdivision code, e.g. `"LA"` for Lagos.
-    /// Absent means the provider has not declared one.
-    ProviderRegion(Address),
+    /// Cooldown until which an address may re-register, to resist spam.
+    RegistrationCooldown(Address),
 }
 
 /// An attester's track record, counted from voucher outcomes.
