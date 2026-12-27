@@ -27,8 +27,9 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
-    CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderTagsUpdated, ProviderUpdated,
+    CapacityChanged, DisputeUpheldRecorded, Initialized, OperatorDelegated, OperatorRevoked,
+    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderTagsUpdated,
+    ProviderUpdated,
     ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
     VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
     VerifierRemoved, VoucherContractSet,

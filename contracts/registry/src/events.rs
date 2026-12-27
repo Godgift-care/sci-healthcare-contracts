@@ -196,3 +196,20 @@ pub struct ProviderTagsUpdated {
     pub provider: Address,
     pub tags: soroban_sdk::Vec<String>,
 }
+
+/// A provider delegated an operator.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperatorDelegated {
+    #[topic]
+    pub provider: Address,
+    pub operator: Address,
+}
+
+/// A provider revoked its delegated operator.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperatorRevoked {
+    #[topic]
+    pub provider: Address,
+}

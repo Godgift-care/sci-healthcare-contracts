@@ -15,7 +15,7 @@ Reference version: `0.2.0`.
 
 ## registry
 
-57 functions, 1 error enum, 24 events, 18 custom types.
+62 functions, 1 error enum, 26 events, 18 custom types.
 
 ### Functions
 
@@ -913,7 +913,7 @@ Topics: `initialized`
 
 Struct `OperatorDelegated`; data format `map`.
 
-> A provider delegated a secondary address to act on its behalf.
+> A provider delegated an operator.
 
 Topics: `operator_delegated`
 
