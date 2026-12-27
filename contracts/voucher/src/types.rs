@@ -291,33 +291,8 @@ pub enum DataKey {
     DisputeBondBps,
     /// Bond held for a voucher's open dispute. Absent when none was posted.
     DisputeBond(u64),
-    /// Seconds between the dispute deadline and when `settle` may release
-    /// funds. Unset means 0 (no extra hold).
-    SettlementDelay,
-    /// Count and total amount of vouchers currently in a status, across every
-    /// clinic. Maintained on every voucher write for the indexer to reconcile
-    /// against its event projections.
-    StatusAggregate(VoucherStatus),
-    /// Count and total amount of a clinic's vouchers currently in a status.
-    ClinicStatusAggregate(Address, VoucherStatus),
-}
-
-/// A count and amount total for one status bucket.
-#[contracttype]
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Aggregate {
-    pub count: u32,
-    pub total: i128,
-}
-
-/// One row of the read-only aggregate views: a status with its current count
-/// and total escrowed amount.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq)]
-pub struct StatusAggregate {
-    pub status: VoucherStatus,
-    pub count: u32,
-    pub total: i128,
+    /// Gross amount already released by partial redemptions of a voucher.
+    Redeemed(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
