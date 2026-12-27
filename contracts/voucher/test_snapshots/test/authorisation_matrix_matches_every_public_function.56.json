@@ -593,6 +593,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "region"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -987,12 +993,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "StorageVersion"
+                            "symbol": "UpgradeAuthority"
                           }
                         ]
                       },
                       "val": {
-                        "u32": 1
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]

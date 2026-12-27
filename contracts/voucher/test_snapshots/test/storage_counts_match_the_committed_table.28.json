@@ -596,6 +596,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "region"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "registered_at"
                     },
                     "val": {
@@ -990,19 +996,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "PendingMaxAmount"
+                            "symbol": "UpgradeAuthority"
                           }
                         ]
                       },
                       "val": {
-                        "vec": [
-                          {
-                            "i128": "60000000"
-                          },
-                          {
-                            "u64": "1700086400"
-                          }
-                        ]
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]

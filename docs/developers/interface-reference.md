@@ -152,11 +152,11 @@ Reference version: `0.2.0`.
 | --- | --- | --- |
 | `provider_addr` | `Address` | — |
 
-#### `get_provider_tags`
+#### `get_region`
 
-`get_provider_tags(provider_addr: Address) -> Vec<String>`
+`get_region(provider_addr: Address) -> Option<{"value_type":"string"}>`
 
-> Returns the normalized specialisation tags set by `provider_addr`.
+> A provider's region, or `None` if it never set one.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -378,6 +378,23 @@ Reference version: `0.2.0`.
 | `start` | `u32` | — |
 | `limit` | `u32` | — |
 
+#### `providers_in_region`
+
+`providers_in_region(country: String, region_prefix: String, start: u32, limit: u32) -> Vec<Provider>`
+
+> The subset of `Active` providers in a country whose region starts
+> with `region_prefix`, paged by `start` and `limit` over the same
+> per-country index `providers_in` uses \xe2\x80\x94 so this costs the same as
+> `providers_in` plus an in-memory filter, not a second on-chain index.
+> A provider that never set a region never matches a non-empty prefix.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `country` | `String` | — |
+| `region_prefix` | `String` | — |
+| `start` | `u32` | — |
+| `limit` | `u32` | — |
+
 #### `record_attestation`
 
 `record_attestation(voucher: Address, attester: Address, voucher_id: u64) -> Result<(), RegistryError>`
@@ -588,23 +605,22 @@ Reference version: `0.2.0`.
 | `status` | `ProviderStatus` | — |
 | `reason_code` | `u32` | — |
 
-#### `set_provider_tags`
+#### `set_region`
 
-`set_provider_tags(provider_addr: Address, tags: Vec<String>) -> Result<(), RegistryError>`
+`set_region(owner: Address, region: Option<{"value_type":"string"}>) -> Result<(), RegistryError>`
 
-> Sets up to `MAX_TAGS_PER_PROVIDER` (5) searchable specialisation tags
-> for an active provider, replacing any previous tag list.
+> Sets, or clears with `None`, a provider's coarse region.
 >
-> Tags are ASCII-lowercased and restricted to `[a-z0-9_-]` with length
-> `1..=MAX_TAG_LEN` (32 bytes). Duplicates (after normalization) are
-> rejected with `DuplicateTag`. The reverse search index (`providers_by_tag`)
-> is updated atomically: removed tags drop the provider via O(1) swap-and-pop,
-> and newly added tags append it up to `MAX_PROVIDERS_PER_TAG`.
+> Callable by the provider's own owner only. A `Some` region must be
+> 1\xe2\x80\x93`MAX_REGION_LEN` characters from the geohash base32 alphabet
+> (`InvalidRegion` otherwise); the shape is checked here, the off-chain
+> app is responsible for the region being a real geohash prefix of
+> wherever the clinic actually is.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `provider_addr` | `Address` | — |
-| `tags` | `Vec<String>` | — |
+| `owner` | `Address` | — |
+| `region` | `Option<{"value_type":"string"}>` | — |
 
 #### `set_registration_deposit`
 
@@ -911,6 +927,19 @@ Topics: `provider_updated`
 | `name` | data | `String` | — |
 | `country` | data | `String` | — |
 
+#### `region_changed`
+
+Struct `RegionChanged`; data format `map`.
+
+> Emitted by `set_region`. `region` is empty when the provider cleared it.
+
+Topics: `region_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `region` | data | `String` | — |
+
 #### `service_availability_changed`
 
 Struct `ServiceAvailabilityChanged`; data format `map`.
@@ -1069,7 +1098,7 @@ Topics: `voucher_contract_set`
 | 18 | `TokenTransferFailed` | — |
 | 19 | `TokenAmountMismatch` | — |
 | 20 | `ValueTooLong` | A provider name or service label exceeds its maximum length. |
-| 22 | `MetadataUriTooLong` | `upsert_service` was given a `metadata_uri` longer than `MAX_METADATA_URI_LEN`. |
+| 21 | `InvalidRegion` | A region is empty, longer than `MAX_REGION_LEN`, or contains a character outside the geohash base32 alphabet. |
 | 90 | `UnknownCategory` | — |
 | 91 | `CategoryDeprecated` | — |
 | 92 | `CategoryExists` | — |
@@ -1176,6 +1205,7 @@ Struct.
 | `name` | `String` | — |
 | `owner` | `Address` | — |
 | `reason_code` | `u32` | Reason code of the most recent status change, as documented in `docs/protocol/trust.md`. Codes are added, never renumbered. 0 on registration, before any status change has recorded a reason. |
+| `region` | `Option<{"value_type":"string"}>` | Coarse location, as a geohash prefix (e.g. "ss0y" for a corner of Lagos) rather than exact coordinates: precise enough to find nearby care, not precise enough to re-identify a patient's home. Optional \xe2\x80\x94 a provider that never sets one is matched by country alone. Set with `set_region`, never by `register_provider`, so a client that does not yet collect it is unaffected. |
 | `registered_at` | `u64` | — |
 | `status` | `ProviderStatus` | — |
 | `verification_evidence` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | Hash of the verification evidence bundle (e.g. licence, inspection report). |
@@ -1371,7 +1401,7 @@ Union.
 
 ## voucher
 
-60 functions, 1 error enum, 31 events, 23 custom types.
+63 functions, 1 error enum, 32 events, 23 custom types.
 
 ### Functions
 
@@ -1384,6 +1414,16 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `new_admin` | `Address` | — |
+
+#### `accept_upgrade_authority`
+
+`accept_upgrade_authority(new_upgrade_authority: Address) -> Result<(), VoucherError>`
+
+> The nominated address accepts and becomes the upgrade authority.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `new_upgrade_authority` | `Address` | — |
 
 #### `activate_max_amount`
 
@@ -1707,6 +1747,12 @@ Union.
 
 > Scheduled maximum amount and effective time, if a change is pending.
 
+#### `get_pending_upgrade_authority`
+
+`get_pending_upgrade_authority() -> Option<{"value_type":"address"}>`
+
+> The nominee awaiting `accept_upgrade_authority`, if any.
+
 #### `get_presence_threshold`
 
 `get_presence_threshold() -> i128`
@@ -1725,6 +1771,13 @@ Union.
 `get_storage_version() -> u32`
 
 > Storage layout version, or 0 if not yet set.
+
+#### `get_upgrade_authority`
+
+`get_upgrade_authority() -> Option<{"value_type":"address"}>`
+
+> The address currently allowed to call `upgrade`, or `None` before
+> `initialize` has run.
 
 #### `get_voucher`
 
@@ -1776,6 +1829,34 @@ Union.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 
+#### `next_action`
+
+`next_action(voucher_id: u64) -> Result<(NextAction, u64), VoucherError>`
+
+> The next step this protocol expects for a voucher, and the ledger
+> time by which it must happen \xe2\x80\x94 so a client can show what to do next
+> without inferring it from `status` and the timestamp fields itself.
+>
+> Matches the lifecycle in `VoucherStatus`'s docs exactly:
+> - `Funded` \xe2\x86\x92 `Claim` by `expires_at`.
+> - `Claimed` \xe2\x86\x92 `Attest` by `expires_at + CLAIM_GRACE_SECS` (the
+> provider's own `release_claim` is also valid here, with no deadline).
+> - `Attested` \xe2\x86\x92 `Settle` by `dispute_deadline` (the funder's `dispute`
+> is also valid here, before that deadline).
+> - `Disputed` \xe2\x86\x92 `ResolveDispute` by `disputed_at + DISPUTE_RESOLUTION_SECS`.
+> - `Settled` or `Refunded` \xe2\x86\x92 `None`, deadline `0`: terminal, nothing
+> more happens.
+>
+> Once a deadline passes, `refund` becomes the alternative action for
+> every non-terminal status above; this view reports the forward-moving
+> action due first, not that fallback.
+>
+> A view: it never bumps the voucher's TTL, like `statuses`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `voucher_id` | `u64` | — |
+
 #### `next_voucher_id`
 
 `next_voucher_id() -> u64`
@@ -1793,6 +1874,20 @@ Union.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 | `new_admin` | `Address` | — |
+
+#### `propose_upgrade_authority`
+
+`propose_upgrade_authority(upgrade_authority: Address, new_upgrade_authority: Address) -> Result<(), VoucherError>`
+
+> Nominates a new upgrade authority, distinct from the operational
+> `admin`. Takes effect only once they accept. See issue #406: the
+> admin that runs day-to-day operations should not also hold upgrade
+> power, so `upgrade` checks this authority, never `Config.admin`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `upgrade_authority` | `Address` | — |
+| `new_upgrade_authority` | `Address` | — |
 
 #### `quote`
 
@@ -2161,13 +2256,14 @@ Union.
 
 #### `upgrade`
 
-`upgrade(admin: Address, new_wasm_hash: BytesN<32>) -> Result<(), VoucherError>`
+`upgrade(upgrade_authority: Address, new_wasm_hash: BytesN<32>) -> Result<(), VoucherError>`
 
-> Upgrades the contract's Wasm byte-code in place. Admin only.
+> Upgrades the contract's Wasm byte-code in place. Requires the
+> upgrade authority, not the operational `admin` \xe2\x80\x94 see issue #406.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `admin` | `Address` | — |
+| `upgrade_authority` | `Address` | — |
 | `new_wasm_hash` | `BytesN<32>` | — |
 
 #### `version`
@@ -2453,18 +2549,31 @@ Topics: `presence_threshold_changed`
 | `admin` | topic list | `Address` | — |
 | `threshold` | data | `i128` | — |
 
-#### `rounding_policy_changed`
+#### `upgrade_authority_changed`
 
-Struct `RoundingPolicyChanged`; data format `map`.
+Struct `UpgradeAuthorityChanged`; data format `map`.
 
-> The admin changed the fee-rounding policy.
+> Emitted when the nominee accepts and becomes the upgrade authority.
 
-Topics: `rounding_policy_changed`
+Topics: `upgrade_authority_changed`
 
 | Field | Location | Type | Description |
 | --- | --- | --- | --- |
-| `admin` | topic list | `Address` | — |
-| `policy` | data | `RoundingPolicy` | — |
+| `new_upgrade_authority` | data | `Address` | — |
+
+#### `upgrade_authority_proposed`
+
+Struct `UpgradeAuthorityProposed`; data format `map`.
+
+> Emitted when the upgrade authority nominates a successor. The nominee
+> must call `accept_upgrade_authority` to complete the handover.
+
+Topics: `upgrade_authority_proposed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `upgrade_authority` | topic list | `Address` | — |
+| `pending_upgrade_authority` | data | `Address` | — |
 
 #### `upgraded`
 
@@ -3057,6 +3166,21 @@ Enum.
 | `Nearest` | 1 | Round to the nearest stroop; ties go to the protocol. |
 | `Up` | 2 | Round up \xe2\x80\x94 the protocol keeps the fraction. |
 
+#### `NextAction`
+
+Enum.
+
+> The next step the protocol expects for a voucher, as returned by
+> `next_action`. New variants are added, never renumbered.
+
+| Case | Value | Description |
+| --- | --- | --- |
+| `Claim` | 0 | The provider should `claim` it before the deadline, or the funder may `refund` it once that deadline passes. |
+| `Attest` | 1 | A registry attester should `attest` delivery before the deadline, or the funder may `refund` it once that deadline passes. The provider's own `release_claim` is also valid at this stage, with no deadline. |
+| `Settle` | 2 | Anyone may `settle` it from the deadline onward; the funder may `dispute` it before then. |
+| `ResolveDispute` | 3 | The admin should `resolve_dispute` (or `resolve_split`) before the deadline, or the funder may `refund` it once that deadline passes. |
+| `None` | 4 | Terminal: `Settled` or `Refunded`. Nothing more happens. |
+
 #### `VoucherStatus`
 
 Enum.
@@ -3139,6 +3263,8 @@ Union.
 | `ExposureWarned` | `(Address)` | Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so the warning fires once per crossing instead of on every funding call while it stays above the threshold. |
 | `StatusTotals` | `(VoucherStatus)` | Running `(count, total amount)` of every voucher currently in this status. One entry per `VoucherStatus` variant, maintained incrementally on every status transition, so an indexer can cross-check its own projection cheaply instead of only trusting a full event replay. |
 | `StorageVersion` | `()` | Contract code / schema version for migrations. |
+| `UpgradeAuthority` | `()` | Address that may call `upgrade`, distinct from `Config.admin`. Set at `initialize` to the initial admin, then moved independently via `propose_upgrade_authority` / `accept_upgrade_authority`. |
+| `PendingUpgradeAuthority` | `()` | Address nominated by `propose_upgrade_authority`, awaiting `accept_upgrade_authority`. |
 | `DisputeBondBps` | `()` | Bond a funder posts to dispute, in basis points of the voucher amount. Unset or 0 means disputing is free. |
 | `DisputeBond` | `(u64)` | Bond held for a voucher's open dispute. Absent when none was posted. |
 | `ExpiryWarningIntervals` | `()` | Seconds before a voucher expires at which `check_voucher_expiry` warns. Absent means the default intervals. |

@@ -1209,11 +1209,15 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
-        function: "get_provider_tags",
+        function: "set_region",
+        auth: signer("`owner`", provider_addr),
+    },
+    AuthCase {
+        function: "get_region",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
-        function: "providers_by_tag",
+        function: "providers_in_region",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -1563,11 +1567,21 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             activate(&f.f, &f.provider);
             client.providers_in(&String::from_str(env, "NG"), &0u32, &10u32);
         }
-        "get_provider_tags" => {
-            client.get_provider_tags(&f.provider);
+        "set_region" => {
+            activate(&f.f, &f.provider);
+            client.set_region(&f.provider, &Some(label("ss0y")));
         }
-        "providers_by_tag" => {
-            client.providers_by_tag(&String::from_str(env, "paediatrics"), &0u32, &10u32);
+        "get_region" => {
+            client.get_region(&f.provider);
+        }
+        "providers_in_region" => {
+            activate(&f.f, &f.provider);
+            client.providers_in_region(
+                &String::from_str(env, "NG"),
+                &String::from_str(env, "ss"),
+                &0u32,
+                &10u32,
+            );
         }
         "get_admin" => {
             client.get_admin();
@@ -2664,6 +2678,7 @@ fn stored_type_fixtures_decode_against_current_code() {
             verification_evidence: None,
             verification_expires_at: 0,
             verification_warned_for: 0,
+            region: None,
         },
     );
     check_stored_type(
