@@ -45,10 +45,12 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 14 | `InvalidTransition` | The status change is not an allowed transition, or would leave `Retired`. | Check the allowed transitions in the contract reference. |
 | 15 | `LargePriceJumpNeedsConfirmation` | The scheduled price is `MAX_PRICE_JUMP` times the current one or more. | Fix the typo, or pass `confirm_large_change = true` if it is intended. |
 | 16 | `MissingReasonCode` | `set_provider_status` was called with `reason_code` 0. | Pass a non-zero reason code from the trust model. |
-| 17 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
-| 18 | `InvalidDepositAmount` | The registration deposit is zero or negative. | Pass a positive deposit in the token's smallest unit. |
-| 19 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
-| 20 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
+| 17 | `InvalidDepositAmount` | The registration deposit is zero or negative. | Pass a positive deposit in the token's smallest unit. |
+| 18 | `TokenTransferFailed` | The token refused the registration deposit transfer, typically a frozen account. | Nothing moved; retry once the freeze is lifted. |
+| 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
+| 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
+| 21 | `InvalidNewOwner` | `propose_owner` named the current owner as the new owner. | Nominate a different address. |
+| 22 | `NoPendingOwner` | `accept_owner` was called with no ownership nomination waiting. | Have the current owner call `propose_owner` first. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
@@ -111,7 +113,10 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
-| 54 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
+| 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
+| 55 | `NoPendingConfig` | `apply_config` was called with no fee or dispute-window proposal waiting. | Have the admin call `propose_config` first. |
+| 56 | `ConfigChangeNotReady` | A configuration proposal has not reached its effective time. | Wait `CONFIG_CHANGE_DELAY_SECS` (72 hours) from the proposal. |
+| 57 | `BatchTooLarge` | `settle_batch` was given more ids than `MAX_SETTLE_BATCH`. | Split the voucher ids into batches of at most ten. |
 
 ## receipt
 

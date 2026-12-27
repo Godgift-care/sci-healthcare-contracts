@@ -140,29 +140,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ContractInfo"
+                            "symbol": "VoucherContract"
                           }
                         ]
                       },
                       "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "features"
-                            },
-                            "val": {
-                              "u64": "511"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "version"
-                            },
-                            "val": {
-                              "u32": 512
-                            }
-                          }
-                        ]
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                       }
                     }
                   ]

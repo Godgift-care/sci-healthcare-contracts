@@ -1211,6 +1211,37 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "ServiceCodes"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u32": 101
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "StatusCount"
                   },
                   {
@@ -1628,7 +1659,9 @@
                   {
                     "i128": "0"
                   },
-                  "void"
+                  {
+                    "u32": 100
+                  }
                 ]
               }
             }
@@ -1707,7 +1740,9 @@
                   {
                     "i128": "0"
                   },
-                  "void"
+                  {
+                    "u32": 100
+                  }
                 ]
               }
             }
@@ -1786,7 +1821,9 @@
                   {
                     "i128": "0"
                   },
-                  "void"
+                  {
+                    "u32": 100
+                  }
                 ]
               }
             }
@@ -1865,7 +1902,9 @@
                   {
                     "i128": "0"
                   },
-                  "void"
+                  {
+                    "u32": 100
+                  }
                 ]
               }
             }
@@ -1944,7 +1983,9 @@
                   {
                     "i128": "0"
                   },
-                  "void"
+                  {
+                    "u32": 100
+                  }
                 ]
               }
             }
@@ -2023,7 +2064,9 @@
                   {
                     "i128": "0"
                   },
-                  "void"
+                  {
+                    "u32": 100
+                  }
                 ]
               }
             }

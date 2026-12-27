@@ -189,13 +189,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_settlement_delay",
+              "function_name": "set_max_escrow_per_provider",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "u64": "60"
+                  "i128": "30000000"
                 }
               ]
             }
@@ -797,6 +797,37 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "ServiceCodes"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u32": 101
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "StatusCount"
                   },
                   {
@@ -1022,29 +1053,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ContractInfo"
+                            "symbol": "EscrowCap"
                           }
                         ]
                       },
                       "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "features"
-                            },
-                            "val": {
-                              "u64": "4095"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "version"
-                            },
-                            "val": {
-                              "u32": 512
-                            }
-                          }
-                        ]
+                        "i128": "30000000"
                       }
                     },
                     {
@@ -1354,7 +1368,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "settlement_delay_changed"
+                "symbol": "escrow_cap_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1364,10 +1378,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "delay"
+                    "symbol": "max"
                   },
                   "val": {
-                    "u64": "60"
+                    "i128": "30000000"
                   }
                 }
               ]

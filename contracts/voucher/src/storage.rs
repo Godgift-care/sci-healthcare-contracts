@@ -4,7 +4,8 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
 
 use crate::types::{
-    Aggregate, Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+    Config, DataKey, Exposure, PendingConfig, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+    UNKNOWN_FEE_BPS,
 };
 
 /// How a voucher is laid out in storage.
@@ -23,25 +24,25 @@ use crate::types::{
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucher(
-    Address,            // 0  funder
-    BytesN<32>,         // 1  beneficiary_ref
-    Address,            // 2  provider
-    u32,                // 3  service_code
-    i128,               // 4  amount
-    VoucherStatus,      // 5  status
-    u64,                // 6  created_at
-    u64,                // 7  expires_at
-    u64,                // 8  claimed_at
-    u64,                // 9  attested_at
-    u64,                // 10 dispute_deadline
-    Option<Address>,    // 11 attester
-    u32,                // 12 updated_ledger
-    u64,                // 13 disputed_at
-    u32,                // 14 response_code
-    u32,                // 15 outcome_code
-    Option<Address>,    // 16 co_funder
-    i128,               // 17 co_funder_share
-    Option<BytesN<32>>, // 18 memo
+    Address,         // 0  funder
+    BytesN<32>,      // 1  beneficiary_ref
+    Address,         // 2  provider
+    u32,             // 3  service_code
+    i128,            // 4  amount
+    VoucherStatus,   // 5  status
+    u64,             // 6  created_at
+    u64,             // 7  expires_at
+    u64,             // 8  claimed_at
+    u64,             // 9  attested_at
+    u64,             // 10 dispute_deadline
+    Option<Address>, // 11 attester
+    u32,             // 12 updated_ledger
+    u64,             // 13 disputed_at
+    u32,             // 14 response_code
+    u32,             // 15 outcome_code
+    Option<Address>, // 16 co_funder
+    i128,            // 17 co_funder_share
+    u32,             // 18 fee_bps (snapshotted at funding)
 );
 
 /// Older positional layouts, kept only so a voucher written by an earlier
@@ -54,10 +55,7 @@ pub(crate) struct StoredVoucher(
 ///   V1 (12) → V2 (13, `+updated_ledger`) → V3 (14, `+disputed_at`) →
 ///   V4 (15, `+response_code`) → V5 (16, `+outcome_code`) →
 ///   V6 (18, `+co_funder, +co_funder_share`) →
-///   StoredVoucher (19, `+memo`).
-///
-/// V6 is the layout `StoredVoucher` had before the memo was introduced, so an
-/// entry written by that deployment still decodes.
+///   StoredVoucher (19, `+fee_bps`).
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucherV1(
@@ -197,7 +195,7 @@ impl StoredVoucher {
             v.outcome_code,
             v.co_funder.clone(),
             v.co_funder_share,
-            v.memo.clone(),
+            v.fee_bps,
         )
     }
 
@@ -222,7 +220,7 @@ impl StoredVoucher {
             outcome_code: self.15,
             co_funder: self.16,
             co_funder_share: self.17,
-            memo: self.18,
+            fee_bps: self.18,
         }
     }
 }
@@ -250,11 +248,66 @@ impl StoredVoucherV5 {
             outcome_code: self.15,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
         }
     }
 }
 
 impl StoredVoucherV6 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            disputed_at: self.13,
+            response_code: self.14,
+            outcome_code: self.15,
+            co_funder: self.16,
+            co_funder_share: self.17,
+            fee_bps: UNKNOWN_FEE_BPS,
+        }
+    }
+}
+
+impl StoredVoucherV1 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: 0,
+            disputed_at: 0,
+            response_code: 0,
+            outcome_code: 0,
+            co_funder: None,
+            co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
+        }
+    }
+}
+
+impl StoredVoucherV2 {
     pub(crate) fn into_voucher(self, id: u64) -> Voucher {
         Voucher {
             id,
@@ -304,6 +357,7 @@ impl StoredVoucherV4 {
             outcome_code: 0,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
         }
     }
 }
@@ -331,6 +385,7 @@ impl StoredVoucherV3 {
             outcome_code: 0,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
         }
     }
 }
@@ -385,6 +440,7 @@ impl StoredVoucherV1 {
             outcome_code: 0,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
         }
     }
 }
@@ -406,6 +462,20 @@ pub(crate) fn read_config(env: &Env) -> Result<Config, VoucherError> {
 
 pub(crate) fn write_config(env: &Env, config: &Config) {
     env.storage().instance().set(&DataKey::Config, config);
+}
+
+pub(crate) fn read_pending_config(env: &Env) -> Option<PendingConfig> {
+    env.storage().instance().get(&DataKey::PendingConfig)
+}
+
+pub(crate) fn write_pending_config(env: &Env, pending: Option<PendingConfig>) {
+    match pending {
+        Some(value) => env
+            .storage()
+            .instance()
+            .set(&DataKey::PendingConfig, &value),
+        None => env.storage().instance().remove(&DataKey::PendingConfig),
+    }
 }
 
 pub(crate) fn read_pending_max_amount(env: &Env) -> Option<(i128, u64)> {
@@ -451,11 +521,18 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
     // into a longer tuple traps inside the host rather than returning a
     // conversion error, and vouchers from older deployments must still decode.
     let fields = Vec::<Val>::try_from_val(env, &raw).map_err(|_| VoucherError::VoucherNotFound)?;
-    match fields.len() as usize {
-        19 => StoredVoucher::try_from_val(env, &raw)
+    if fields.len() as usize == 19 {
+        return StoredVoucher::try_from_val(env, &raw)
             .map(|stored| stored.into_voucher(id))
-            .map_err(|_| VoucherError::VoucherNotFound),
-        18 => StoredVoucherV6::try_from_val(env, &raw)
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 18 {
+        return StoredVoucherV6::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 16 {
+        return StoredVoucherV5::try_from_val(env, &raw)
             .map(|old| old.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound),
         16 => StoredVoucherV5::try_from_val(env, &raw)

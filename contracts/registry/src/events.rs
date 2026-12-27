@@ -227,19 +227,28 @@ pub struct VerifierRemoved {
     pub verifier: Address,
 }
 
-/// A provider outcome was recorded and its verification tier recomputed.
-///
-/// The counts are the provider's totals after this outcome, so an indexer can
-/// maintain the current tier from this event alone.
+/// A clinic's current owner nominated a new address to own the provider
+/// record and all its services. Nothing moves until the nominee signs
+/// `accept_owner`.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderTierChanged {
+pub struct OwnerProposed {
+    /// The current owner, who must sign `propose_owner`.
     #[topic]
-    pub provider: Address,
+    pub owner: Address,
+    /// The nominated address, which must sign `accept_owner`.
+    pub new_owner: Address,
+}
+
+/// The nominee accepted: the provider record, its services, its capacity and
+/// its verification data now live under `new_owner`. `owner` keeps resolving
+/// to `new_owner` through the permanent provider alias.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnerChanged {
+    /// The previous owner address.
     #[topic]
-    pub caller: Address,
-    pub outcome: ProviderOutcome,
-    pub attestation_count: u32,
-    pub dispute_count: u32,
-    pub tier: ProviderVerificationTier,
+    pub owner: Address,
+    /// The address that now owns the provider.
+    pub new_owner: Address,
 }

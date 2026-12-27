@@ -17,7 +17,7 @@ For example, a service listed at 30,000,000 stroops can be funded for at most 36
 
 ## The fee
 
-The protocol takes a fee in basis points on settlement only. The production configuration is **100 basis points — 1%**. The contract caps it at 1000 bps (10%) and this ceiling is enforced at initialisation, so a misconfigured deployment cannot charge more.
+The protocol takes a fee in basis points on settlement only. The production configuration is **100 basis points — 1%**. The contract caps it at 1000 bps (10%); the ceiling is checked at initialisation and again on every proposed change, so neither a misconfigured deployment nor an admin proposal can charge more.
 
 ```
 fee = amount * fee_bps / 10_000
@@ -42,6 +42,27 @@ net + attester_share + fee_account = amount
 ```
 
 The production deployment sets `fee_bps = 100` and `attester_share_bps = 50`, so half the fee goes to the attester who confirmed delivery and half to the fee account. `attester_share_bps = 0` pays the fee account in full, exactly as the contract behaved before the attester share existed. A disputed claim that the admin resolves for the clinic without an attestation has no attester of record, so that settlement also pays the whole fee to the fee account.
+
+### Fee snapshots and delayed configuration
+
+A funder is quoted one fee, and that is the fee their voucher settles at. `Voucher.fee_bps` copies the live `Config.fee_bps` when the voucher is funded, and `settle` reads the stored value. `quote` keeps reading the live configuration because it prices new vouchers.
+
+Configuration changes are announced and delayed:
+
+- `propose_config(admin, fee_bps, dispute_window, fee_account)` records a pending change and sets `effective_at = now + CONFIG_CHANGE_DELAY_SECS`, where the delay is **72 hours**. It emits `config_proposed`. Proposing again replaces the pending change and restarts the 72 hours.
+- `apply_config(admin)` activates the pending change only at or after `effective_at`, and emits `config_changed`. Before that time it fails with `ConfigChangeNotReady`; with nothing pending it fails with `NoPendingConfig`.
+
+Both calls need the admin's signature, so a fee rise is a deliberate, visible act rather than something a keeper can time. The delay exists so funders and clinics can see a change on chain before it applies to anything new, and the snapshot means a change can never reach backwards into vouchers already funded.
+
+The proposal is validated when made: `fee_bps` must be at most 1000 (`InvalidFee`) and at least the configured `attester_share_bps` (`InvalidAttesterShare`), because the attester share is carved out of the fee; `dispute_window` must lie within the admin-set bounds (`InvalidDisputeWindow`). Only the fee, the default dispute window and the fee account can change this way. The token, registry, receipt book, maximum amount, attester share and admin are not part of a configuration proposal.
+
+A voucher funded before the fee snapshot existed decodes with `UNKNOWN_FEE_BPS` and settles at the fee in force at settlement, exactly as the contract behaved before. New deployments should start with fresh storage; there is no migration that rewrites old vouchers.
+
+### Batch settlement
+
+`settle_batch` settles up to `MAX_SETTLE_BATCH` (10) eligible vouchers in one transaction and returns the ids it settled. It is permissionless like `settle`, uses the same eligibility check, and skips ineligible ids instead of reverting the batch. Each voucher still gets its own receipt and event, and the transfers stay per voucher rather than grouped by clinic, so accounting is identical to ten separate settlements.
+
+The limit is measured. A full batch of ten costs about **20.3 million instructions**, 45 ledger-entry reads and 40 writes in the test environment, against the network's 100 million instruction, 400-entry and 200-write caps. That leaves room for the receipt mints and token transfers while keeping the call comfortably inside the limits; a larger batch would risk a `Budget` failure on a busy network, and the cap is enforced with `BatchTooLarge` rather than left to the host. `a_batch_at_the_limit_settles_and_measures_resources` in `contracts/voucher/src/test/batch.rs` prints the measured figures and asserts them against the caps.
 
 ### Worked numbers at 1%
 
@@ -95,6 +116,7 @@ stellar contract invoke --id "$VOUCHER_CONTRACT_ID" --source-account sci-admin \
 ### What is not charged
 
 - **Refunds are free.** An expired or successfully disputed voucher returns the full amount. No fee is taken on care that did not happen.
+- **Cancellations are free.** A funder who cancels a voucher before the clinic claims it gets the full amount back, with no fee. After a claim the cancellation path is closed, because care may already have happened; `decline`, `release_claim` and `refund` cover it.
 - **Reducing an overpayment is free.** `reduce_amount` returns the difference between what was escrowed and the clinic's listed price to the funder. No fee is taken on money that never became care.
 - **Funding is free.** The fee is taken once, at settlement.
 - **The attester share is part of the fee.** It comes out of the protocol fee, not out of the clinic's net, so configuring it never reduces what the clinic receives.
@@ -135,8 +157,8 @@ The other running cost is storage rent: every voucher, provider, service and rec
 | `reduce_amount` | Funder | Funder |
 | `claim` | Clinic | Clinic |
 | `attest` | Attester | Attester |
-| `settle` | Anyone | Whoever submits |
-| `refund` | Anyone | Whoever submits |
+| `settle` / `settle_batch` | Anyone | Whoever submits |
+| `refund` / `cancel` | Anyone / the funder | Whoever submits / the funder |
 
 Because `settle` and `refund` are permissionless, an operator can run a keeper that settles eligible vouchers on everyone's behalf and absorbs those fees, including the rent for the receipt that `settle` mints ([Running a settlement keeper](../developers/keepers.md#what-it-costs)). Nothing in the protocol depends on that keeper existing — it is a convenience, not a dependency.
 

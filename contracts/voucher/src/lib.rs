@@ -15,34 +15,55 @@ use soroban_sdk::{contract, contractimpl, Address, Bytes, BytesN, Env};
 #[allow(unused_imports)]
 pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
-    DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
-    DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedeemedInGrace, VoucherRedirected,
-    VoucherRefunded, VoucherSettled,
+    ConfigChanged, ConfigProposed, DisputeBondChanged, DisputeBondPosted, DisputeBondReleased,
+    DisputeResolved, DisputeResponded, DisputeWindowBoundsChanged, EscrowCapChanged, Initialized,
+    PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested, VoucherCancelled,
+    VoucherClaimed, VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed,
+    VoucherExpiringSoon, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
-    is_valid_outcome_code, Aggregate, Config, DataKey, Exposure, StatusAggregate, Voucher,
-    VoucherError, VoucherOptions, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED,
-    OUTCOME_TREATED, OUTCOME_UNSPECIFIED,
+    is_valid_outcome_code, Config, DataKey, Exposure, PendingConfig, Voucher, VoucherError,
+    VoucherOptions, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED, OUTCOME_TREATED,
+    OUTCOME_UNSPECIFIED, UNKNOWN_FEE_BPS,
 };
 
 use storage::{
     bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
     peek_next_id, read_aggregate, read_attestation_cap, read_attestations, read_config,
     read_dispute_bond, read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap,
-    read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_presence_threshold, read_settlement_delay, read_voucher, read_voucher_without_extend,
-    remove_dispute_bond, write_attestation_cap, write_attestations, write_config,
-    write_dispute_bond, write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap,
-    write_exposure, write_options, write_pending_max_amount, write_presence_threshold,
-    write_settlement_delay, write_voucher,
+    read_expiry_warned, read_expiry_warning_intervals, read_exposure, read_open_escrow,
+    read_options, read_pending_config, read_pending_max_amount, read_presence_threshold,
+    read_voucher, read_voucher_without_extend, remove_dispute_bond, write_attestation_cap,
+    write_attestations, write_config, write_dispute_bond, write_dispute_bond_bps,
+    write_dispute_window_bounds, write_escrow_cap, write_expiry_warned,
+    write_expiry_warning_intervals, write_exposure, write_options, write_pending_config,
+    write_pending_max_amount, write_presence_threshold, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
-/// Ceiling on the protocol fee, enforced at initialization. 10%.
+/// Ceiling on the protocol fee, enforced at initialization and on every
+/// proposed configuration change. 10%.
 const MAX_FEE_BPS: u32 = 1_000;
+/// Delay between `propose_config` and the earliest `apply_config`. 72 hours.
+///
+/// A fee or fee-account change is a term every future funder relies on, so it
+/// is announced first and can only take effect after three days. Funders see
+/// the proposal on chain and can choose to fund before it applies; vouchers
+/// already funded keep the fee they snapshotted in any case.
+pub const CONFIG_CHANGE_DELAY_SECS: u64 = 72 * 60 * 60;
+/// Most voucher ids one `settle_batch` call may carry.
+///
+/// Chosen from measured resources, not guesswork: a single settlement costs
+/// about 18 entry reads and 13 writes plus three token transfers and a receipt
+/// mint, and a full batch of ten costs 20,260,772 instructions, 45 entry reads
+/// and 40 writes in the test environment. The network caps an invocation at
+/// 100M instructions, 400 ledger entries and 200 writes, so ten leaves ample
+/// headroom while still letting a clinic with fifty settled consultations
+/// clear them in five calls instead of fifty. The measurement is asserted by
+/// `a_batch_at_the_limit_settles_and_measures_resources` and recorded in the
+/// storage-count table.
+pub const MAX_SETTLE_BATCH: u32 = 10;
 /// Maximum funding overpayment above the listed service price. 20%.
 pub const MAX_OVERPAY_BPS: u32 = 2_000;
 /// How long past expiry a claimed-but-never-attested voucher stays locked
@@ -1002,7 +1023,7 @@ impl VoucherContract {
         provider.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
-        if voucher.provider != provider {
+        if !Self::provider_is_caller(&env, &voucher, &provider)? {
             return Err(VoucherError::NotAuthorized);
         }
         if voucher.status != VoucherStatus::Funded {
@@ -1036,7 +1057,7 @@ impl VoucherContract {
         provider.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
-        if voucher.provider != provider {
+        if !Self::provider_is_caller(&env, &voucher, &provider)? {
             return Err(VoucherError::NotAuthorized);
         }
         if voucher.status != VoucherStatus::Claimed {
@@ -1256,7 +1277,7 @@ impl VoucherContract {
         provider.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
-        if voucher.provider != provider {
+        if !Self::provider_is_caller(&env, &voucher, &provider)? {
             return Err(VoucherError::NotAuthorized);
         }
         if voucher.status != VoucherStatus::Disputed {
@@ -1291,24 +1312,51 @@ impl VoucherContract {
         let config = read_config(&env)?;
         let mut voucher = read_voucher(&env, voucher_id)?;
 
-        if voucher.status != VoucherStatus::Attested {
-            return Err(VoucherError::InvalidStatus);
-        }
-        let now = env.ledger().timestamp();
-        if now < voucher.dispute_deadline {
-            return Err(VoucherError::DisputeWindowOpen);
-        }
-        // An admin-configured hold gives the admin time to review an
-        // attestation before the funds leave escrow.
-        let settle_at = voucher
-            .dispute_deadline
-            .saturating_add(read_settlement_delay(&env));
-        if now < settle_at {
-            return Err(VoucherError::SettlementDelayActive);
-        }
-
+        Self::settlement_ready(&env, &voucher)?;
         Self::pay_out(&env, &config, &mut voucher)?;
         Ok(())
+    }
+
+    /// Settles up to `MAX_SETTLE_BATCH` vouchers in one call and returns the
+    /// ids that were settled.
+    ///
+    /// Permissionless, like `settle`, and it uses exactly the same eligibility
+    /// checks. A voucher that is unknown, already settled or refunded, still
+    /// inside its dispute window, or otherwise ineligible is skipped rather
+    /// than reverting the batch, so a keeper can hand it a wallet's worth of
+    /// ids without filtering them first. The returned vector contains only the
+    /// ids that settled, in the order given.
+    ///
+    /// Each settlement keeps its own care receipt and its own
+    /// `voucher_settled` event; batching changes how many vouchers one
+    /// transaction may trigger, not what a settlement records. Transfers are
+    /// not grouped by clinic: each voucher pays its clinic, attester and fee
+    /// account separately, so the receipts, events and balance checks stay
+    /// per voucher.
+    ///
+    /// More than `MAX_SETTLE_BATCH` ids fail the whole call with
+    /// `BatchTooLarge`; the limit is measured against the network's per
+    /// invocation write and ledger-entry caps, not guessed. See the contract
+    /// reference for the numbers.
+    pub fn settle_batch(env: Env, voucher_ids: Vec<u64>) -> Result<Vec<u64>, VoucherError> {
+        if voucher_ids.len() > MAX_SETTLE_BATCH {
+            return Err(VoucherError::BatchTooLarge);
+        }
+        let config = read_config(&env)?;
+        let mut settled = Vec::new(&env);
+        for voucher_id in voucher_ids.iter() {
+            // A duplicate of an id already settled earlier in this batch now
+            // reads as `Settled` and is skipped, so each voucher settles once.
+            let Ok(mut voucher) = read_voucher(&env, voucher_id) else {
+                continue;
+            };
+            if Self::settlement_ready(&env, &voucher).is_err() {
+                continue;
+            }
+            Self::pay_out(&env, &config, &mut voucher)?;
+            settled.push_back(voucher_id);
+        }
+        Ok(settled)
     }
 
     /// Returns escrow to the funder when care can no longer happen.
@@ -1343,6 +1391,45 @@ impl VoucherContract {
         Self::release_bond(&env, &config, &voucher, 0)
     }
 
+    /// Cancels a funded voucher and refunds the funder in full, with no fee.
+    ///
+    /// Only the voucher's funder may cancel it (`NotAuthorized`), and only
+    /// while it is still `Funded` (`InvalidStatus`): after the clinic has
+    /// claimed it, the clinic is expecting to be paid for care that may
+    /// already have happened, so the refund paths are `decline`, `release`
+    /// and `refund` instead. Cancelling twice is refused by the same status
+    /// check, because the first cancel leaves the voucher `Refunded`.
+    ///
+    /// The money moves through `pay_back`, the same path `refund` and
+    /// `decline` use, so the running escrow total, the clinic's exposure and
+    /// the persistent TTL are handled exactly as they are for any other
+    /// refund. The voucher keeps the terminal `Refunded` status: no new
+    /// status variant is introduced, so existing indexers, `statuses` callers
+    /// and the sponsor desk keep decoding it unchanged. `voucher_cancelled`
+    /// records *why* it was refunded.
+    pub fn cancel(env: Env, funder: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        funder.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.funder != funder {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Funded {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        let config = read_config(&env)?;
+        Self::pay_back(&env, &config, &mut voucher)?;
+
+        VoucherCancelled {
+            funder,
+            voucher_id,
+            amount: voucher.amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Admin resolves a dispute. `refund_funder` picks the winner.
     ///
     /// This is the protocol's honest weak point and it is not hidden:
@@ -1365,7 +1452,7 @@ impl VoucherContract {
         }
 
         let to_provider = if refund_funder { 0 } else { voucher.amount };
-        let fee = Self::fee_for(to_provider, config.fee_bps)?;
+        let fee = Self::fee_for(to_provider, Self::effective_fee_bps(&voucher, &config))?;
         if refund_funder {
             Self::pay_back(&env, &config, &mut voucher)?;
         } else {
@@ -1423,7 +1510,7 @@ impl VoucherContract {
             return Err(VoucherError::InvalidAmount);
         }
 
-        let fee = Self::fee_for(to_provider, config.fee_bps)?;
+        let fee = Self::fee_for(to_provider, Self::effective_fee_bps(&voucher, &config))?;
         let to_funder = voucher.amount - to_provider;
 
         Self::pay_split(&env, &config, &mut voucher, to_provider, fee, to_funder)?;
@@ -1689,6 +1776,104 @@ impl VoucherContract {
         Ok(())
     }
 
+    /// Proposes a new fee, default dispute window and fee account.
+    ///
+    /// The change is announced first and can only be activated by
+    /// `apply_config` after `CONFIG_CHANGE_DELAY_SECS` (72 hours), so a fee
+    /// rise cannot land without warning. The fee must not exceed
+    /// `MAX_FEE_BPS` (`InvalidFee`) and must still cover
+    /// `attester_share_bps` (`InvalidAttesterShare`), which is carved out of
+    /// it. The dispute window must lie within the admin-set bounds
+    /// (`InvalidDisputeWindow`).
+    ///
+    /// A voucher already funded keeps the fee it snapshotted; see `Voucher`.
+    /// Proposing again replaces the pending change and restarts the delay.
+    pub fn propose_config(
+        env: Env,
+        admin: Address,
+        fee_bps: u32,
+        dispute_window: u64,
+        fee_account: Address,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        if fee_bps > MAX_FEE_BPS {
+            return Err(VoucherError::InvalidFee);
+        }
+        if fee_bps < config.attester_share_bps {
+            return Err(VoucherError::InvalidAttesterShare);
+        }
+        let (min_window, max_window) = read_dispute_window_bounds(&env);
+        if dispute_window < min_window || dispute_window > max_window {
+            return Err(VoucherError::InvalidDisputeWindow);
+        }
+
+        let effective_at = env
+            .ledger()
+            .timestamp()
+            .checked_add(CONFIG_CHANGE_DELAY_SECS)
+            .ok_or(VoucherError::MathOverflow)?;
+        write_pending_config(
+            &env,
+            Some(PendingConfig {
+                fee_bps,
+                dispute_window,
+                fee_account: fee_account.clone(),
+                effective_at,
+            }),
+        );
+        extend_instance(&env);
+
+        ConfigProposed {
+            admin,
+            fee_bps,
+            dispute_window,
+            fee_account,
+            effective_at,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Activates the proposed configuration once its delay has passed.
+    ///
+    /// The admin signs, so activation is a deliberate act rather than
+    /// something a keeper can time. Fails with `NoPendingConfig` when nothing
+    /// is proposed and `ConfigChangeNotReady` before `effective_at`. Only
+    /// `fee_bps`, `dispute_window` and `fee_account` change; the token,
+    /// registry, receipt book, maximum amount and attester share do not.
+    pub fn apply_config(env: Env, admin: Address) -> Result<(), VoucherError> {
+        let mut config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        let pending = read_pending_config(&env).ok_or(VoucherError::NoPendingConfig)?;
+        if env.ledger().timestamp() < pending.effective_at {
+            return Err(VoucherError::ConfigChangeNotReady);
+        }
+        // The invariants were checked when proposed; check the one that could
+        // only move if the contract were upgraded under a pending proposal.
+        if pending.fee_bps < config.attester_share_bps {
+            return Err(VoucherError::InvalidAttesterShare);
+        }
+
+        config.fee_bps = pending.fee_bps;
+        config.dispute_window = pending.dispute_window;
+        config.fee_account = pending.fee_account.clone();
+        write_config(&env, &config);
+        write_pending_config(&env, None);
+        extend_instance(&env);
+
+        ConfigChanged {
+            admin,
+            fee_bps: pending.fee_bps,
+            dispute_window: pending.dispute_window,
+            fee_account: pending.fee_account,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Sets the bond a funder posts to dispute, in basis points of the voucher
     /// amount. `0`, the default, makes disputing free; the most allowed is
     /// `MAX_DISPUTE_BOND_BPS` (`InvalidDisputeBond`).
@@ -1946,6 +2131,11 @@ impl VoucherContract {
         read_config(&env)
     }
 
+    /// The configuration change waiting out its delay, or `None`.
+    pub fn get_pending_config(env: Env) -> Option<PendingConfig> {
+        read_pending_config(&env)
+    }
+
     pub fn next_voucher_id(env: Env) -> u64 {
         peek_next_id(&env)
     }
@@ -2088,12 +2278,6 @@ impl VoucherContract {
     ) -> Result<u64, VoucherError> {
         funder.require_auth();
 
-        // A clinic funding its own voucher could claim and settle care it
-        // never gave.
-        if funder == provider {
-            return Err(VoucherError::SelfFunded);
-        }
-
         if amount <= 0 {
             return Err(VoucherError::InvalidAmount);
         }
@@ -2119,6 +2303,16 @@ impl VoucherContract {
 
         let config = read_config(env)?;
         let registry = RegistryClient::new(env, &config.registry);
+        // Fund against the clinic that owns the provider today. A voucher
+        // funded to an old owner address after a transfer names the current
+        // owner, so its exposure, capacity and settlement all follow the
+        // clinic rather than a retired address.
+        let provider = registry.resolve_provider(&provider);
+        // A clinic funding its own voucher could claim and settle care it
+        // never gave.
+        if funder == provider {
+            return Err(VoucherError::SelfFunded);
+        }
 
         if !registry.is_active_provider(&provider) {
             return Err(VoucherError::ProviderNotActive);
@@ -2205,6 +2399,7 @@ impl VoucherContract {
             outcome_code: types::OUTCOME_UNSPECIFIED,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: config.fee_bps,
         };
 
         env.storage()
@@ -2237,7 +2432,7 @@ impl VoucherContract {
         provider.require_auth();
 
         let mut voucher = read_voucher(env, voucher_id)?;
-        if voucher.provider != provider {
+        if !Self::provider_is_caller(env, &voucher, &provider)? {
             return Err(VoucherError::NotAuthorized);
         }
         if voucher.status != VoucherStatus::Funded {
@@ -2293,6 +2488,51 @@ impl VoucherContract {
             .publish(env);
         }
         Ok(())
+    }
+
+    /// Whether `caller` is the clinic that owns this voucher's provider
+    /// today.
+    ///
+    /// Vouchers funded before a clinic changed owner store the old address.
+    /// The registry's permanent alias resolves it, so the new owner can claim,
+    /// decline, release, respond and be paid. The old owner cannot: the
+    /// comparison is always against the resolved address, never against the
+    /// stored one, so handing the clinic over also hands over its open
+    /// vouchers.
+    fn provider_is_caller(
+        env: &Env,
+        voucher: &Voucher,
+        caller: &Address,
+    ) -> Result<bool, VoucherError> {
+        let config = read_config(env)?;
+        let owner = RegistryClient::new(env, &config.registry).resolve_provider(&voucher.provider);
+        Ok(owner == *caller)
+    }
+
+    /// Whether a voucher may settle now: it must be attested, and its
+    /// dispute window must have closed. `settle` and `settle_batch` share
+    /// this check so batch eligibility cannot drift from single settlement.
+    fn settlement_ready(env: &Env, voucher: &Voucher) -> Result<(), VoucherError> {
+        if voucher.status != VoucherStatus::Attested {
+            return Err(VoucherError::InvalidStatus);
+        }
+        if env.ledger().timestamp() < voucher.dispute_deadline {
+            return Err(VoucherError::DisputeWindowOpen);
+        }
+        Ok(())
+    }
+
+    /// The fee basis points this voucher settles at.
+    ///
+    /// A voucher funded since the snapshot was introduced carries its own
+    /// `fee_bps`. One written before that settles at the current configured
+    /// fee, which is exactly the pre-snapshot behaviour.
+    fn effective_fee_bps(voucher: &Voucher, config: &Config) -> u32 {
+        if voucher.fee_bps == types::UNKNOWN_FEE_BPS {
+            config.fee_bps
+        } else {
+            voucher.fee_bps
+        }
     }
 
     /// Takes a voucher that is leaving escrow off its clinic's exposure.
@@ -2493,7 +2733,11 @@ impl VoucherContract {
     /// A voucher attested before attesters were stored has no attester to pay,
     /// so the whole fee goes to the fee account, as it did before.
     fn pay_out(env: &Env, config: &Config, voucher: &mut Voucher) -> Result<(), VoucherError> {
-        let fee = Self::fee_for(voucher.amount, config.fee_bps)?;
+        // The clinic that owns the provider today. A voucher funded before an
+        // ownership transfer stores the old address; the registry alias points
+        // it at the new owner so the money follows the clinic.
+        let payee = RegistryClient::new(env, &config.registry).resolve_provider(&voucher.provider);
+        let fee = Self::fee_for(voucher.amount, Self::effective_fee_bps(voucher, config))?;
         let net = voucher.amount - fee;
         let attester_share = match &voucher.attester {
             Some(_) => Self::bps_of(voucher.amount, config.attester_share_bps)?,
@@ -2510,7 +2754,7 @@ impl VoucherContract {
         write_voucher(env, voucher);
 
         Self::ensure_escrow_covers(env, &token_client, voucher.amount)?;
-        Self::send(env, &token_client, &voucher.provider, net)?;
+        Self::send(env, &token_client, &payee, net)?;
         if let Some(attester) = &voucher.attester {
             if attester_share > 0 {
                 Self::send(env, &token_client, attester, attester_share)?;
@@ -2522,10 +2766,10 @@ impl VoucherContract {
         decrease_open_escrow(env, voucher.amount)?;
         Self::release_exposure(env, voucher);
 
-        Self::mint_receipt(env, config, voucher, voucher.amount, fee)?;
+        Self::mint_receipt(env, config, voucher, &payee, voucher.amount)?;
 
         VoucherSettled {
-            provider: voucher.provider.clone(),
+            provider: payee,
             voucher_id: voucher.id,
             net,
             fee,
@@ -2548,6 +2792,7 @@ impl VoucherContract {
         fee: i128,
         to_funder: i128,
     ) -> Result<(), VoucherError> {
+        let payee = RegistryClient::new(env, &config.registry).resolve_provider(&voucher.provider);
         let net = to_provider - fee;
         let token_client = token::Client::new(env, &config.token);
 
@@ -2560,7 +2805,7 @@ impl VoucherContract {
 
         Self::ensure_escrow_covers(env, &token_client, voucher.amount)?;
         if net > 0 {
-            Self::send(env, &token_client, &voucher.provider, net)?;
+            Self::send(env, &token_client, &payee, net)?;
         }
         if fee > 0 {
             Self::send(env, &token_client, &config.fee_account, fee)?;
@@ -2575,7 +2820,7 @@ impl VoucherContract {
         // No care was paid for when the split sends everything back, so no
         // receipt is minted and the beneficiary's episode count stays put.
         if to_provider > 0 {
-            Self::mint_receipt(env, config, voucher, to_provider, fee)?;
+            Self::mint_receipt(env, config, voucher, &payee, to_provider)?;
         }
         Ok(())
     }
@@ -2607,18 +2852,19 @@ impl VoucherContract {
         // Removed before any transfer, so it can never be paid out twice.
         remove_dispute_bond(env, voucher.id);
         let token_client = token::Client::new(env, &config.token);
+        let payee = RegistryClient::new(env, &config.registry).resolve_provider(&voucher.provider);
         Self::ensure_escrow_covers(env, &token_client, bond)?;
         if returned > 0 {
             Self::send(env, &token_client, &voucher.funder, returned)?;
         }
         if forfeited > 0 {
-            Self::send(env, &token_client, &voucher.provider, forfeited)?;
+            Self::send(env, &token_client, &payee, forfeited)?;
         }
         decrease_open_escrow(env, bond)?;
 
         DisputeBondReleased {
             funder: voucher.funder.clone(),
-            provider: voucher.provider.clone(),
+            provider: payee,
             voucher_id: voucher.id,
             returned,
             forfeited,
@@ -2667,20 +2913,35 @@ impl VoucherContract {
         }
     }
 
-    /// Returns `amount` from escrow to the voucher's funders in proportion
-    /// to what each address paid in. A voucher with no recorded extra
-    /// contributions has one funder and receives everything.
-    fn refund_funders(
+    /// Mints the care receipt for `amount` gross to `payee`, or fails with
+    /// `ReceiptMintFailed`, which rolls back the payout it belongs to.
+    ///
+    /// `payee` is the clinic that owns the provider today, which may differ
+    /// from the address stored on a voucher funded before an ownership
+    /// transfer. The receipt names the clinic that was paid, so the
+    /// beneficiary's history follows the clinic. `amount` is the care paid
+    /// for and the fee is the voucher's snapshotted fee, so `fee + net` always
+    /// equals `amount`.
+    fn mint_receipt(
         env: &Env,
         config: &Config,
         voucher: &Voucher,
-        gross: i128,
-        fee: i128,
+        payee: &Address,
+        amount: i128,
     ) -> Result<(), VoucherError> {
-        let token_client = token::Client::new(env, &config.token);
-        let contributions = read_contributions(env, voucher.id);
-        if contributions.is_empty() {
-            return Self::send(env, &token_client, &voucher.funder, amount);
+        let fee = Self::fee_for(amount, Self::effective_fee_bps(voucher, config))?;
+        match ReceiptClient::new(env, &config.receipt_book).try_mint(
+            &env.current_contract_address(),
+            &voucher.id,
+            &voucher.beneficiary_ref,
+            payee,
+            &voucher.service_code,
+            &amount,
+            &fee,
+            &(amount - fee),
+        ) {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(VoucherError::ReceiptMintFailed),
         }
         let mut total: i128 = 0;
         for (_, share) in contributions.iter() {

@@ -16,6 +16,7 @@ use crate::{
 mod admin;
 mod attesters;
 mod listing;
+mod ownership;
 mod providers;
 mod services;
 mod tags;
@@ -1263,6 +1264,18 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`owner`", provider_addr),
     },
     AuthCase {
+        function: "propose_owner",
+        auth: signer("`owner`", provider_addr),
+    },
+    AuthCase {
+        function: "accept_owner",
+        auth: signer("`new_owner`", new_provider_addr),
+    },
+    AuthCase {
+        function: "resolve_provider",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "upsert_service",
         auth: signer("`provider_addr`", provider_addr),
     },
@@ -1648,6 +1661,19 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &ProviderCategory::Clinic,
             );
             client.retire(&f.provider, &REASON_VERIFIED);
+        }
+        "propose_owner" => {
+            activate(&f.f, &f.provider);
+            client.propose_owner(&f.provider, &f.new_provider);
+        }
+        "accept_owner" => {
+            activate(&f.f, &f.provider);
+            client.propose_owner(&f.provider, &f.new_provider);
+            client.accept_owner(&f.new_provider);
+        }
+        "resolve_provider" => {
+            activate(&f.f, &f.provider);
+            client.resolve_provider(&f.provider);
         }
         "upsert_service" => {
             activate(&f.f, &f.provider);

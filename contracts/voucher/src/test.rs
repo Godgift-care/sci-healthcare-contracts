@@ -3,16 +3,21 @@ use soroban_sdk::{testutils::Ledger, Address, Bytes, BytesN, Env};
 
 use std::string::ToString;
 
+mod batch;
+mod cancel;
+mod config;
+mod transfer;
+
 use soroban_sdk::{
     testutils::{Address as _, IssuerFlags, Ledger as _, StellarAssetContract},
     token, Address, Bytes, BytesN, Env, String,
 };
 
 use crate::{
-    Exposure, StatusTotals, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions,
-    VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
+    Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
+    CONFIG_CHANGE_DELAY_SECS, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
     DEFAULT_MAX_VOUCHER_AMOUNT, DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS,
-    MAX_BATCH_RESOLVE, MAX_DISPUTE_BOND_BPS, MAX_STATUSES_PER_CALL,
+    MAX_DISPUTE_BOND_BPS, MAX_SETTLE_BATCH, MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -3533,6 +3538,14 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (permissionless)"),
     },
     AuthCase {
+        function: "settle_batch",
+        auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "cancel",
+        auth: signer("`funder`", funder_addr),
+    },
+    AuthCase {
         function: "resolve_dispute",
         auth: signer("`admin`", admin_addr),
     },
@@ -3575,6 +3588,18 @@ const AUTH_MATRIX: &[AuthCase] = &[
     AuthCase {
         function: "activate_max_amount",
         auth: Auth::Free("none (permissionless)"),
+    },
+    AuthCase {
+        function: "propose_config",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "apply_config",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
+        function: "get_pending_config",
+        auth: Auth::Free("none (view)"),
     },
     AuthCase {
         function: "get_pending_max_amount",
@@ -3903,6 +3928,17 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             advance(env, 31 * 24 * 60 * 60);
             voucher.refund(&id);
         }
+        "settle_batch" => {
+            let id = fund(&f.f);
+            voucher.claim(&f.f.provider, &id);
+            voucher.attest(&f.f.attester, &id);
+            advance(env, DISPUTE_WINDOW + 1);
+            voucher.settle_batch(&soroban_sdk::Vec::from_array(env, [id]));
+        }
+        "cancel" => {
+            let id = fund(&f.f);
+            voucher.cancel(&f.f.funder, &id);
+        }
         "resolve_dispute" => {
             let id = fund(&f.f);
             voucher.claim(&f.f.provider, &id);
@@ -4001,6 +4037,17 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "statuses" => {
             let id = fund(&f.f);
             voucher.statuses(&soroban_sdk::Vec::from_array(env, [id]));
+        }
+        "propose_config" => {
+            voucher.propose_config(&f.f.admin, &FEE_BPS, &DISPUTE_WINDOW, &f.f.fee_account);
+        }
+        "apply_config" => {
+            voucher.propose_config(&f.f.admin, &FEE_BPS, &DISPUTE_WINDOW, &f.f.fee_account);
+            advance(env, CONFIG_CHANGE_DELAY_SECS + 1);
+            voucher.apply_config(&f.f.admin);
+        }
+        "get_pending_config" => {
+            voucher.get_pending_config();
         }
         "get_config" => {
             voucher.get_config();
@@ -7148,14 +7195,169 @@ fn settlement_pays_the_clinic_the_combined_amount() {
 
 // ----- settlement delay, dispute priority and aggregate views -----
 
-fn aggregate_row(f: &Fixture, provider: Option<&Address>, status: VoucherStatus) -> (u32, i128) {
-    let rows = match provider {
-        Some(address) => f.voucher.clinic_aggregates(address),
-        None => f.voucher.status_aggregates(),
-    };
-    for row in rows.iter() {
-        if row.status == status {
-            return (row.count, row.total);
+#[test]
+fn migrate_rewrites_every_legacy_voucher_layout_in_place() {
+    use soroban_sdk::{TryFromVal, Val, Vec};
+
+    let f = setup();
+    let current_id = fund(&f);
+    assert_eq!(current_id, 1);
+
+    let id_v1 = 2u64;
+    let id_v2 = 3u64;
+    let id_v3 = 4u64;
+    let id_v4 = 5u64;
+    let id_v5 = 6u64;
+    let expiry = START_TIME + 30 * 24 * 60 * 60;
+
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .instance()
+            .set(&crate::DataKey::NextId, &7u64);
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v1),
+            &crate::storage::StoredVoucherV1(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v2),
+            &crate::storage::StoredVoucherV2(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v3),
+            &crate::storage::StoredVoucherV3(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Disputed,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v4),
+            &crate::storage::StoredVoucherV4(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Disputed,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+                7,
+            ),
+        );
+        f.env.storage().persistent().set(
+            &crate::DataKey::Voucher(id_v5),
+            &crate::storage::StoredVoucherV5(
+                f.funder.clone(),
+                patient(&f.env),
+                f.provider.clone(),
+                CONSULT,
+                CONSULT_PRICE,
+                VoucherStatus::Attested,
+                START_TIME,
+                expiry,
+                START_TIME + 10,
+                START_TIME + 20,
+                START_TIME + 20 + DISPUTE_WINDOW,
+                Some(f.attester.clone()),
+                42,
+                START_TIME + 25,
+                7,
+                crate::types::OUTCOME_TREATED,
+            ),
+        );
+    });
+
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+
+    f.env.as_contract(&f.voucher.address, || {
+        for id in id_v1..=id_v5 {
+            let key = crate::DataKey::Voucher(id);
+            let raw: Val = f.env.storage().persistent().get(&key).unwrap();
+            let fields = Vec::<Val>::try_from_val(&f.env, &raw).unwrap();
+            assert_eq!(fields.len() as usize, 19, "voucher {id} was not rewritten");
+            let stored: crate::storage::StoredVoucher =
+                f.env.storage().persistent().get(&key).unwrap();
+            let voucher = stored.into_voucher(id);
+            assert_eq!(voucher.funder, f.funder);
+            assert_eq!(voucher.fee_bps, crate::UNKNOWN_FEE_BPS);
+            assert_eq!(voucher.beneficiary_ref, patient(&f.env));
+            assert_eq!(voucher.provider, f.provider);
+            assert_eq!(voucher.amount, CONSULT_PRICE);
+            assert_eq!(voucher.expires_at, expiry);
+            assert_eq!(voucher.co_funder, None);
+            assert_eq!(voucher.co_funder_share, 0);
+            if id == id_v1 {
+                assert_eq!(voucher.updated_ledger, 0);
+                assert_eq!(voucher.disputed_at, 0);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v2 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, 0);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v3 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 0);
+                assert_eq!(voucher.outcome_code, 0);
+            } else if id == id_v4 {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 7);
+                assert_eq!(voucher.outcome_code, 0);
+            } else {
+                assert_eq!(voucher.updated_ledger, 42);
+                assert_eq!(voucher.disputed_at, START_TIME + 25);
+                assert_eq!(voucher.response_code, 7);
+                assert_eq!(voucher.outcome_code, crate::types::OUTCOME_TREATED);
+            }
         }
     }
     panic!("aggregate view did not include the requested status");

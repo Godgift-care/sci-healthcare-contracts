@@ -14,13 +14,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "function_name": "set_category_gate",
+              "function_name": "add_category",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "bool": true
+                  "u32": 1
+                },
+                {
+                  "string": "Consultation"
                 }
               ]
             }
@@ -426,7 +429,10 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ContractInfo"
+                            "symbol": "Item"
+                          },
+                          {
+                            "u32": 1
                           }
                         ]
                       },
@@ -434,33 +440,29 @@
                         "map": [
                           {
                             "key": {
-                              "symbol": "features"
+                              "symbol": "active"
                             },
                             "val": {
-                              "u64": "511"
+                              "bool": true
                             }
                           },
                           {
                             "key": {
-                              "symbol": "version"
+                              "symbol": "code"
                             },
                             "val": {
-                              "u32": 512
+                              "u32": 1
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "label"
+                            },
+                            "val": {
+                              "string": "Consultation"
                             }
                           }
                         ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "Gate"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "bool": true
                       }
                     }
                   ]
