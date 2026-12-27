@@ -89,6 +89,10 @@ pub const MAX_STATUSES_PER_CALL: u32 = 50;
 /// Default intervals before expiry at which `check_voucher_expiry` warns:
 /// seven days and one day.
 pub const DEFAULT_EXPIRY_WARNING_INTERVALS: (u64, u64) = (7 * 24 * 60 * 60, 24 * 60 * 60);
+/// Most stale disputes `resolve_stale_disputes` resolves in one call.
+/// Bounds the work and the events of a single transaction, so a keeper
+/// clearing a backlog pages through it instead of hitting the ledger limits.
+pub const MAX_BATCH_RESOLVE: u32 = 20;
 
 #[contract]
 pub struct VoucherContract;
@@ -1162,8 +1166,333 @@ impl VoucherContract {
         Ok(())
     }
 
-        if amount < min_amount || (max_amount > 0 && amount > max_amount) {
-            return Err(105);
+    /// Releases escrow to the provider once the dispute window has closed.
+    ///
+    /// Permissionless: anyone may trigger settlement of an eligible
+    /// voucher, so a provider is never dependent on the funder or an
+    /// operator to get paid.
+    pub fn settle(env: Env, voucher_id: u64) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        let mut voucher = read_voucher(&env, voucher_id)?;
+
+        if voucher.status != VoucherStatus::Attested {
+            return Err(VoucherError::InvalidStatus);
+        }
+        if env.ledger().timestamp() < voucher.dispute_deadline {
+            return Err(VoucherError::DisputeWindowOpen);
+        }
+
+        Self::pay_out(&env, &config, &mut voucher)?;
+        Ok(())
+    }
+
+    /// Returns escrow to the funder when care can no longer happen.
+    ///
+    /// - A `Funded` voucher is refundable once it expires unclaimed, or
+    ///   immediately if its provider is no longer active in the registry.
+    ///   A clinic suspended after the voucher was funded cannot serve it,
+    ///   so the funder should not have to wait for expiry.
+    /// - A `Claimed` voucher that was never attested is refundable once
+    ///   `CLAIM_GRACE_SECS` have passed after expiry, so a claim alone can
+    ///   never lock the funder's money forever. Suspension does not shorten
+    ///   this path: care may already have been given before the clinic was
+    ///   suspended, and an attester may still confirm it.
+    /// - A `Disputed` voucher is refundable to the funder once
+    ///   `DISPUTE_RESOLUTION_SECS` have passed after the dispute, if the
+    ///   admin has not resolved it.
+    ///
+    /// Permissionless for the same reason as `settle`.
+    pub fn refund(env: Env, voucher_id: u64) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        let mut voucher = read_voucher(&env, voucher_id)?;
+
+        let refundable_at = Self::refundable_at_for(&env, &config, &voucher)?;
+        if env.ledger().timestamp() < refundable_at {
+            return Err(VoucherError::NotYetExpired);
+        }
+
+        Self::pay_back(&env, &config, &mut voucher)?;
+        // A dispute nobody resolved in time was not rejected, so a bond, if
+        // any, goes back in full.
+        Self::release_bond(&env, &config, &voucher, 0)
+    }
+
+    /// Admin resolves a dispute. `refund_funder` picks the winner.
+    ///
+    /// This is the protocol's honest weak point and it is not hidden:
+    /// resolution is a trusted human decision. It is scoped as narrowly as
+    /// possible — the admin can only route already-escrowed funds to one of
+    /// the two parties, and can never divert them elsewhere.
+    pub fn resolve_dispute(
+        env: Env,
+        admin: Address,
+        voucher_id: u64,
+        refund_funder: bool,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.status != VoucherStatus::Disputed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        let to_provider = if refund_funder { 0 } else { voucher.amount };
+        let fee = Self::fee_for(to_provider, config.fee_bps)?;
+        if refund_funder {
+            Self::pay_back(&env, &config, &mut voucher)?;
+        } else {
+            Self::pay_out(&env, &config, &mut voucher)?;
+        }
+        Self::release_bond(&env, &config, &voucher, to_provider)?;
+        if refund_funder {
+            Self::record_dispute_upheld(&env, &config, &voucher);
+        }
+
+        // Published last: the event is only emitted for a resolution whose
+        // transfers actually landed.
+        DisputeResolved {
+            admin,
+            voucher_id,
+            refunded_funder: refund_funder,
+            to_provider,
+            fee,
+            to_funder: voucher.amount - to_provider,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Admin resolves a dispute by splitting the escrow between the parties.
+    ///
+    /// `to_provider` is the gross part of the voucher awarded to the clinic,
+    /// from `0` to the voucher amount. The clinic receives `to_provider` minus
+    /// the protocol fee on that part, the fee account receives the fee, and the
+    /// funder receives the rest. The three amounts add up to the voucher amount
+    /// exactly, whatever `to_provider` is.
+    ///
+    /// A split of `0` is a full refund and a split of the whole amount is a
+    /// full payout; in between, the voucher ends `Settled` because some care
+    /// was paid for. A care receipt is minted only when the clinic receives
+    /// something, so no receipt exists for a split that refunds everything.
+    ///
+    /// Like `resolve_dispute`, this is a trusted admin decision, but it can
+    /// still route escrow only to the clinic, the fee account and the funder.
+    pub fn resolve_split(
+        env: Env,
+        admin: Address,
+        voucher_id: u64,
+        to_provider: i128,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.status != VoucherStatus::Disputed {
+            return Err(VoucherError::InvalidStatus);
+        }
+        if to_provider < 0 || to_provider > voucher.amount {
+            return Err(VoucherError::InvalidAmount);
+        }
+
+        let fee = Self::fee_for(to_provider, config.fee_bps)?;
+        let to_funder = voucher.amount - to_provider;
+
+        Self::pay_split(&env, &config, &mut voucher, to_provider, fee, to_funder)?;
+        Self::release_bond(&env, &config, &voucher, to_provider)?;
+        if to_provider == 0 {
+            Self::record_dispute_upheld(&env, &config, &voucher);
+        }
+
+        DisputeResolved {
+            admin,
+            voucher_id,
+            refunded_funder: to_provider == 0,
+            to_provider,
+            fee,
+            to_funder,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Resolves a batch of stale disputes under the default rule: the whole
+    /// voucher goes back to the funder, as the permissionless `refund` does
+    /// once a dispute has waited `DISPUTE_RESOLUTION_SECS` (30 days).
+    ///
+    /// `voucher_ids` must hold between 1 and `MAX_BATCH_RESOLVE` ids
+    /// (`EmptyBatch`, `BatchTooLarge`), so a keeper clearing a backlog pays
+    /// for a bounded transaction. Every listed voucher must exist, be
+    /// `Disputed`, and be at or past its resolution deadline: `disputed_at +
+    /// DISPUTE_RESOLUTION_SECS` (`VoucherNotFound`, `InvalidStatus`,
+    /// `NotYetExpired`).
+    ///
+    /// All or nothing: if any id fails, the whole call reverts and no voucher
+    /// is resolved. Each resolution emits its own `DisputeResolved` and
+    /// `VoucherRefunded` event, exactly as `resolve_dispute(..., true)` does.
+    /// Returns how many vouchers were resolved.
+    pub fn resolve_stale_disputes(
+        env: Env,
+        admin: Address,
+        voucher_ids: Vec<u64>,
+    ) -> Result<u32, VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if voucher_ids.is_empty() {
+            return Err(VoucherError::EmptyBatch);
+        }
+        if voucher_ids.len() > MAX_BATCH_RESOLVE {
+            return Err(VoucherError::BatchTooLarge);
+        }
+
+        let now = env.ledger().timestamp();
+        let mut resolved: u32 = 0;
+        for index in 0..voucher_ids.len() {
+            let voucher_id = voucher_ids.get_unchecked(index);
+            let mut voucher = read_voucher(&env, voucher_id)?;
+            if voucher.status != VoucherStatus::Disputed {
+                return Err(VoucherError::InvalidStatus);
+            }
+            let deadline = voucher
+                .disputed_at
+                .checked_add(DISPUTE_RESOLUTION_SECS)
+                .ok_or(VoucherError::MathOverflow)?;
+            if now < deadline {
+                return Err(VoucherError::NotYetExpired);
+            }
+
+            Self::pay_back(&env, &config, &mut voucher)?;
+
+            // Published after the refund landed, with the same fields as
+            // `resolve_dispute(admin, voucher_id, true)`.
+            DisputeResolved {
+                admin: admin.clone(),
+                voucher_id,
+                refunded_funder: true,
+                to_provider: 0,
+                fee: 0,
+                to_funder: voucher.amount,
+            }
+            .publish(&env);
+            resolved += 1;
+        }
+        Ok(resolved)
+    }
+
+    // ----- administration -----
+
+    /// Nominates a new admin. Takes effect only once they accept.
+    ///
+    /// Two steps so a typo in the new address cannot permanently strand
+    /// dispute resolution. Proposing again replaces the earlier nominee.
+    pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
+        AdminProposed {
+            admin,
+            pending_admin: new_admin,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The nominated address accepts and becomes admin.
+    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), VoucherError> {
+        let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
+
+        let mut config = read_config(&env)?;
+        config.admin = new_admin.clone();
+        write_config(&env, &config);
+        AdminChanged { new_admin }.publish(&env);
+        Ok(())
+    }
+
+    /// Sets how many attestations one attester may make per UTC day.
+    ///
+    /// Takes effect at once, including for today's count. Must be at least
+    /// 1: to stop an attester entirely, remove it from the registry.
+    pub fn set_attestation_cap(env: Env, admin: Address, cap: u32) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if cap == 0 {
+            return Err(VoucherError::InvalidAttestationCap);
+        }
+
+        write_attestation_cap(&env, cap);
+        extend_instance(&env);
+        AttestationCapChanged { admin, cap }.publish(&env);
+        Ok(())
+    }
+
+    /// Sets the range a funder's per-voucher dispute window must fall in.
+    ///
+    /// `min` must be at least 1 and no more than `max`
+    /// (`InvalidDisputeWindow`). Affects vouchers funded afterwards; a voucher
+    /// keeps the window it was funded with.
+    pub fn set_dispute_window_bounds(
+        env: Env,
+        admin: Address,
+        min: u64,
+        max: u64,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        if min == 0 || min > max {
+            return Err(VoucherError::InvalidDisputeWindow);
+        }
+
+        write_dispute_window_bounds(&env, (min, max));
+        extend_instance(&env);
+        DisputeWindowBoundsChanged { admin, min, max }.publish(&env);
+        Ok(())
+    }
+
+    /// Sets the intervals before expiry at which `check_voucher_expiry`
+    /// warns, in seconds. Each interval must be positive
+    /// (`InvalidExpiryWarningInterval` otherwise). An empty list disables
+    /// warnings; the default is `DEFAULT_EXPIRY_WARNING_INTERVALS`
+    /// (seven days and one day).
+    pub fn set_expiry_warning_intervals(
+        env: Env,
+        admin: Address,
+        intervals: Vec<u64>,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        for interval in intervals.iter() {
+            if interval == 0 {
+                return Err(VoucherError::InvalidExpiryWarningInterval);
+            }
+        }
+
+        write_expiry_warning_intervals(&env, &intervals);
+        extend_instance(&env);
+        Ok(())
+    }
+
+    /// Intervals before expiry at which `check_voucher_expiry` warns.
+    /// Empty means warnings are disabled.
+    pub fn get_expiry_warning_intervals(env: Env) -> Vec<u64> {
+        read_expiry_warning_intervals(&env)
+    }
+
+    /// Permissionless: fires `VoucherExpiringSoon` for the smallest configured
+    /// interval that is due and has not yet been warned for this voucher.
+    ///
+    /// Returns whether a warning fired on this call. Only a `Funded` or
+    /// `Claimed` voucher that has not yet expired is considered, so a settled,
+    /// refunded, attested or disputed voucher is never warned. Callers can
+    /// poll this like `settle` and `refund`; calling it early, late or again
+    /// after a warning has fired does nothing harmful.
+    pub fn check_voucher_expiry(env: Env, voucher_id: u64) -> Result<bool, VoucherError> {
+        let voucher = read_voucher(&env, voucher_id)?;
+        if !matches!(
+            voucher.status,
+            VoucherStatus::Funded | VoucherStatus::Claimed
+        ) {
+            return Ok(false);
         }
         let now = env.ledger().timestamp();
         if now >= voucher.expires_at {

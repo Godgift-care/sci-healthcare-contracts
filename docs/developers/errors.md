@@ -113,12 +113,9 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
-| 55 | `InvalidContribution` | The contribution amount is not positive. | Pass a positive amount. |
-| 56 | `InvalidSeriesInterval` | The series interval is zero. | Pass a positive interval in seconds. |
-| 57 | `SeriesNotDue` | The next series voucher is not due yet. | Wait until `next_issue_at`. |
-| 58 | `SeriesInactive` | The series has been stopped. | Reactivate it with `set_series_active`. |
-| 59 | `SeriesNotFound` | No series has that id. | Check the series id. |
-| 60 | `MemoNotAllowed` | `set_memo` was called on a voucher that is not `Funded`. | Set the memo before the clinic claims it. |
+| 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
+| 56 | `EmptyBatch` | `resolve_stale_disputes` was called with no voucher ids. | Pass at least one id. |
+| 57 | `BatchTooLarge` | `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`. | Split the list into smaller calls. |
 
 ## receipt
 

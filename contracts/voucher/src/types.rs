@@ -385,18 +385,12 @@ pub enum VoucherError {
     InvalidDisputeBond = 53,
     /// An expiry warning interval was zero.
     InvalidExpiryWarningInterval = 54,
-    /// The contribution amount is not positive.
-    InvalidContribution = 55,
-    /// The series interval must be positive.
-    InvalidSeriesInterval = 56,
-    /// The next series voucher is not due yet.
-    SeriesNotDue = 57,
-    /// The series is inactive.
-    SeriesInactive = 58,
-    /// No series has that id.
-    SeriesNotFound = 59,
-    /// A memo is only valid on a funded voucher.
-    MemoNotAllowed = 60,
+    /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
+    InvalidEscrowCapWarnBps = 55,
+    /// `resolve_stale_disputes` was called with an empty list of ids.
+    EmptyBatch = 56,
+    /// `resolve_stale_disputes` listed more ids than `MAX_BATCH_RESOLVE`.
+    BatchTooLarge = 57,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

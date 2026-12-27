@@ -189,20 +189,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_expiry_warning_intervals",
+              "function_name": "set_presence_threshold",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "vec": [
-                    {
-                      "u64": "604800"
-                    },
-                    {
-                      "u64": "86400"
-                    }
-                  ]
+                  "i128": "30000000"
                 }
               ]
             }
@@ -1000,27 +993,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ExpiryWarningIntervals"
+                            "symbol": "PresenceThreshold"
                           }
                         ]
                       },
                       "val": {
                         "i128": "30000000"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "u64": "604800"
-                          },
-                          {
-                            "u64": "86400"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]

@@ -189,13 +189,13 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_fee_bps",
+              "function_name": "set_dispute_bond_bps",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "u32": 75
+                  "u32": 500
                 }
               ]
             }
@@ -988,6 +988,18 @@
                           }
                         ]
                       }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "DisputeBondBps"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u32": 500
+                      }
                     }
                   ]
                 }
@@ -1255,7 +1267,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "fee_bps_changed"
+                "symbol": "dispute_bond_changed"
               },
               {
                 "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -1265,10 +1277,10 @@
               "map": [
                 {
                   "key": {
-                    "symbol": "fee_bps"
+                    "symbol": "bps"
                   },
                   "val": {
-                    "u32": 75
+                    "u32": 500
                   }
                 }
               ]

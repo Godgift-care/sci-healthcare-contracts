@@ -189,13 +189,10 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "upgrade",
+              "function_name": "migrate",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                },
-                {
-                  "bytes": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6"
                 }
               ]
             }
@@ -993,12 +990,12 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "UpgradeAuthority"
+                            "symbol": "StorageVersion"
                           }
                         ]
                       },
                       "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                        "u32": 1
                       }
                     }
                   ]

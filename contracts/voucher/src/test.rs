@@ -1,8 +1,63 @@
 use super::*;
 use soroban_sdk::{testutils::Ledger, Address, Bytes, BytesN, Env};
 
-#[test]
-fn test_voucher_bounds_and_pause() {
+use std::string::ToString;
+
+use soroban_sdk::{
+    testutils::{Address as _, IssuerFlags, Ledger as _, StellarAssetContract},
+    token, Address, Bytes, BytesN, Env, String,
+};
+
+use crate::{
+    Exposure, StatusTotals, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions,
+    VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
+    DEFAULT_MAX_VOUCHER_AMOUNT, DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS,
+    MAX_BATCH_RESOLVE, MAX_DISPUTE_BOND_BPS, MAX_STATUSES_PER_CALL,
+};
+use sci_receipt::{ReceiptBook, ReceiptBookClient};
+use sci_registry::{
+    ProviderCategory, ProviderStatus, Registry, RegistryClient, MIN_PRICE_NOTICE_SECS,
+};
+
+const DISPUTE_WINDOW: u64 = 72 * 60 * 60; // 72 hours
+const FEE_BPS: u32 = 100; // 1%
+/// Half the protocol fee (50 of the 100 fee basis points) goes to the
+/// attester in the default fixture. `Fee account receives` tests allow for it.
+const ATTESTER_SHARE_BPS: u32 = 50;
+const START_TIME: u64 = 1_700_000_000;
+const CONSULT: u32 = 101;
+const CONSULT_PRICE: i128 = 30_000_000; // 3.00 USDC at 7 decimals
+const MAX_OVERPAID: i128 = CONSULT_PRICE + CONSULT_PRICE / 5;
+const MID_OVERPAID: i128 = CONSULT_PRICE + CONSULT_PRICE / 10;
+/// Registry reason code for a routine activation; see `docs/protocol/trust.md`.
+const REASON_VERIFIED: u32 = 1;
+/// Registry reason code given when a clinic closes, see the same table.
+const REASON_CLOSED: u32 = 5;
+
+struct Fixture {
+    env: Env,
+    voucher: VoucherEscrowClient<'static>,
+    registry: RegistryClient<'static>,
+    receipts: ReceiptBookClient<'static>,
+    token: token::Client<'static>,
+    /// The settlement token's issuer side, for clawback and freeze tests.
+    sac: StellarAssetContract,
+    admin: Address,
+    funder: Address,
+    provider: Address,
+    attester: Address,
+    fee_account: Address,
+}
+
+fn setup() -> Fixture {
+    setup_with(FEE_BPS, ATTESTER_SHARE_BPS)
+}
+
+fn setup_with(fee_bps: u32, attester_share_bps: u32) -> Fixture {
+    setup_with_max_amount(fee_bps, attester_share_bps, DEFAULT_MAX_VOUCHER_AMOUNT)
+}
+
+fn setup_with_max_amount(fee_bps: u32, attester_share_bps: u32, max_amount: i128) -> Fixture {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -1837,6 +1892,159 @@ fn cannot_split_an_undisputed_voucher() {
     assert_eq!(err, VoucherError::InvalidStatus);
 }
 
+#[test]
+fn stale_disputes_resolve_in_one_batch() {
+    let f = setup();
+    let before = f.token.balance(&f.funder);
+    let first = fund(&f);
+    let second = fund(&f);
+    let third = fund(&f);
+    for id in [first, second, third] {
+        f.voucher.claim(&f.provider, &id);
+        f.voucher.dispute(&f.funder, &id, &1u32);
+    }
+    advance(&f.env, DISPUTE_RESOLUTION_SECS);
+
+    let ids = soroban_sdk::Vec::from_array(&f.env, [first, second, third]);
+    let resolved = f.voucher.resolve_stale_disputes(&f.admin, &ids);
+
+    assert_eq!(resolved, 3);
+
+    // Read this contract's events before any other call replaces the list of
+    // the last invocation.
+    let events = f.env.events().all().filter_by_contract(&f.voucher.address);
+    let list = events.events();
+    let resolved_events: Vec<ContractEvent> = list
+        .iter()
+        .filter(|e| symbol(&topics(e)[0]) == Some("dispute_resolved"))
+        .cloned()
+        .collect();
+    assert_eq!(resolved_events.len(), 3);
+    for (e, id) in resolved_events.iter().zip([first, second, third]) {
+        assert_eq!(field_u64(e, "voucher_id"), id);
+        assert!(field_bool(e, "refunded_funder"));
+        assert_eq!(field_i128(e, "to_provider"), 0);
+        assert_eq!(field_i128(e, "fee"), 0);
+        assert_eq!(field_i128(e, "to_funder"), CONSULT_PRICE);
+    }
+    let refunded_events: Vec<ContractEvent> = list
+        .iter()
+        .filter(|e| symbol(&topics(e)[0]) == Some("voucher_refunded"))
+        .cloned()
+        .collect();
+    assert_eq!(refunded_events.len(), 3);
+
+    assert_eq!(f.token.balance(&f.funder), before);
+    assert_eq!(f.token.balance(&f.provider), 0);
+    assert_eq!(f.token.balance(&f.fee_account), 0);
+    assert_escrow(&f, 0);
+    for id in [first, second, third] {
+        assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+    }
+}
+
+#[test]
+fn non_admin_cannot_resolve_stale_disputes() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+    advance(&f.env, DISPUTE_RESOLUTION_SECS);
+    let impostor = Address::generate(&f.env);
+
+    let ids = soroban_sdk::Vec::from_array(&f.env, [id]);
+    let err = f
+        .voucher
+        .try_resolve_stale_disputes(&impostor, &ids)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Disputed);
+}
+
+#[test]
+fn batch_resolve_rejects_an_empty_or_oversized_list() {
+    let f = setup();
+    let empty = soroban_sdk::Vec::new(&f.env);
+    let err = f
+        .voucher
+        .try_resolve_stale_disputes(&f.admin, &empty)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::EmptyBatch);
+
+    let mut oversized = soroban_sdk::Vec::new(&f.env);
+    for _ in 0..=MAX_BATCH_RESOLVE {
+        oversized.push_back(1u64);
+    }
+    let err = f
+        .voucher
+        .try_resolve_stale_disputes(&f.admin, &oversized)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::BatchTooLarge);
+}
+
+#[test]
+fn batch_resolve_reverts_the_whole_batch_when_one_dispute_is_not_stale() {
+    let f = setup();
+    let before = f.token.balance(&f.funder);
+    let stale = fund(&f);
+    f.voucher.claim(&f.provider, &stale);
+    f.voucher.dispute(&f.funder, &stale, &1u32);
+    advance(&f.env, DISPUTE_RESOLUTION_SECS - 1);
+
+    let fresh = fund(&f);
+    f.voucher.claim(&f.provider, &fresh);
+    f.voucher.dispute(&f.funder, &fresh, &1u32);
+    advance(&f.env, 1);
+
+    let ids = soroban_sdk::Vec::from_array(&f.env, [stale, fresh]);
+    let err = f
+        .voucher
+        .try_resolve_stale_disputes(&f.admin, &ids)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotYetExpired);
+    assert_eq!(
+        f.voucher.get_voucher(&stale).status,
+        VoucherStatus::Disputed
+    );
+    assert_eq!(
+        f.voucher.get_voucher(&fresh).status,
+        VoucherStatus::Disputed
+    );
+    assert_eq!(f.token.balance(&f.funder), before - 2 * CONSULT_PRICE);
+    assert_escrow(&f, 2 * CONSULT_PRICE);
+}
+
+#[test]
+fn batch_resolve_rejects_unknown_or_undisputed_vouchers() {
+    let f = setup();
+    let undiscounted = fund(&f);
+    let ids = soroban_sdk::Vec::from_array(&f.env, [undiscounted]);
+    let err = f
+        .voucher
+        .try_resolve_stale_disputes(&f.admin, &ids)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::InvalidStatus);
+
+    let missing = soroban_sdk::Vec::from_array(&f.env, [999u64]);
+    let err = f
+        .voucher
+        .try_resolve_stale_disputes(&f.admin, &missing)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::VoucherNotFound);
+}
+
 // ----- storage version / migration -----
 
 #[test]
@@ -2744,6 +2952,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "resolve_stale_disputes",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "set_attestation_cap",
         auth: signer("`admin`", admin_addr),
     },
@@ -3088,6 +3300,13 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
             voucher.claim(&f.f.provider, &id);
             voucher.dispute(&f.f.funder, &id, &1u32);
             voucher.resolve_split(&f.f.admin, &id, &(CONSULT_PRICE / 2));
+        }
+        "resolve_stale_disputes" => {
+            let id = fund(&f.f);
+            voucher.claim(&f.f.provider, &id);
+            voucher.dispute(&f.f.funder, &id, &1u32);
+            advance(env, DISPUTE_RESOLUTION_SECS);
+            voucher.resolve_stale_disputes(&f.f.admin, &soroban_sdk::Vec::from_array(env, [id]));
         }
         "set_attestation_cap" => {
             voucher.set_attestation_cap(&f.f.admin, &10);
