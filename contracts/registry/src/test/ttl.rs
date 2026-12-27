@@ -120,7 +120,8 @@ fn archived_service_is_restored_intact_and_extended_on_read() {
     let f = setup();
     let provider = register_active_provider(&f);
     let label = String::from_str(&f.env, "Outpatient consult");
-    f.client.upsert_service(&provider, &CONSULT, &label, &PRICE);
+    f.client
+        .upsert_service(&provider, &CONSULT, &label, &PRICE, &None::<String>);
     let key = DataKey::Service(provider.clone(), CONSULT);
     assert_eq!(persistent_ttl(&f, &key), NINETY_DAYS);
     let service_live_until = persistent_live_until(&f, &key);
@@ -405,7 +406,13 @@ fn archived_instance_restores_every_key_intact_and_write_bumps_ttl() {
     // is still refused, cleanly, while the catalogued one is accepted.
     let err = f
         .client
-        .try_upsert_service(&provider, &999u32, &String::from_str(&f.env, "Any"), &PRICE)
+        .try_upsert_service(
+            &provider,
+            &999u32,
+            &String::from_str(&f.env, "Any"),
+            &PRICE,
+            &None::<String>,
+        )
         .err()
         .unwrap()
         .unwrap();
@@ -415,6 +422,7 @@ fn archived_instance_restores_every_key_intact_and_write_bumps_ttl() {
         &CONSULT,
         &String::from_str(&f.env, "Outpatient consult"),
         &PRICE,
+        &None::<String>,
     );
 
     // The pending handover is still usable, and accepting it is a write

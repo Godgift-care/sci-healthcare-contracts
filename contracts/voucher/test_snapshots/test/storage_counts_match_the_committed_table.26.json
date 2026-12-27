@@ -129,7 +129,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -188,13 +189,20 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-              "function_name": "set_presence_threshold",
+              "function_name": "set_expiry_warning_intervals",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                 },
                 {
-                  "i128": "30000000"
+                  "vec": [
+                    {
+                      "u64": "604800"
+                    },
+                    {
+                      "u64": "86400"
+                    }
+                  ]
                 }
               ]
             }
@@ -752,6 +760,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "pending_price"
                     },
                     "val": {
@@ -980,12 +994,19 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "PresenceThreshold"
+                            "symbol": "ExpiryWarningIntervals"
                           }
                         ]
                       },
                       "val": {
-                        "i128": "30000000"
+                        "vec": [
+                          {
+                            "u64": "604800"
+                          },
+                          {
+                            "u64": "86400"
+                          }
+                        ]
                       }
                     }
                   ]
@@ -1244,38 +1265,5 @@
       }
     ]
   },
-  "events": [
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "presence_threshold_changed"
-              },
-              {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-              }
-            ],
-            "data": {
-              "map": [
-                {
-                  "key": {
-                    "symbol": "threshold"
-                  },
-                  "val": {
-                    "i128": "30000000"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      },
-      "failed_call": false
-    }
-  ]
+  "events": []
 }

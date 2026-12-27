@@ -83,7 +83,8 @@
                 },
                 {
                   "i128": "100"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -378,6 +379,12 @@
                     "val": {
                       "string": "Any"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "metadata_uri"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

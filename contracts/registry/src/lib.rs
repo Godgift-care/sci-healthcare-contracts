@@ -54,6 +54,8 @@ pub const MAX_NAME_LEN: u32 = 64;
 
 /// Maximum length of a service label in characters.
 pub const MAX_LABEL_LEN: u32 = 48;
+/// Longest `metadata_uri` a service may carry, in bytes.
+pub const MAX_METADATA_URI_LEN: u32 = 256;
 
 /// Maximum number of specialisation tags a single provider may set.
 pub const MAX_TAGS_PER_PROVIDER: u32 = 5;
@@ -639,6 +641,7 @@ impl Registry {
         code: u32,
         label: String,
         price: i128,
+        metadata_uri: Option<String>,
     ) -> Result<(), RegistryError> {
         provider_addr.require_auth();
 
@@ -650,6 +653,11 @@ impl Registry {
         }
         if label.len() > MAX_LABEL_LEN {
             return Err(RegistryError::ValueTooLong);
+        }
+        if let Some(ref uri) = metadata_uri {
+            if uri.len() > MAX_METADATA_URI_LEN {
+                return Err(RegistryError::MetadataUriTooLong);
+            }
         }
 
         let provider = read_provider(&env, &provider_addr)?;
@@ -668,6 +676,7 @@ impl Registry {
                     label: label.clone(),
                     price,
                     active: true,
+                    metadata_uri: metadata_uri.clone(),
                     ..existing
                 }
             }
@@ -682,6 +691,7 @@ impl Registry {
                     available: true,
                     pending_price: 0,
                     effective_at: 0,
+                    metadata_uri: metadata_uri.clone(),
                 }
             }
         };
@@ -693,6 +703,7 @@ impl Registry {
             code,
             label,
             price,
+            metadata_uri,
         }
         .publish(&env);
         Ok(())

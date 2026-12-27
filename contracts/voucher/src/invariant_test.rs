@@ -132,6 +132,7 @@ fn setup() -> Fixture {
         &SERVICE,
         &String::from_str(&env, "Simulated consult"),
         &PRICE,
+        &None::<String>,
     );
     registry.add_attester(&admin, &attester);
 

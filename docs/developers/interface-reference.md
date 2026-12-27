@@ -720,7 +720,7 @@ Reference version: `0.2.0`.
 
 #### `upsert_service`
 
-`upsert_service(provider_addr: Address, code: u32, label: String, price: i128) -> Result<(), RegistryError>`
+`upsert_service(provider_addr: Address, code: u32, label: String, price: i128, metadata_uri: Option<{"value_type":"string"}>) -> Result<(), RegistryError>`
 
 > Creates or updates a service the provider bills for.
 >
@@ -739,6 +739,7 @@ Reference version: `0.2.0`.
 | `code` | `u32` | — |
 | `label` | `String` | — |
 | `price` | `i128` | — |
+| `metadata_uri` | `Option<{"value_type":"string"}>` | — |
 
 #### `version`
 
@@ -958,6 +959,7 @@ Topics: `service_upserted`
 | `code` | topic list | `u32` | — |
 | `label` | data | `String` | — |
 | `price` | data | `i128` | — |
+| `metadata_uri` | data | `Option<{"value_type":"string"}>` | The service's off-chain metadata URI, or `None` when it has none. |
 
 #### `upgraded`
 
@@ -1067,6 +1069,7 @@ Topics: `voucher_contract_set`
 | 18 | `TokenTransferFailed` | — |
 | 19 | `TokenAmountMismatch` | — |
 | 20 | `ValueTooLong` | A provider name or service label exceeds its maximum length. |
+| 22 | `MetadataUriTooLong` | `upsert_service` was given a `metadata_uri` longer than `MAX_METADATA_URI_LEN`. |
 | 90 | `UnknownCategory` | — |
 | 91 | `CategoryDeprecated` | — |
 | 92 | `CategoryExists` | — |
@@ -1208,6 +1211,7 @@ Struct.
 | `code` | `u32` | — |
 | `effective_at` | `u64` | When `pending_price` takes effect. 0 if nothing is scheduled. |
 | `label` | `String` | — |
+| `metadata_uri` | `Option<{"value_type":"string"}>` | Optional off-chain metadata URI describing this service, bounded to `MAX_METADATA_URI_LEN` bytes. `None` for services without one. |
 | `pending_price` | `i128` | Price scheduled by `schedule_service_price`, or 0 if none. Replaces `price` once the ledger reaches `effective_at`. |
 | `price` | `i128` | Price in the smallest unit of the settlement token. |
 
@@ -1367,7 +1371,7 @@ Union.
 
 ## voucher
 
-58 functions, 1 error enum, 30 events, 22 custom types.
+60 functions, 1 error enum, 31 events, 23 custom types.
 
 ### Functions
 
@@ -1709,6 +1713,12 @@ Union.
 
 > Value above which a voucher must carry a presence commitment; `0`
 > means the protocol imposes no requirement.
+
+#### `get_rounding_policy`
+
+`get_rounding_policy() -> RoundingPolicy`
+
+> The active fee-rounding policy. `Down` when the admin never set one.
 
 #### `get_storage_version`
 
@@ -2104,6 +2114,22 @@ Union.
 | `admin` | `Address` | — |
 | `threshold` | `i128` | — |
 
+#### `set_rounding_policy`
+
+`set_rounding_policy(admin: Address, policy: RoundingPolicy) -> Result<(), VoucherError>`
+
+> Sets how basis-point arithmetic rounds its remainder. Admin only.
+>
+> The protocol fee is `amount * fee_bps / 10_000`; when that does not
+> divide evenly the policy decides who keeps the fraction. `Down`, the
+> default, leaves it with the clinic, which is what the contract did
+> before the policy was configurable.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `policy` | `RoundingPolicy` | — |
+
 #### `settle`
 
 `settle(voucher_id: u64) -> Result<(), VoucherError>`
@@ -2427,6 +2453,19 @@ Topics: `presence_threshold_changed`
 | `admin` | topic list | `Address` | — |
 | `threshold` | data | `i128` | — |
 
+#### `rounding_policy_changed`
+
+Struct `RoundingPolicyChanged`; data format `map`.
+
+> The admin changed the fee-rounding policy.
+
+Topics: `rounding_policy_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `policy` | data | `RoundingPolicy` | — |
+
 #### `upgraded`
 
 Struct `Upgraded`; data format `map`.
@@ -2680,6 +2719,7 @@ Topics: `voucher_settled`
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS`. |
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
+| 57 | `InvalidRoundingPolicy` | `set_rounding_policy` was given a value outside `RoundingPolicy`. |
 
 ### Types
 
@@ -2999,6 +3039,21 @@ Struct.
 | `dispute_window` | `Option<{"value_type":"u64"}>` | Seconds the funder has to dispute after attestation, in place of the protocol-wide `Config.dispute_window`. Must lie within the dispute window bounds. |
 | `presence_commitment` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | SHA-256 of a secret the funder gives the patient. When set, the clinic can only claim with `claim_with_proof`, revealing the secret, which shows it had the patient in front of it. |
 
+#### `RoundingPolicy`
+
+Enum.
+
+> How fractional stroops from basis-point arithmetic are rounded.
+>
+> The protocol fee is `amount * fee_bps / 10_000`. When this does not divide
+> evenly, the remainder must go somewhere. The policy decides where.
+
+| Case | Value | Description |
+| --- | --- | --- |
+| `Down` | 0 | Truncate toward zero \xe2\x80\x94 the clinic keeps the fraction. This is the implicit behaviour before the policy was configurable. |
+| `Nearest` | 1 | Round to the nearest stroop; ties go to the protocol. |
+| `Up` | 2 | Round up \xe2\x80\x94 the protocol keeps the fraction. |
+
 #### `VoucherStatus`
 
 Enum.
@@ -3065,6 +3120,7 @@ Union.
 | --- | --- | --- |
 | `Config` | `()` | — |
 | `NextId` | `()` | — |
+| `RoundingPolicy` | `()` | How basis-point arithmetic rounds its remainder. Absent means `RoundingPolicy::Down` (the pre-configuration default). |
 | `Voucher` | `(u64)` | — |
 | `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
 | `PendingMaxAmount` | `()` | The pending voucher amount cap and the earliest time it may be activated. |

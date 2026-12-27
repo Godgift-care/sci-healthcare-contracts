@@ -59,15 +59,16 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, EscrowCapWarnBpsChanged, EscrowCapWarning,
-    Initialized, MaxAmountChanged, PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested,
-    VoucherClaimed, VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed,
-    VoucherExpiringSoon, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
+    Initialized, MaxAmountChanged, PresenceThresholdChanged, RoundingPolicyChanged,
+    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
+    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
-    is_valid_outcome_code, Config, DataKey, Exposure, StatusTotals, Voucher, VoucherError,
-    VoucherOptions, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED, OUTCOME_TREATED,
-    OUTCOME_UNSPECIFIED,
+    is_valid_outcome_code, Config, DataKey, Exposure, RoundingPolicy, StatusTotals, Voucher,
+    VoucherError, VoucherOptions, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED,
+    OUTCOME_TREATED, OUTCOME_UNSPECIFIED,
 };
 
 use storage::{
@@ -76,12 +77,13 @@ use storage::{
     read_attestations, read_config, read_dispute_bond, read_dispute_bond_bps,
     read_dispute_window_bounds, read_escrow_cap, read_escrow_cap_warn_bps, read_expiry_warned,
     read_expiry_warning_intervals, read_exposure, read_exposure_warned, read_open_escrow,
-    read_options, read_pending_max_amount, read_presence_threshold, read_status_totals,
-    read_voucher, read_voucher_without_extend, remove_dispute_bond, write_attestation_cap,
-    write_attestations, write_config, write_dispute_bond, write_dispute_bond_bps,
-    write_dispute_window_bounds, write_escrow_cap, write_escrow_cap_warn_bps, write_expiry_warned,
-    write_expiry_warning_intervals, write_exposure, write_exposure_warned, write_options,
-    write_pending_max_amount, write_presence_threshold, write_voucher,
+    read_options, read_pending_max_amount, read_presence_threshold, read_rounding_policy,
+    read_status_totals, read_voucher, read_voucher_without_extend, remove_dispute_bond,
+    write_attestation_cap, write_attestations, write_config, write_dispute_bond,
+    write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap,
+    write_escrow_cap_warn_bps, write_expiry_warned, write_expiry_warning_intervals, write_exposure,
+    write_exposure_warned, write_options, write_pending_max_amount, write_presence_threshold,
+    write_rounding_policy, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -690,6 +692,26 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Sets how basis-point arithmetic rounds its remainder. Admin only.
+    ///
+    /// The protocol fee is `amount * fee_bps / 10_000`; when that does not
+    /// divide evenly the policy decides who keeps the fraction. `Down`, the
+    /// default, leaves it with the clinic, which is what the contract did
+    /// before the policy was configurable.
+    pub fn set_rounding_policy(
+        env: Env,
+        admin: Address,
+        policy: RoundingPolicy,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        write_rounding_policy(&env, &policy);
+        extend_instance(&env);
+        RoundingPolicyChanged { admin, policy }.publish(&env);
+        Ok(())
+    }
+
     /// Attests that the service was delivered, opening the dispute window.
     ///
     /// Only a registry attester may call this — deliberately *not* the
@@ -832,7 +854,7 @@ impl VoucherEscrow {
 
         // Fixed now: a later change of the setting cannot alter a bond that
         // has already been posted.
-        let bond = Self::bps_of(voucher.amount, read_dispute_bond_bps(&env))?;
+        let bond = Self::bps_of(&env, voucher.amount, read_dispute_bond_bps(&env))?;
         if bond > 0 {
             let config = read_config(&env)?;
             write_dispute_bond(&env, voucher_id, bond);
@@ -966,7 +988,7 @@ impl VoucherEscrow {
         }
 
         let to_provider = if refund_funder { 0 } else { voucher.amount };
-        let fee = Self::fee_for(to_provider, config.fee_bps)?;
+        let fee = Self::fee_for(&env, to_provider, config.fee_bps)?;
         if refund_funder {
             Self::pay_back(&env, &config, &mut voucher)?;
         } else {
@@ -1023,7 +1045,7 @@ impl VoucherEscrow {
             return Err(VoucherError::InvalidAmount);
         }
 
-        let fee = Self::fee_for(to_provider, config.fee_bps)?;
+        let fee = Self::fee_for(&env, to_provider, config.fee_bps)?;
         let to_funder = voucher.amount - to_provider;
 
         Self::pay_split(&env, &config, &mut voucher, to_provider, fee, to_funder)?;
@@ -1344,6 +1366,11 @@ impl VoucherEscrow {
         read_presence_threshold(&env)
     }
 
+    /// The active fee-rounding policy. `Down` when the admin never set one.
+    pub fn get_rounding_policy(env: Env) -> RoundingPolicy {
+        read_rounding_policy(&env)
+    }
+
     /// Bond a funder posts to dispute, in basis points of the voucher amount;
     /// `0` means disputing is free.
     pub fn get_dispute_bond_bps(env: Env) -> u32 {
@@ -1463,7 +1490,7 @@ impl VoucherEscrow {
     /// Lets a client show the provider exactly what will land.
     pub fn quote(env: Env, amount: i128) -> Result<(i128, i128), VoucherError> {
         let config = read_config(&env)?;
-        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let fee = Self::fee_for(&env, amount, config.fee_bps)?;
         Ok((fee, amount - fee))
     }
 
@@ -1836,17 +1863,39 @@ impl VoucherEscrow {
 
     /// Basis-point fee. Integer math throughout; truncation favours the
     /// provider, never the protocol.
-    fn fee_for(amount: i128, fee_bps: u32) -> Result<i128, VoucherError> {
-        Self::bps_of(amount, fee_bps)
+    fn fee_for(env: &Env, amount: i128, fee_bps: u32) -> Result<i128, VoucherError> {
+        Self::bps_of(env, amount, fee_bps)
     }
 
-    /// Share of `amount` in basis points, rounded down.
-    fn bps_of(amount: i128, bps: u32) -> Result<i128, VoucherError> {
-        amount
+    /// Share of `amount` in basis points, rounded by the configured policy.
+    ///
+    /// `Down` truncates toward zero, which is what the contract did before
+    /// the policy existed and remains the default.
+    fn bps_of(env: &Env, amount: i128, bps: u32) -> Result<i128, VoucherError> {
+        let numerator = amount
             .checked_mul(bps as i128)
-            .ok_or(VoucherError::MathOverflow)?
+            .ok_or(VoucherError::MathOverflow)?;
+        let quotient = numerator
             .checked_div(BPS_DENOMINATOR)
-            .ok_or(VoucherError::MathOverflow)
+            .ok_or(VoucherError::MathOverflow)?;
+        let remainder = numerator % BPS_DENOMINATOR;
+        match read_rounding_policy(env) {
+            RoundingPolicy::Down => Ok(quotient),
+            RoundingPolicy::Nearest => {
+                if remainder * 2 >= BPS_DENOMINATOR {
+                    quotient.checked_add(1).ok_or(VoucherError::MathOverflow)
+                } else {
+                    Ok(quotient)
+                }
+            }
+            RoundingPolicy::Up => {
+                if remainder > 0 {
+                    quotient.checked_add(1).ok_or(VoucherError::MathOverflow)
+                } else {
+                    Ok(quotient)
+                }
+            }
+        }
     }
 
     /// Fails with `EscrowShortfall` when the contract holds less of the token
@@ -1939,10 +1988,10 @@ impl VoucherEscrow {
     /// A voucher attested before attesters were stored has no attester to pay,
     /// so the whole fee goes to the fee account, as it did before.
     fn pay_out(env: &Env, config: &Config, voucher: &mut Voucher) -> Result<(), VoucherError> {
-        let fee = Self::fee_for(voucher.amount, config.fee_bps)?;
+        let fee = Self::fee_for(env, voucher.amount, config.fee_bps)?;
         let net = voucher.amount - fee;
         let attester_share = match &voucher.attester {
-            Some(_) => Self::bps_of(voucher.amount, config.attester_share_bps)?,
+            Some(_) => Self::bps_of(env, voucher.amount, config.attester_share_bps)?,
             None => 0,
         };
         let fee_account_share = fee - attester_share;
@@ -2117,7 +2166,7 @@ impl VoucherEscrow {
         voucher: &Voucher,
         amount: i128,
     ) -> Result<(), VoucherError> {
-        let fee = Self::fee_for(amount, config.fee_bps)?;
+        let fee = Self::fee_for(env, amount, config.fee_bps)?;
         match ReceiptClient::new(env, &config.receipt_book).try_mint(
             &env.current_contract_address(),
             &voucher.id,

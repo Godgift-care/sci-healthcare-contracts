@@ -20,6 +20,7 @@
 //! acceptance step strands a role on an address nobody controls.
 
 mod admin;
+mod error_codes;
 mod paging;
 mod ttl;
 
@@ -27,6 +28,7 @@ pub use admin::{
     propose_admin, read_admin, read_pending_admin, require_admin, take_pending_admin, write_admin,
     AdminChanged, AdminProposed,
 };
+pub use error_codes::{error_machine_string, ErrorCode, ERROR_CODES};
 pub use paging::page_bounds;
 pub use ttl::{
     extend_instance, extend_persistent, ATTESTATIONS_TTL, DAY_IN_LEDGERS, INSTANCE_TTL_EXTEND,
