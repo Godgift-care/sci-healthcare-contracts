@@ -27,11 +27,11 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
-    CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, ServiceAvailabilityChanged,
-    ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet,
-    VerificationExpiringSoon, VerificationExpirySet, VerifierAdded, VerifierRemoved,
-    VoucherContractSet,
+    CapacityChanged, DisputeUpheldRecorded, Initialized, OperatorDelegated, OperatorRevoked,
+    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
+    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
+    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
+    VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
     AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
@@ -874,10 +874,12 @@ impl Registry {
         Ok(())
     }
 
+    /// The metadata for a service category, if it was added.
     pub fn get_category(env: Env, code: u32) -> Option<Category> {
         env.storage().instance().get(&CategoryKey::Item(code))
     }
 
+    /// Whether the category exists and is active.
     pub fn is_category_active(env: Env, code: u32) -> bool {
         Self::get_category(env, code).is_some_and(|c| c.active)
     }
@@ -938,6 +940,44 @@ impl Registry {
             disputes_upheld: stats.disputes_upheld,
         }
         .publish(&env);
+        Ok(())
+    }
+
+    /// Delegates a secondary address that may claim and attest vouchers on
+    /// this provider's behalf. Callable by the provider owner only.
+    pub fn delegate_operator(
+        env: Env,
+        provider: Address,
+        operator: Address,
+    ) -> Result<(), RegistryError> {
+        provider.require_auth();
+        read_provider(&env, &provider)?;
+        if operator == provider {
+            return Err(RegistryError::InvalidOperator);
+        }
+        storage::write_operator(&env, &provider, &operator);
+        extend_instance(&env);
+        OperatorDelegated { provider, operator }.publish(&env);
+        Ok(())
+    }
+
+    /// Alias for `delegate_operator`, matching the delegation terminology.
+    pub fn set_operator(
+        env: Env,
+        provider: Address,
+        operator: Address,
+    ) -> Result<(), RegistryError> {
+        Self::delegate_operator(env, provider, operator)
+    }
+
+    /// Revokes the provider's delegated operator. Callable by the provider
+    /// owner only.
+    pub fn revoke_operator(env: Env, provider: Address) -> Result<(), RegistryError> {
+        provider.require_auth();
+        read_provider(&env, &provider)?;
+        storage::remove_operator(&env, &provider);
+        extend_instance(&env);
+        OperatorRevoked { provider }.publish(&env);
         Ok(())
     }
 
@@ -1183,6 +1223,16 @@ impl Registry {
             .set(&DataKey::StorageVersion, &new_version);
         extend_instance(&env);
         Ok(())
+    }
+
+    /// The operator a provider delegated, if any.
+    pub fn get_operator(env: Env, provider: Address) -> Option<Address> {
+        storage::read_operator(&env, &provider)
+    }
+
+    /// Whether `operator` is the address `provider` delegated.
+    pub fn is_operator(env: Env, provider: Address, operator: Address) -> bool {
+        storage::read_operator(&env, &provider) == Some(operator)
     }
 
     /// Crate version this contract was built from, e.g. `"0.2.0"`.

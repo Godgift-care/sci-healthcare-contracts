@@ -7480,3 +7480,125 @@ fn expiry_warning_skips_vouchers_that_can_no_longer_expire() {
     advance(&f.env, 24 * 60 * 60);
     assert!(!f.voucher.check_voucher_expiry(&funded));
 }
+
+// ----- beneficiary transfers -----
+
+#[test]
+fn transfer_gate_is_off_until_the_admin_enables_it() {
+    let f = setup();
+    assert!(!f.voucher.get_transfer_enabled());
+
+    let id = fund(&f);
+    let new_ref = BytesN::from_array(&f.env, &[7u8; 32]);
+    let err = f
+        .voucher
+        .try_transfer_voucher(&f.funder, &id, &new_ref)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::TransfersDisabled);
+
+    let stranger = Address::generate(&f.env);
+    let err = f
+        .voucher
+        .try_set_transfer_enabled(&stranger, &true)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::NotAuthorized);
+
+    f.voucher.set_transfer_enabled(&f.admin, &true);
+    assert!(f.voucher.get_transfer_enabled());
+}
+
+#[test]
+fn transfer_voucher_moves_a_funded_voucher_and_checks_its_rules() {
+    let f = setup();
+    f.voucher.set_transfer_enabled(&f.admin, &true);
+    let id = fund(&f);
+    let original = f.voucher.get_voucher(&id);
+    let new_ref = BytesN::from_array(&f.env, &[7u8; 32]);
+
+    // Only the funder may transfer.
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.voucher.try_transfer_voucher(&stranger, &id, &new_ref),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+
+    f.voucher.transfer_voucher(&f.funder, &id, &new_ref);
+    let moved = f.voucher.get_voucher(&id);
+    assert_eq!(moved.beneficiary_ref, new_ref);
+    assert_eq!(moved.funder, original.funder);
+    assert_eq!(moved.provider, original.provider);
+    assert_eq!(moved.amount, original.amount);
+    assert_eq!(moved.status, VoucherStatus::Funded);
+
+    // The alias does the same on another voucher.
+    let second = fund(&f);
+    let alias_ref = BytesN::from_array(&f.env, &[8u8; 32]);
+    f.voucher
+        .transfer_beneficiary(&f.funder, &second, &alias_ref);
+    assert_eq!(f.voucher.get_voucher(&second).beneficiary_ref, alias_ref);
+
+    // A claimed voucher cannot be transferred.
+    f.voucher.claim(&f.provider, &id);
+    assert_eq!(
+        f.voucher.try_transfer_voucher(&f.funder, &id, &new_ref),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+
+    // An expired funded voucher cannot be transferred either.
+    let expired = fund(&f);
+    advance(&f.env, 31 * 24 * 60 * 60);
+    assert_eq!(
+        f.voucher
+            .try_transfer_voucher(&f.funder, &expired, &new_ref),
+        Err(Ok(VoucherError::VoucherExpired))
+    );
+}
+
+// ----- delegated operators in voucher calls -----
+
+#[test]
+fn delegated_operator_can_act_for_the_provider() {
+    let f = setup();
+    let operator = Address::generate(&f.env);
+    f.registry.delegate_operator(&f.provider, &operator);
+
+    let id = fund(&f);
+    f.voucher.claim(&operator, &id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
+
+    f.voucher.release_claim(&operator, &id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
+
+    f.voucher.claim(&operator, &id);
+    f.voucher.attest(&operator, &id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Attested);
+
+    let disputed = fund(&f);
+    f.voucher.claim(&operator, &disputed);
+    f.voucher.dispute(&f.funder, &disputed, &1u32);
+    f.voucher.respond_to_dispute(&operator, &disputed, &2u32);
+    assert_eq!(
+        f.voucher.get_voucher(&disputed).response_code,
+        2,
+        "the operator response is recorded"
+    );
+
+    let declined = fund(&f);
+    f.voucher.decline(&operator, &declined, &3u32);
+    assert_eq!(
+        f.voucher.get_voucher(&declined).status,
+        VoucherStatus::Refunded
+    );
+
+    // Revoking the delegation takes the rights away again.
+    f.registry.revoke_operator(&f.provider);
+    let after = fund(&f);
+    assert_eq!(
+        f.voucher.try_claim(&operator, &after),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+}

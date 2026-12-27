@@ -59,9 +59,10 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, EscrowCapWarnBpsChanged, EscrowCapWarning,
-    Initialized, MaxAmountChanged, PresenceThresholdChanged, VoucherAmountReduced, VoucherAttested,
-    VoucherClaimed, VoucherCoFunded, VoucherCreated, VoucherDeclined, VoucherDisputed,
-    VoucherExpiringSoon, VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSettled,
+    Initialized, MaxAmountChanged, PresenceThresholdChanged, TransferGateChanged,
+    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
+    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled, VoucherTransferred,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -77,11 +78,12 @@ use storage::{
     read_dispute_window_bounds, read_escrow_cap, read_escrow_cap_warn_bps, read_expiry_warned,
     read_expiry_warning_intervals, read_exposure, read_exposure_warned, read_open_escrow,
     read_options, read_pending_max_amount, read_presence_threshold, read_status_totals,
-    read_voucher, read_voucher_without_extend, remove_dispute_bond, write_attestation_cap,
-    write_attestations, write_config, write_dispute_bond, write_dispute_bond_bps,
-    write_dispute_window_bounds, write_escrow_cap, write_escrow_cap_warn_bps, write_expiry_warned,
-    write_expiry_warning_intervals, write_exposure, write_exposure_warned, write_options,
-    write_pending_max_amount, write_presence_threshold, write_voucher,
+    read_transfer_enabled, read_voucher, read_voucher_without_extend, remove_dispute_bond,
+    write_attestation_cap, write_attestations, write_config, write_dispute_bond,
+    write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap,
+    write_escrow_cap_warn_bps, write_expiry_warned, write_expiry_warning_intervals, write_exposure,
+    write_exposure_warned, write_options, write_pending_max_amount, write_presence_threshold,
+    write_transfer_enabled, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -623,29 +625,6 @@ impl VoucherEscrow {
         Self::claim_voucher(&env, provider, voucher_id, Some(secret))
     }
 
-    /// Releases a claim when the patient did not attend. The voucher goes
-    /// back to `Funded` so it can be claimed again or refunded normally.
-    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
-        provider.require_auth();
-        let config = read_config(&env)?;
-        let mut voucher = read_voucher(&env, voucher_id)?;
-        if !Self::is_provider_caller(&env, &config, &voucher.provider, &provider) {
-            return Err(VoucherError::NotAuthorized);
-        }
-        if voucher.status != VoucherStatus::Claimed {
-            return Err(VoucherError::InvalidStatus);
-        }
-        voucher.status = VoucherStatus::Funded;
-        voucher.claimed_at = 0;
-        write_voucher(&env, &mut voucher);
-        ClaimReleased {
-            provider: voucher.provider.clone(),
-            voucher_id,
-        }
-        .publish(&env);
-        Ok(())
-    }
-
     /// Declines a funded voucher the clinic cannot provide and returns the
     /// full amount to the funder.
     pub fn decline(
@@ -689,8 +668,9 @@ impl VoucherEscrow {
     pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
         provider.require_auth();
 
+        let config = read_config(&env)?;
         let mut voucher = read_voucher(&env, voucher_id)?;
-        if voucher.provider != provider {
+        if !Self::is_provider_caller(&env, &config, &voucher.provider, &provider) {
             return Err(VoucherError::NotAuthorized);
         }
         if voucher.status != VoucherStatus::Claimed {
@@ -709,7 +689,7 @@ impl VoucherEscrow {
         );
 
         ClaimReleased {
-            provider,
+            provider: voucher.provider.clone(),
             voucher_id,
         }
         .publish(&env);
@@ -785,9 +765,7 @@ impl VoucherEscrow {
         let registry = RegistryClient::new(&env, &config.registry);
         // Either an independent attester or the provider's delegated operator
         // may confirm delivery for this voucher.
-        if !registry.is_attester(&attester)
-            && !registry.is_operator(&voucher.provider, &attester)
-        {
+        if !registry.is_attester(&attester) && !registry.is_operator(&voucher.provider, &attester) {
             return Err(VoucherError::NotAuthorized);
         }
         if voucher.status != VoucherStatus::Claimed {
@@ -1311,6 +1289,19 @@ impl VoucherEscrow {
         Ok(())
     }
 
+    /// Turns admin opt-in beneficiary transfers on or off. Off by default.
+    pub fn set_transfer_enabled(
+        env: Env,
+        admin: Address,
+        enabled: bool,
+    ) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        write_transfer_enabled(&env, enabled);
+        TransferGateChanged { admin, enabled }.publish(&env);
+        Ok(())
+    }
+
     /// Schedules a new maximum voucher amount at least 24 hours in advance.
     ///
     /// Replacing a pending change restarts the notice period. The active cap
@@ -1405,6 +1396,11 @@ impl VoucherEscrow {
     /// Bond currently held for a voucher's open dispute; `0` when none is.
     pub fn get_dispute_bond(env: Env, voucher_id: u64) -> i128 {
         read_dispute_bond(&env, voucher_id)
+    }
+
+    /// Whether beneficiary transfers are enabled; disabled until admin opts in.
+    pub fn get_transfer_enabled(env: Env) -> bool {
+        read_transfer_enabled(&env)
     }
 
     /// The clinic's open vouchers: how many, and how much they escrow.

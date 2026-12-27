@@ -119,6 +119,8 @@ pub struct ServiceItem {
 | `set_voucher_contract` | `admin, voucher` | `()` | `admin` | `NotAuthorized` |
 | `record_attestation` | `voucher, attester, voucher_id: u64` | `()` | `voucher` | `NotAuthorized` |
 | `record_dispute_upheld` | `voucher, attester, voucher_id: u64` | `()` | `voucher` | `NotAuthorized` |
+| `delegate_operator` | `provider, operator` | `()` | `provider` | `InvalidOperator` |
+| `revoke_operator` | `provider` | `()` | `provider` | `NotAuthorized` |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` | `NotAuthorized` |
 | `accept_admin` | `new_admin` | `()` | `new_admin` | `NoPendingAdmin`, `NotAuthorized` |
 | `get_pending_admin` | — | `Option<Address>` | view | — |
@@ -307,6 +309,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | 18 | `TokenTransferFailed` |
 | 19 | `TokenAmountMismatch` |
 | 20 | `ValueTooLong` |
+| 21 | `InvalidOperator` |
 | 90 | `UnknownCategory` |
 | 91 | `CategoryDeprecated` |
 | 92 | `CategoryExists` |
@@ -335,6 +338,8 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `dispute_upheld_recorded` | `attester` | `voucher_id`, `disputes_upheld` |
 | `verifier_added` | `verifier` | — |
 | `verifier_removed` | `verifier` | — |
+| `operator_delegated` | `provider` | `operator` |
+| `operator_revoked` | `provider` | — |
 
 `admin_proposed` and `admin_changed` are defined once in `sci-common` and emitted by every contract that uses the two-step admin handover. See the [shared events](#shared-events-sci-common) table below.
 
@@ -432,6 +437,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `get_expiry_warning_intervals` | — | `Vec<u64>` | view |
 | `check_voucher_expiry` | `voucher_id` | `bool` | **none** |
 | `set_escrow_cap_warn_bps` | `admin, bps: u32` | `()` | `admin` |
+| `set_transfer_enabled` | `admin, enabled: bool` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -637,6 +643,7 @@ rejects the voucher's own provider even if it holds that role.
 | 52 | `ReceiptMintFailed` |
 | 53 | `InvalidDisputeBond` |
 | 54 | `InvalidExpiryWarningInterval` |
+| 56 | `TransfersDisabled` |
 
 ### Events
 
@@ -665,9 +672,10 @@ rejects the voucher's own provider even if it holds that role.
 | `dispute_bond_released` | `funder`, `provider` | `voucher_id`, `returned`, `forfeited` |
 | `presence_threshold_changed` | `admin` | `threshold` |
 | `voucher_expiring_soon` | `funder` | `voucher_id`, `provider`, `service_code`, `amount`, `expires_at`, `interval_secs`, `now` |
-
 | `escrow_cap_warn_bps_changed` | `admin` | `bps` |
 | `escrow_cap_warning` | `provider` | `exposure`, `cap`, `bps` |
+| `voucher_transferred` | `funder` | `voucher_id`, `old_ref`, `new_ref` |
+| `transfer_gate_changed` | `admin` | `enabled` |
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
 > The table is checked against the `#[contractevent]` structs in `contracts/voucher/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.

@@ -184,6 +184,9 @@ pub enum DataKey {
     /// Intervals already warned for a voucher. Written only after a warning
     /// fires, so an un-warned voucher pays for no extra entry.
     ExpiryWarned(u64),
+    /// Whether funded vouchers may be transferred to another beneficiary.
+    /// Unset means disabled (admin opt-in).
+    TransferEnabled,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -270,29 +273,6 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
-    /// This voucher is above the admin-set presence threshold, so it must be
-    /// funded with a `presence_commitment`.
-    PresenceCommitmentRequired = 32,
-    /// The presence threshold cannot be negative.
-    InvalidPresenceThreshold = 33,
-    /// The settlement token moved a different amount than requested.
-    TokenAmountMismatch = 34,
-    /// A clinic response code must be nonzero; zero means no response.
-    InvalidResponseCode = 35,
-    /// A clinic may respond to a dispute only once.
-    DisputeAlreadyResponded = 36,
-    /// The configured maximum voucher amount must be positive.
-    InvalidMaxAmount = 37,
-    /// The requested voucher amount exceeds the configured maximum.
-    AmountExceedsMax = 38,
-    /// A maximum amount change must be scheduled at least 24 hours ahead.
-    MaxAmountNoticeTooShort = 39,
-    /// There is no scheduled maximum amount change to activate.
-    NoPendingMaxAmount = 40,
-    /// The scheduled maximum amount change is not ready to activate.
-    MaxAmountChangeNotReady = 41,
-    /// The registry price changed between the quote and this call.
-    PriceChanged = 42,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
     /// A configured maximum voucher amount was zero or negative.
@@ -338,6 +318,8 @@ pub enum VoucherError {
     InvalidExpiryWarningInterval = 54,
     /// `set_escrow_cap_warn_bps` was given a value above 10_000 (100%).
     InvalidEscrowCapWarnBps = 55,
+    /// Beneficiary transfers are disabled; the admin has not opted in.
+    TransfersDisabled = 56,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

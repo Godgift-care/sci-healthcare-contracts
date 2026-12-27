@@ -766,6 +766,21 @@ pub(crate) fn migrate_legacy_vouchers(env: &Env) {
     }
 }
 
+/// Whether beneficiary transfers are enabled; disabled by default.
+pub(crate) fn read_transfer_enabled(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::TransferEnabled)
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_transfer_enabled(env: &Env, enabled: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::TransferEnabled, &enabled);
+    extend_instance(env);
+}
+
 #[cfg(test)]
 mod storage_coverage {
     use super::*;

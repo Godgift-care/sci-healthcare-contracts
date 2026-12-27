@@ -534,10 +534,7 @@ impl SponsorDesk {
     }
 
     /// Alias for `get_sponsor_dashboard`.
-    pub fn sponsor_dashboard(
-        env: Env,
-        sponsor: Address,
-    ) -> Result<SponsorDashboard, SponsorError> {
+    pub fn sponsor_dashboard(env: Env, sponsor: Address) -> Result<SponsorDashboard, SponsorError> {
         Self::get_sponsor_dashboard(env, sponsor)
     }
 

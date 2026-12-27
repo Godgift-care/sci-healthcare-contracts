@@ -2445,3 +2445,68 @@ fn a_match_over_the_per_clinic_cap_is_refused() {
         Err(Ok(SponsorError::CapExceeded))
     );
 }
+
+// ----- dashboard and category restrictions -----
+
+#[test]
+fn dashboard_tracks_matched_total_and_unique_beneficiaries() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    let r = rules(&f.env, ONE_FOR_ONE, CAP);
+    f.desk.set_rules(&f.sponsor, &r);
+
+    let first = fund(&f);
+    f.desk.match_voucher(&f.sponsor, &first);
+    let second = f.voucher.create_voucher(
+        &f.funder,
+        &BytesN::from_array(&f.env, &[7u8; 32]),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &(START_TIME + 30 * DAY),
+    );
+    f.desk.match_voucher(&f.sponsor, &second);
+
+    let dashboard = f.desk.get_sponsor_dashboard(&f.sponsor);
+    assert_eq!(dashboard.total_matched, 2 * CONSULT_PRICE);
+    assert_eq!(dashboard.remaining_budget, BUDGET - 2 * CONSULT_PRICE);
+    assert_eq!(dashboard.beneficiaries_reached, 2);
+    assert_eq!(dashboard.active_rules, r);
+    assert!(dashboard.eligible_categories.is_empty());
+    assert_eq!(f.desk.sponsor_dashboard(&f.sponsor), dashboard);
+}
+
+#[test]
+fn sponsor_restricts_matches_to_active_categories() {
+    let f = setup();
+    f.desk.deposit(&f.sponsor, &BUDGET);
+    f.desk
+        .set_rules(&f.sponsor, &rules(&f.env, ONE_FOR_ONE, CAP));
+
+    let categories = vec![&f.env, CONSULT];
+    f.desk.set_eligible_categories(&f.sponsor, &categories);
+    assert_eq!(f.desk.get_eligible_categories(&f.sponsor), categories);
+
+    // The category does not exist yet, so matching is refused.
+    let first = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &first),
+        Err(Ok(SponsorError::ServiceNotEligible))
+    );
+
+    f.registry.add_category(
+        &f.admin,
+        &CONSULT,
+        &String::from_str(&f.env, "Consultation"),
+    );
+    let matched = f.desk.match_voucher(&f.sponsor, &first);
+    assert!(matched > first);
+
+    // A deprecated category no longer qualifies.
+    f.registry.deprecate_category(&f.admin, &CONSULT);
+    let second = fund(&f);
+    assert_eq!(
+        f.desk.try_match_voucher(&f.sponsor, &second),
+        Err(Ok(SponsorError::ServiceNotEligible))
+    );
+}

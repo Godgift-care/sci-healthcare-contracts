@@ -3031,3 +3031,56 @@ fn suspending_one_clinic_keeps_the_others_in_the_country_index() {
     let owners: std::vec::Vec<Address> = left.iter().map(|p| p.owner).collect();
     assert_eq!(owners, [third, second], "the last clinic takes the gap");
 }
+
+// ----- delegated operators -----
+
+#[test]
+fn provider_delegates_replaces_and_revokes_an_operator() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let first = Address::generate(&f.env);
+    let second = Address::generate(&f.env);
+
+    assert_eq!(f.client.get_operator(&provider), None);
+    assert!(!f.client.is_operator(&provider, &first));
+
+    f.client.delegate_operator(&provider, &first);
+    assert_eq!(f.client.get_operator(&provider), Some(first.clone()));
+    assert!(f.client.is_operator(&provider, &first));
+
+    // The alias sets a new operator and replaces the old one.
+    f.client.set_operator(&provider, &second);
+    assert_eq!(f.client.get_operator(&provider), Some(second.clone()));
+    assert!(!f.client.is_operator(&provider, &first));
+    assert!(f.client.is_operator(&provider, &second));
+
+    f.client.revoke_operator(&provider);
+    assert_eq!(f.client.get_operator(&provider), None);
+    assert!(!f.client.is_operator(&provider, &second));
+}
+
+#[test]
+fn provider_cannot_delegate_itself() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    assert_eq!(
+        f.client.try_delegate_operator(&provider, &provider),
+        Err(Ok(RegistryError::InvalidOperator))
+    );
+    assert_eq!(f.client.get_operator(&provider), None);
+}
+
+#[test]
+fn delegating_an_unknown_provider_is_refused() {
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let operator = Address::generate(&f.env);
+    assert_eq!(
+        f.client.try_delegate_operator(&provider, &operator),
+        Err(Ok(RegistryError::ProviderNotFound))
+    );
+    assert_eq!(
+        f.client.try_revoke_operator(&provider),
+        Err(Ok(RegistryError::ProviderNotFound))
+    );
+}
