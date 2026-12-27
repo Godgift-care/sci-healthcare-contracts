@@ -68,6 +68,19 @@ pub struct ReceiptMinted {
     pub settled_at: u64,
 }
 
+/// Summary event emitted once when `issue_receipts_batch` mints receipts for
+/// a group treatment session. Each minted receipt still emits `ReceiptMinted`
+/// so existing indexers continue working without changes.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchReceiptsIssued {
+    #[topic]
+    pub provider: Address,
+    pub service_code: u32,
+    pub count: u32,
+    pub total_amount: i128,
+}
+
 /// Most receipts one `receipts_of_provider` call may return.
 ///
 /// Caps the response so a clinic with a long history cannot make a single
@@ -82,6 +95,15 @@ pub const MAX_RECEIPTS_PER_BUMP: u32 = 50;
 /// ledger work in one transaction. Ids past the cap are ignored, exactly like
 /// ids that do not name a receipt.
 pub const MAX_RECEIPTS_PER_CALL: u32 = 50;
+
+/// Maximum receipts one `issue_receipts_batch` call may mint in a single
+/// transaction.
+///
+/// Each minted receipt writes a `Receipt` entry, a `ProviderReceipt` index
+/// entry, and up to one `Count` entry. Capping at 20 keeps worst-case ledger
+/// footprint writes (~62 entries including shared counters) safely within
+/// Soroban's per-transaction resource limits while covering group sessions.
+pub const MAX_RECEIPTS_PER_BATCH: u32 = 20;
 
 /// Human-readable name wallets and explorers show for a receipt.
 const RECEIPT_NAME: &str = "SCI Care Receipt";
@@ -122,6 +144,21 @@ pub struct Receipt {
     /// when no external reference was supplied at funding time.
     pub external_ref: Option<String>,
     pub settled_at: u64,
+}
+
+/// One patient receipt inside an `issue_receipts_batch` group-treatment call.
+///
+/// `provider` and `service_code` are shared across the session at the batch
+/// level; each item supplies the voucher id, opaque beneficiary reference, and
+/// settlement split.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct BatchReceiptItem {
+    pub voucher_id: u64,
+    pub beneficiary_ref: BytesN<32>,
+    pub amount: i128,
+    pub fee: i128,
+    pub net: i128,
 }
 
 #[contracttype]
@@ -171,9 +208,11 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
-    /// A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so
-    /// it cannot exceed the host's resource limits; split the ids and retry.
+    /// A `bump` or `issue_receipts_batch` call exceeded its maximum batch size.
+    /// Split the items and retry.
     BatchTooLarge = 11,
+    /// `issue_receipts_batch` was called with an empty item list.
+    EmptyBatch = 12,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -267,120 +306,110 @@ impl ReceiptBook {
         net: i128,
         external_ref: Option<String>,
     ) -> Result<(), ReceiptError> {
-        let stored: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Minter)
-            .ok_or(ReceiptError::NotInitialized)?;
-        if stored != minter {
-            return Err(ReceiptError::NotAuthorized);
-        }
-        minter.require_auth();
-
-        if amount <= 0 || fee < 0 || net < 0 {
-            return Err(ReceiptError::InvalidAmount);
-        }
-        if fee.checked_add(net) != Some(amount) {
-            return Err(ReceiptError::AmountSplitMismatch);
-        }
-
-        let key = DataKey::Receipt(voucher_id);
-        if env.storage().persistent().has(&key) {
-            return Err(ReceiptError::ReceiptExists);
-        }
-
-        let total_count: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TotalCount)
-            .unwrap_or(0);
-        let next_total_count = total_count
-            .checked_add(1)
-            .ok_or(ReceiptError::MathOverflow)?;
-        let total_amount: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TotalAmount)
-            .unwrap_or(0);
-        let next_total_amount = total_amount
-            .checked_add(amount)
-            .ok_or(ReceiptError::MathOverflow)?;
-
+        Self::require_minter(&env, &minter)?;
+        let (mut total_count, mut total_amount, mut provider_count, mut provider_total) =
+            Self::read_counters(&env, &provider);
         let settled_at = env.ledger().timestamp();
-        let receipt = Receipt {
+
+        Self::mint_one_with_counters(
+            &env,
             voucher_id,
-            beneficiary_ref: beneficiary_ref.clone(),
-            provider: provider.clone(),
+            beneficiary_ref,
+            &provider,
             service_code,
             amount,
             fee,
             net,
             external_ref: external_ref.clone(),
             settled_at,
-        };
-        storage::write_receipt(&env, &receipt);
+            &mut total_count,
+            &mut total_amount,
+            &mut provider_count,
+            &mut provider_total,
+        )?;
+        Self::write_counters(
+            &env,
+            &provider,
+            total_count,
+            total_amount,
+            provider_count,
+            provider_total,
+        );
+        Ok(())
+    }
 
-        let count_key = DataKey::Count(beneficiary_ref.clone());
-        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
-        env.storage().persistent().set(&count_key, &(count + 1));
-        common::extend_persistent(&env, &count_key);
+    /// Issues multiple receipts in one atomic transaction for a group
+    /// treatment session sharing one `provider` and `service_code`.
+    ///
+    /// Callable only by the configured minter (authenticated once per batch).
+    /// Reuses the exact per-item validation, receipt storage, index updates,
+    /// and `ReceiptMinted` event emission as `mint`, while reading and writing
+    /// shared global and per-provider counters once per batch. All-or-nothing:
+    /// if any item is invalid or collides (including duplicate `voucher_id`s
+    /// within the batch), the entire transaction reverts.
+    ///
+    /// Returns the issued receipt (`voucher_id`) list in input order.
+    pub fn issue_receipts_batch(
+        env: Env,
+        minter: Address,
+        provider: Address,
+        service_code: u32,
+        items: Vec<BatchReceiptItem>,
+    ) -> Result<Vec<u64>, ReceiptError> {
+        Self::require_minter(&env, &minter)?;
 
-        // Per-provider index, in mint order. A clinic reads its own history
-        // from here without an indexer, and two clinics never share a list.
-        let provider_count_key = DataKey::ProviderCount(provider.clone());
-        let provider_count: u32 = env
-            .storage()
-            .persistent()
-            .get(&provider_count_key)
-            .unwrap_or(0);
-        // Both counters are checked: a clinic's track record must never wrap
-        // back to zero or understate what it was paid. Returning the typed
-        // error reverts the whole mint, so the receipt and the counters stay
-        // in step.
-        let next_provider_count = provider_count
-            .checked_add(1)
-            .ok_or(ReceiptError::MathOverflow)?;
-        let provider_total_key = DataKey::ProviderTotal(provider.clone());
-        let provider_total: i128 = env
-            .storage()
-            .persistent()
-            .get(&provider_total_key)
-            .unwrap_or(0);
-        let next_provider_total = provider_total
-            .checked_add(amount)
-            .ok_or(ReceiptError::MathOverflow)?;
+        if items.is_empty() {
+            return Err(ReceiptError::EmptyBatch);
+        }
+        if items.len() > MAX_RECEIPTS_PER_BATCH {
+            return Err(ReceiptError::BatchTooLarge);
+        }
 
-        let provider_entry_key = DataKey::ProviderReceipt(provider.clone(), provider_count);
-        env.storage()
-            .persistent()
-            .set(&provider_entry_key, &voucher_id);
-        common::extend_persistent(&env, &provider_entry_key);
-        env.storage()
-            .persistent()
-            .set(&provider_count_key, &next_provider_count);
-        common::extend_persistent(&env, &provider_count_key);
-        env.storage()
-            .persistent()
-            .set(&provider_total_key, &next_provider_total);
-        common::extend_persistent(&env, &provider_total_key);
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalCount, &next_total_count);
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalAmount, &next_total_amount);
-        common::extend_instance(&env);
+        let (mut total_count, mut total_amount, mut provider_count, mut provider_total) =
+            Self::read_counters(&env, &provider);
+        let settled_at = env.ledger().timestamp();
+        let mut issued_ids = Vec::new(&env);
+        let mut batch_amount: i128 = 0;
 
-        ReceiptMinted {
-            beneficiary_ref,
+        for item in items.iter() {
+            Self::mint_one_with_counters(
+                &env,
+                item.voucher_id,
+                item.beneficiary_ref,
+                &provider,
+                service_code,
+                item.amount,
+                item.fee,
+                item.net,
+                settled_at,
+                &mut total_count,
+                &mut total_amount,
+                &mut provider_count,
+                &mut provider_total,
+            )?;
+            batch_amount = batch_amount
+                .checked_add(item.amount)
+                .ok_or(ReceiptError::MathOverflow)?;
+            issued_ids.push_back(item.voucher_id);
+        }
+
+        Self::write_counters(
+            &env,
+            &provider,
+            total_count,
+            total_amount,
+            provider_count,
+            provider_total,
+        );
+
+        BatchReceiptsIssued {
             provider,
-            voucher_id,
             service_code,
-            amount,
-            settled_at,
+            count: issued_ids.len(),
+            total_amount: batch_amount,
         }
         .publish(&env);
-        Ok(())
+        Ok(issued_ids)
     }
 
     /// Nominates a new admin. Takes effect only once they accept.
@@ -648,6 +677,154 @@ impl ReceiptBook {
         let stored: Address =
             common::read_admin(env, &DataKey::Admin).ok_or(ReceiptError::NotInitialized)?;
         common::require_admin(&stored, admin)?;
+        Ok(())
+    }
+
+    fn require_minter(env: &Env, minter: &Address) -> Result<(), ReceiptError> {
+        let stored: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Minter)
+            .ok_or(ReceiptError::NotInitialized)?;
+        if stored != *minter {
+            return Err(ReceiptError::NotAuthorized);
+        }
+        minter.require_auth();
+        Ok(())
+    }
+
+    fn read_counters(env: &Env, provider: &Address) -> (u32, i128, u32, i128) {
+        let total_count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalCount)
+            .unwrap_or(0);
+        let total_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalAmount)
+            .unwrap_or(0);
+        let provider_count: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ProviderCount(provider.clone()))
+            .unwrap_or(0);
+        let provider_total: i128 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ProviderTotal(provider.clone()))
+            .unwrap_or(0);
+        (total_count, total_amount, provider_count, provider_total)
+    }
+
+    fn write_counters(
+        env: &Env,
+        provider: &Address,
+        total_count: u32,
+        total_amount: i128,
+        provider_count: u32,
+        provider_total: i128,
+    ) {
+        let provider_count_key = DataKey::ProviderCount(provider.clone());
+        env.storage()
+            .persistent()
+            .set(&provider_count_key, &provider_count);
+        common::extend_persistent(env, &provider_count_key);
+
+        let provider_total_key = DataKey::ProviderTotal(provider.clone());
+        env.storage()
+            .persistent()
+            .set(&provider_total_key, &provider_total);
+        common::extend_persistent(env, &provider_total_key);
+
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalCount, &total_count);
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalAmount, &total_amount);
+        common::extend_instance(env);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mint_one_with_counters(
+        env: &Env,
+        voucher_id: u64,
+        beneficiary_ref: BytesN<32>,
+        provider: &Address,
+        service_code: u32,
+        amount: i128,
+        fee: i128,
+        net: i128,
+        settled_at: u64,
+        total_count: &mut u32,
+        total_amount: &mut i128,
+        provider_count: &mut u32,
+        provider_total: &mut i128,
+    ) -> Result<(), ReceiptError> {
+        if amount <= 0 || fee < 0 || net < 0 {
+            return Err(ReceiptError::InvalidAmount);
+        }
+        if fee.checked_add(net) != Some(amount) {
+            return Err(ReceiptError::AmountSplitMismatch);
+        }
+
+        let key = DataKey::Receipt(voucher_id);
+        if env.storage().persistent().has(&key) {
+            return Err(ReceiptError::ReceiptExists);
+        }
+
+        let next_total_count = total_count
+            .checked_add(1)
+            .ok_or(ReceiptError::MathOverflow)?;
+        let next_total_amount = total_amount
+            .checked_add(amount)
+            .ok_or(ReceiptError::MathOverflow)?;
+        let next_provider_count = provider_count
+            .checked_add(1)
+            .ok_or(ReceiptError::MathOverflow)?;
+        let next_provider_total = provider_total
+            .checked_add(amount)
+            .ok_or(ReceiptError::MathOverflow)?;
+
+        let receipt = Receipt {
+            voucher_id,
+            beneficiary_ref: beneficiary_ref.clone(),
+            provider: provider.clone(),
+            service_code,
+            amount,
+            fee,
+            net,
+            settled_at,
+        };
+        storage::write_receipt(env, &receipt);
+
+        let count_key = DataKey::Count(beneficiary_ref.clone());
+        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+        let next_count = count.checked_add(1).ok_or(ReceiptError::MathOverflow)?;
+        env.storage().persistent().set(&count_key, &next_count);
+        common::extend_persistent(env, &count_key);
+
+        let provider_entry_key = DataKey::ProviderReceipt(provider.clone(), *provider_count);
+        env.storage()
+            .persistent()
+            .set(&provider_entry_key, &voucher_id);
+        common::extend_persistent(env, &provider_entry_key);
+
+        *total_count = next_total_count;
+        *total_amount = next_total_amount;
+        *provider_count = next_provider_count;
+        *provider_total = next_provider_total;
+
+        ReceiptMinted {
+            beneficiary_ref,
+            provider: provider.clone(),
+            voucher_id,
+            service_code,
+            amount,
+            settled_at,
+        }
+        .publish(env);
         Ok(())
     }
 }
