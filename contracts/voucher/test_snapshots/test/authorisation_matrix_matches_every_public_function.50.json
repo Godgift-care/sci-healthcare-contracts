@@ -906,6 +906,35 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "ContractInfo"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "511"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "VoucherContract"
                           }
                         ]
@@ -1149,24 +1178,29 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "NextId"
+                            "symbol": "ContractInfo"
                           }
                         ]
                       },
                       "val": {
-                        "u64": "2"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
+                        "map": [
                           {
-                            "symbol": "OpenEscrow"
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "4095"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
+                            }
                           }
                         ]
-                      },
-                      "val": {
-                        "i128": "30000000"
                       }
                     }
                   ]
@@ -1203,6 +1237,35 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ContractInfo"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "63"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
+                            }
+                          }
+                        ]
                       }
                     },
                     {

@@ -349,27 +349,13 @@ pub struct PresenceThresholdChanged {
     pub threshold: i128,
 }
 
+/// The admin changed the hold period between attestation and settlement.
+/// `delay` is the number of seconds added after `dispute_deadline` before
+/// `settle` may release funds; 0 means no extra hold.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherPaused {
+pub struct SettlementDelayChanged {
     #[topic]
     pub admin: Address,
-    pub voucher_id: u64,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherUnpaused {
-    #[topic]
-    pub admin: Address,
-    pub voucher_id: u64,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherBoundsChanged {
-    #[topic]
-    pub admin: Address,
-    pub min_amount: i128,
-    pub max_amount: i128,
+    pub delay: u64,
 }

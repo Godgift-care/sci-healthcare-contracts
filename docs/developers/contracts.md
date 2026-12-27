@@ -11,7 +11,7 @@ Three contracts. `registry` and `receipt` hold no references and deploy first; `
 
 All amounts are `i128` in the token's smallest unit. All timestamps are `u64` seconds since epoch.
 
-`contracts/common` (`sci-common`) is an internal `rlib` shared by the three contracts: the TTL constants, the persistent-entry extension helper and the two-step admin handover (`propose_admin` / `take_pending_admin` / `require_admin`). It defines no contract entry points; each contract keeps its own `DataKey`, errors and events, so the public interface and the numbers callers see are unchanged. Faucet keeps its own shorter drip TTLs.
+`contracts/common` (`sci-common`) is an internal `rlib` shared by all five contracts: the TTL constants, the persistent-entry extension helper, the two-step admin handover (`propose_admin` / `take_pending_admin` / `require_admin`) and the contract version/feature storage (`contract_info`). It defines no contract entry points; each contract keeps its own `DataKey`, errors and events, so the public interface and the numbers callers see are unchanged. Faucet keeps its own shorter drip TTLs.
 
 The decisions that look surprising on a first read — a provider cannot attest its own voucher, `settle` and `refund` take no signature, beneficiary references are HMACs, and there is no general balance — are recorded with their reasoning and rejected alternatives in the [architecture decision records](../adr/README.md).
 
@@ -92,6 +92,13 @@ pub struct ProviderVerificationStats {
     pub updated_at: u64,       // 0 before any outcome is recorded
 }
 
+pub struct ProviderRegistration {   // one entry in register_providers_batch
+    pub owner: Address,
+    pub name: String,
+    pub country: String,
+    pub category: ProviderCategory,
+}
+
 pub struct ServiceItem {
     pub code: u32,            // coarse category, never a diagnosis
     pub label: String,
@@ -108,11 +115,9 @@ pub struct ServiceItem {
 | Function | Parameters | Returns | Auth | Errors |
 | --- | --- | --- | --- | --- |
 | `initialize` | `admin: Address` | `()` | once | `AlreadyInitialized` |
-| `register_provider` | `owner, name, country, category: ProviderCategory` | `()` | `owner` | `EmptyName`, `InvalidCountry`, `ProviderExists` |
-| `update_provider_category` | `provider_addr, category: ProviderCategory` | `()` | `provider_addr` | `ProviderNotFound` |
-| `set_provider_status` | `admin, provider_addr, status, reason_code: u32` | `()` | `admin` | `NotAuthorized`, `MissingReasonCode`, `ProviderNotFound`, `InvalidTransition` |
-| `set_verification_evidence` | `admin, provider_addr, evidence_hash: BytesN<32>` | `()` | `admin` | `NotAuthorized`, `ProviderNotFound` |
-| `retire` | `owner, reason_code: u32` | `()` | `owner` | `ProviderNotFound`, `InvalidTransition` |
+| `register_provider` | `owner, name, country` | `()` | `owner` | `EmptyName`, `InvalidCountry`, `ProviderExists` |
+| `register_providers_batch` | `admin, providers: Vec<ProviderRegistration>` | `u32` | `admin` | `NotAuthorized`, `BatchTooLarge`, `EmptyName`, `InvalidCountry`, `ProviderExists` |
+| `set_provider_status` | `caller, provider_addr, status` | `()` | `caller` | `NotAuthorized`, `ProviderNotFound` |
 | `upsert_service` | `provider_addr, code, label, price` | `()` | `provider_addr` | `InvalidPrice`, `EmptyName`, `ProviderNotActive`, `PriceIncreaseNeedsNotice` |
 | `schedule_service_price` | `provider_addr, code, price, effective_at, confirm_large_change: bool` | `()` | `provider_addr` | `InvalidPrice`, `ProviderNotActive`, `ServiceNotFound`, `PriceNoticeTooShort`, `LargePriceJumpNeedsConfirmation` |
 | `remove_service` | `provider_addr, code` | `()` | `provider_addr` | `ServiceNotFound` |
@@ -156,6 +161,7 @@ pub struct ServiceItem {
 | `get_capacity` | `provider_addr` | `u32` | view | — |
 | `get_admin` | — | `Address` | view | `NotInitialized` |
 | `version` | — | `String` | view | — |
+| `contract_info` | — | `ContractInfo` | view | — |
 
 
 ### Attester track record
@@ -222,7 +228,7 @@ Price changes are scheduled, not sprung. `schedule_service_price(provider_addr, 
 
 A clinic declares how many vouchers it can serve at once with `set_capacity(provider_addr, max_outstanding)`; `0` — the default — means unlimited. `voucher` counts each clinic's outstanding vouchers (funded, claimed, attested or disputed) and refuses a new one at capacity with `ProviderAtCapacity`; the count drops when a voucher settles or refunds. Lowering the capacity never affects vouchers already funded. The change emits `capacity_changed` (topic `provider`; data `max_outstanding`).
 
-Every contract — registry, voucher, receipt and faucet — has a `version()` view returning the crate version it was built from (`CARGO_PKG_VERSION`, the workspace version, currently `0.2.0`). Use it to tell which build a deployment runs before relying on a newer function.
+Every contract — registry, voucher, receipt, faucet and sponsor — has a `version()` view returning the crate version it was built from (`CARGO_PKG_VERSION`, the workspace version, currently `0.2.0`) and a `contract_info()` view returning the stored numeric version and feature bitfield. Use them to tell which build a deployment runs, and which optional features it has, before relying on a newer function. See [Contract info](#contract-info-sci-common).
 
 ### Status lifecycle
 
@@ -251,6 +257,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `set_registration_deposit` | `admin` |
 | `registration_deposit` | none (view) |
 | `register_provider` | `owner` |
+| `register_providers_batch` | `admin` |
 | `update_provider` | `owner` |
 | `update_provider_category` | `provider_addr` |
 | `set_provider_status` | `caller` |
@@ -308,6 +315,7 @@ Every public function, with the exact signer it demands — no signature that is
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 A signer is not the same as a role: `admin` must be the stored admin **and** sign, and the two checks are ordered so a wrong `admin` argument fails before any signature is requested.
 
@@ -376,6 +384,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 > Fields listed under **Topics** are published in the event's topic list, **not** in its data map. The table is checked against the `#[contractevent]` structs in `contracts/registry/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.
 
 The full schema — every topic, data field, type and the function that emits it — is in [Reading contract events](events.md).
+`register_providers_batch` emits `provider_registered` once per entry.
 
 ---
 
@@ -432,6 +441,17 @@ pub struct Exposure {            // a clinic's open vouchers
     pub vouchers: u32,           // funded and not yet settled or refunded
     pub value: i128,             // what they escrow in total
 }
+
+pub struct Aggregate {           // one internal status bucket
+    pub count: u32,
+    pub total: i128,
+}
+
+pub struct StatusAggregate {     // one row of status_aggregates / clinic_aggregates
+    pub status: VoucherStatus,
+    pub count: u32,
+    pub total: i128,
+}
 ```
 
 `Voucher` is what every function takes and returns. In storage it is kept positionally — an XDR vec of its values, without the id, which is already in the key — rather than as a map carrying every field name; for an attested voucher that is 276 bytes instead of 552, exactly half, and rent is charged on entry size (`stored_voucher_is_smaller_than_the_named_layout` prints both). Appending `updated_ledger` added 8 bytes to the stored entry (268 → 276); a voucher written before the field existed still decodes and reports `updated_ledger = 0`, meaning the ledger is unknown. `VoucherOptions` lives in its own entry, written only for a voucher that sets one. `purpose_tag` is a funder-set accounting tag — a program code or grant reference — bounded to `MAX_PURPOSE_TAG_LEN` (64) bytes (`PurposeTagTooLong` otherwise) and echoed verbatim in `voucher_created` and `voucher_settled` so downstream accounting can group vouchers without an off-chain lookup. It carries no protocol meaning: the contract never reads it to make a decision.
@@ -463,12 +483,8 @@ pub struct Exposure {            // a clinic's open vouchers
 | `set_attestation_cap` | `admin, cap: u32` | `()` | `admin` |
 | `set_dispute_window_bounds` | `admin, min: u64, max: u64` | `()` | `admin` |
 | `set_max_escrow_per_provider` | `admin, max: i128` | `()` | `admin` |
-| `set_claim_grace_period` | `admin, period: u64` | `()` | `admin` |
-| `set_address_screening` | `admin, enabled: bool` | `()` | `admin` |
-| `set_sanctioned_address` | `admin, address, sanctioned: bool` | `()` | `admin` |
-| `create_recurring_voucher` | `funder, beneficiary_ref, provider, service_code, amount, interval_secs, first_at, count` | `u64` | `funder` |
-| `materialize_recurring_voucher` | `template_id` | `u64` | none |
-| `cancel_recurring_voucher` | `funder, template_id` | `()` | `funder` |
+| `set_dispute_bond_bps` | `admin, bps: u32` | `()` | `admin` |
+| `set_settlement_delay` | `admin, delay: u64` | `()` | `admin` |
 | `schedule_max_amount` | `admin, max_amount: i128, effective_at: u64` | `()` | `admin` |
 | `activate_max_amount` | — | `()` | **none** |
 | `propose_admin` | `admin, new_admin` | `()` | `admin` |
@@ -485,6 +501,10 @@ pub struct Exposure {            // a clinic's open vouchers
 | `get_rounding_policy` | — | `RoundingPolicy` | view |
 | `get_dispute_bond_bps` | — | `u32` | view |
 | `get_dispute_bond` | `voucher_id` | `i128` | view |
+| `get_settlement_delay` | — | `u64` | view |
+| `dispute_priority` | `voucher_id` | `i128` | view |
+| `status_aggregates` | — | `Vec<StatusAggregate>` | view |
+| `clinic_aggregates` | `provider` | `Vec<StatusAggregate>` | view |
 | `get_exposure` | `provider` | `Exposure` | view |
 | `voucher_totals_by_status` | `status: VoucherStatus` | `StatusTotals` | view |
 | `get_attestation_cap` | — | `u32` | view |
@@ -496,6 +516,7 @@ pub struct Exposure {            // a clinic's open vouchers
 | `quote` | `amount` | `(i128, i128)` | view |
 | `escrow_summary` | — | `(i128, i128)` | view |
 | `version` | — | `String` | view |
+| `contract_info` | — | `ContractInfo` | view |
 
 `set_claim_grace_period` bounds the claimed-but-unattested grace window from one hour to thirty days; it defaults to seven days and affects the refund deadline for later calls. `set_address_screening` is off by default. When enabled, `set_sanctioned_address` rejects funding and payouts involving blocked addresses with `AddressSanctioned` and never changes an already escrowed voucher when the flag is only set after funding. `create_recurring_voucher` creates a template that materialises due instalments as ordinary vouchers; `cancel_recurring_voucher` stops future instalments while completed vouchers keep their normal lifecycle.
 
@@ -537,9 +558,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `set_dispute_window_bounds` | `admin` |
 | `set_max_escrow_per_provider` | `admin` |
 | `set_dispute_bond_bps` | `admin` |
-| `set_expiry_warning_intervals` | `admin` |
-| `get_expiry_warning_intervals` | none (view) |
-| `check_voucher_expiry` | none (permissionless) |
+| `set_settlement_delay` | `admin` |
 | `set_presence_threshold` | `admin` |
 | `set_escrow_cap_warn_bps` | `admin` |
 | `set_fee_bounds` | `admin` |
@@ -558,6 +577,10 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_rounding_policy` | none (view) |
 | `get_dispute_bond_bps` | none (view) |
 | `get_dispute_bond` | none (view) |
+| `get_settlement_delay` | none (view) |
+| `dispute_priority` | none (view) |
+| `status_aggregates` | none (view) |
+| `clinic_aggregates` | none (view) |
 | `get_exposure` | none (view) |
 | `voucher_totals_by_status` | none (view) |
 | `get_attestation_cap` | none (view) |
@@ -575,6 +598,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 `settle` and `refund` are the two permissionless rows, and that is the point:
 anyone may trigger them, so a provider is never dependent on the funder or an
@@ -619,7 +643,7 @@ rejects the voucher's own provider even if it holds that role.
 
 **`dispute`** — caller is the funder; status is `Claimed`, or `Attested` and before the deadline.
 
-**`settle`** — status is `Attested`; now ≥ `dispute_deadline`; the contract still holds the voucher's amount (`EscrowShortfall` if the token issuer clawed escrow back); the token accepts the transfers (`TokenTransferFailed` if the issuer froze the escrow, the clinic or the attester). Pays the clinic `amount - fee`, the attester its share (`amount * attester_share_bps / 10_000`), and the fee account the remaining fee, then mints a receipt. The three payouts sum to `amount` exactly. If no attester is recorded — a dispute resolved for the provider without an attestation — the fee account receives the whole fee.
+**`settle`** — status is `Attested`; now ≥ `dispute_deadline`; now ≥ `dispute_deadline + get_settlement_delay()` (otherwise `SettlementDelayActive`); the contract still holds the voucher's amount (`EscrowShortfall` if the token issuer clawed escrow back); the token accepts the transfers (`TokenTransferFailed` if the issuer froze the escrow, the clinic or the attester). Pays the clinic `amount - fee`, the attester its share (`amount * attester_share_bps / 10_000`), and the fee account the remaining fee, then mints a receipt. The three payouts sum to `amount` exactly. If no attester is recorded — a dispute resolved for the provider without an attestation — the fee account receives the whole fee.
 
 **`refund`** — status is `Funded` and either now ≥ `expires_at` or the provider is no longer active in the registry (so a suspended clinic's voucher is refundable immediately, before expiry), status is `Claimed` and now ≥ `expires_at + CLAIM_GRACE_SECS` (7 days), or status is `Disputed` and now ≥ `disputed_at + DISPUTE_RESOLUTION_SECS` (30 days). Suspension does not shorten the claim grace: care may already have been given. A stale dispute returns the full amount to the funder; no fee is taken. `refundable_at` returns the exact time, which is the current ledger time when a funded voucher's provider is inactive. It has the same `EscrowShortfall` and `TokenTransferFailed` checks as `settle`, and so do `resolve_dispute`, `resolve_split` and the refund in `reduce_amount`, which pay through the same paths. Either error reverts the whole call, so the voucher keeps its status; see [the settlement token's issuer](../protocol/trust.md#the-settlement-tokens-issuer).
 
@@ -634,6 +658,12 @@ rejects the voucher's own provider even if it holds that role.
 **`resolve_stale_disputes`** — caller is admin; `voucher_ids` must hold 1 to `MAX_BATCH_RESOLVE` (20) ids (`EmptyBatch` #56, `BatchTooLarge` #57). Every listed voucher must be `Disputed` and at or past `disputed_at + DISPUTE_RESOLUTION_SECS` (30 days), or the whole call reverts (`InvalidStatus`, `NotYetExpired`, `VoucherNotFound`). Each voucher is refunded to the funder under the default rule, emits its own `dispute_resolved` and `voucher_refunded` events, and releases its escrow. Returns how many vouchers were resolved.
 
 **`escrow_summary`** — a read-only solvency check returning `(open_escrow, token_balance)`. `open_escrow` is a running instance-storage total of every funded voucher that has not yet settled or refunded; it is increased by `create_voucher` and decreased by `settle`, `refund` and both outcomes of `resolve_dispute`, and by `reduce_amount` for the part that goes back to the funder. `token_balance` is the contract's real balance of the settlement token. The two are equal when the accounting is correct, so anyone can check the contract without scanning every voucher. No authorisation is required.
+
+**`set_settlement_delay`** — caller is admin. Sets the hold period, in seconds, added after `dispute_deadline` before `settle` may release funds. `0`, the default, means no extra hold. During the hold `settle` fails with `SettlementDelayActive`, giving the admin time to review an attestation. The delay is read when `settle` runs, so a change applies to every attested voucher not yet settled. Emits `settlement_delay_changed { admin, delay }`; `get_settlement_delay` reads it.
+
+**`dispute_priority`** — a read-only urgency score for the admin UI, available only while the voucher is `Disputed` (`InvalidStatus` otherwise). The score is `amount * (age_seconds + 1)`, where `age_seconds = now - disputed_at`; a larger voucher or an older dispute scores higher. The value saturates at `i128::MAX` instead of overflowing. Unknown ids return `VoucherNotFound`.
+
+**Aggregate views (indexer reconciliation)** — `status_aggregates()` returns the global count and total amount of vouchers in each status; `clinic_aggregates(provider)` returns the same six rows scoped to one clinic. Rows are always in `VoucherStatus` order and include empty buckets. Both are read-only and are maintained on every voucher write: funding adds to `Funded`, each transition moves the count and amount to the new bucket, `add_co_funder` and `reduce_amount` adjust `amount` totals, `redirect` moves a voucher between clinic buckets, and `reassign` changes no totals. They are reconciliation sources for the indexer: the counts and totals derived from `voucher_created` and the lifecycle events must match these views, so an indexer can cross-check its projections with one cheap read instead of rescanning events. A voucher that was written by an older deployment before these views existed is reflected on its next write.
 
 ### Errors
 
@@ -689,8 +719,7 @@ rejects the voucher's own provider even if it holds that role.
 | 51 | `InvalidCoFunder` |
 | 52 | `ReceiptMintFailed` |
 | 53 | `InvalidDisputeBond` |
-| 54 | `InvalidExpiryWarningInterval` |
-| 55 | `InvalidRating` |
+| 54 | `SettlementDelayActive` |
 
 ### Events
 
@@ -722,7 +751,9 @@ rejects the voucher's own provider even if it holds that role.
 | `dispute_bond_changed` | `admin` | `bps` |
 | `dispute_bond_posted` | `funder` | `voucher_id`, `amount` |
 | `dispute_bond_released` | `funder`, `provider` | `voucher_id`, `returned`, `forfeited` |
-| `voucher_expiring_soon` | `funder` | `voucher_id`, `provider`, `service_code`, `amount`, `expires_at`, `interval_secs`, `now` |
+| `presence_threshold_changed` | `admin` | `threshold` |
+| `settlement_delay_changed` | `admin` | `delay` |
+
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 
 > The table is checked against the `#[contractevent]` structs in `contracts/voucher/src/events.rs` by `event_table_in_the_docs_matches_the_source`; adding, renaming or moving a field fails that test until the table is updated in the same change.
@@ -804,6 +835,7 @@ pub struct BatchReceiptItem {
 | `get_admin` | — | `Address` | view |
 | `get_storage_version` | — | `u32` | view |
 | `version` | — | `String` | view |
+| `contract_info` | — | `ContractInfo` | view |
 
 Only the minter — the voucher contract — may mint. Contract instances are deployed before either is initialised, so the receipt book can name the voucher contract as minter in `initialize`. Changing the minter later is a two-step handover: `propose_minter` then `accept_minter`.
 
@@ -874,6 +906,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 ### Errors
 
@@ -924,6 +957,7 @@ Lets anyone trying the demo get test USDC without a server holding the issuer ke
 | `get_config` | — | `FaucetConfig` | view |
 | `next_drip_at` | `to` | `u64` (0 if allowed now) | view |
 | `version` | — | `String` | view |
+| `contract_info` | — | `ContractInfo` | view |
 
 `drip` requires the recipient's signature, so one wallet cannot drain the faucet into addresses it does not control, and each address may drip once per `cooldown`. A classic account needs a trustline for the token first; the token reports a missing one as its error `#13`.
 
@@ -951,6 +985,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_config` | none (view) |
 | `next_drip_at` | none (view) |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 | # | Error |
 | --- | --- |
@@ -1058,6 +1093,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `budget_summary` | none (view) |
 | `get_pending_admin` | none (view) |
 | `version` | none (view) |
+| `contract_info` | none (view) |
 
 ### Errors
 
@@ -1103,6 +1139,68 @@ The table is checked against the `#[contractevent]` structs in
 `contracts/sponsor/src/events.rs` by `event_table_in_the_docs_matches_the_source`;
 adding, renaming or moving a field fails that test until the table is updated in
 the same change.
+
+---
+
+## Contract info (sci-common)
+
+Every contract stores its version and enabled features in its instance storage
+when it is initialised, under the shared key `ContractInfoKey::ContractInfo`.
+`contract_info()` returns that entry; no signature is required. It works from
+any external tool or the indexer, including one that reads the instance entry
+directly rather than calling the contract.
+
+```rust
+pub struct ContractInfo {
+    pub version: u32,   // major << 16 | minor << 8 | patch
+    pub features: u64,  // bitfield; bit N is set when feature N is enabled
+}
+```
+
+`version` is the crate version packed into one number: for example `0.2.0`
+is `0x000200` (512). It matches the string returned by `version()`.
+`features` has one bit per feature; a bit is set when the build includes that
+feature. `contract_info().has_feature(flag)` tests that every bit in `flag` is
+set. Bits are added, never reassigned, so a tool can cache what a bit meant.
+The view falls back to the running build's compiled-in values when an older
+deployment has nothing stored yet; `migrate` on the upgradable contracts
+rewrites the entry for the running build.
+
+| Contract | Bit | Feature | Flag |
+| --- | --- | --- | --- |
+| registry | 0 | `upgrade` and `migrate` | `FEATURE_UPGRADE` |
+| registry | 1 | Service category catalogue and gate | `FEATURE_SERVICE_CATEGORIES` |
+| registry | 2 | Refundable registration deposits | `FEATURE_REGISTRATION_DEPOSIT` |
+| registry | 3 | `register_providers_batch` | `FEATURE_BATCH_REGISTRATION` |
+| registry | 4 | Attester track record (`attester_stats`) | `FEATURE_ATTESTER_STATS` |
+| registry | 5 | Provider capacity (`set_capacity`, `get_capacity`) | `FEATURE_PROVIDER_CAPACITY` |
+| registry | 6 | Verifier role | `FEATURE_VERIFIER_ROLE` |
+| registry | 7 | Verification expiry and warnings | `FEATURE_VERIFICATION_EXPIRY` |
+| registry | 8 | Paged discovery (`list_providers`, `providers_in`) | `FEATURE_PAGED_DISCOVERY` |
+| voucher | 0 | `upgrade` and `migrate` | `FEATURE_UPGRADE` |
+| voucher | 1 | Dispute bonds | `FEATURE_DISPUTE_BOND` |
+| voucher | 2 | Settlement hold (`set_settlement_delay`) | `FEATURE_SETTLEMENT_DELAY` |
+| voucher | 3 | Dispute urgency score (`dispute_priority`) | `FEATURE_DISPUTE_PRIORITY` |
+| voucher | 4 | Status aggregates (`status_aggregates`, `clinic_aggregates`) | `FEATURE_STATUS_AGGREGATES` |
+| voucher | 5 | Presence commitments | `FEATURE_PRESENCE_COMMITMENT` |
+| voucher | 6 | Co-funding (`add_co_funder`) | `FEATURE_CO_FUNDING` |
+| voucher | 7 | Clinic dispute responses | `FEATURE_DISPUTE_RESPONSE` |
+| voucher | 8 | Attester share of the protocol fee | `FEATURE_ATTESTER_SHARE` |
+| voucher | 9 | Per-clinic escrow cap and exposure views | `FEATURE_ESCROW_CAP` |
+| voucher | 10 | Per-attester daily attestation cap | `FEATURE_ATTESTATION_CAP` |
+| voucher | 11 | Provider capacity check at funding | `FEATURE_PROVIDER_CAPACITY` |
+| receipt | 0 | `upgrade` and `migrate` | `FEATURE_UPGRADE` |
+| receipt | 1 | Wallet metadata (`name`, `symbol`, `receipt_uri`) | `FEATURE_WALLET_METADATA` |
+| receipt | 2 | Provider track record | `FEATURE_PROVIDER_TRACK_RECORD` |
+| receipt | 3 | Batch receipt reads (`get_receipts`) | `FEATURE_BATCH_READ` |
+| receipt | 4 | Batch TTL bump (`bump`) | `FEATURE_BATCH_BUMP` |
+| receipt | 5 | Protocol-wide totals (`totals`) | `FEATURE_PROTOCOL_TOTALS` |
+| faucet | 0 | Shared daily cap | `FEATURE_DAILY_CAP` |
+| faucet | 1 | Per-address lifetime cap | `FEATURE_LIFETIME_CAP` |
+| faucet | 2 | Pausing drips | `FEATURE_PAUSE` |
+| sponsor | 0 | Pausing deposits and matches | `FEATURE_PAUSE` |
+| sponsor | 1 | Per-provider sponsorship caps | `FEATURE_PER_PROVIDER_CAP` |
+| sponsor | 2 | Reconcile open matches | `FEATURE_RECONCILE` |
 
 ---
 

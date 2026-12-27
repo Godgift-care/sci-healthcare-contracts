@@ -843,24 +843,29 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ChainHead"
+                            "symbol": "ContractInfo"
                           }
                         ]
                       },
                       "val": {
-                        "bytes": "05bb740a3a8e16c642268280ca26a10d9318dd6038329fc7573adcc168a8dba1"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
+                        "map": [
                           {
-                            "symbol": "ChainLength"
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "63"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
+                            }
                           }
                         ]
-                      },
-                      "val": {
-                        "u64": "4"
                       }
                     },
                     {

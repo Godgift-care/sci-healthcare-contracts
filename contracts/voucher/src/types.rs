@@ -251,10 +251,38 @@ pub enum DataKey {
     NextRecurringId,
     /// Contract code / schema version for migrations.
     StorageVersion,
-    /// A voucher's expiry extension request, keyed by voucher id.
-    ExtensionRequest(u64),
-    /// Mapping from beneficiary_ref to voucher_id for extension requests.
-    BeneficiaryVoucher(u64),
+    /// Bond a funder posts to dispute, in basis points of the voucher
+    /// amount. Unset or 0 means disputing is free.
+    DisputeBondBps,
+    /// Bond held for a voucher's open dispute. Absent when none was posted.
+    DisputeBond(u64),
+    /// Seconds between the dispute deadline and when `settle` may release
+    /// funds. Unset means 0 (no extra hold).
+    SettlementDelay,
+    /// Count and total amount of vouchers currently in a status, across every
+    /// clinic. Maintained on every voucher write for the indexer to reconcile
+    /// against its event projections.
+    StatusAggregate(VoucherStatus),
+    /// Count and total amount of a clinic's vouchers currently in a status.
+    ClinicStatusAggregate(Address, VoucherStatus),
+}
+
+/// A count and amount total for one status bucket.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aggregate {
+    pub count: u32,
+    pub total: i128,
+}
+
+/// One row of the read-only aggregate views: a status with its current count
+/// and total escrowed amount.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusAggregate {
+    pub status: VoucherStatus,
+    pub count: u32,
+    pub total: i128,
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -383,10 +411,9 @@ pub enum VoucherError {
     ReceiptMintFailed = 52,
     /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
     InvalidDisputeBond = 53,
-    /// An expiry warning interval was zero.
-    InvalidExpiryWarningInterval = 54,
-    /// A provider rating given to `attest_with_rating` is outside 1..=5.
-    InvalidRating = 55,
+    /// `settle` was called during the admin-configured hold period after the
+    /// dispute window closed, while the admin still has time to review.
+    SettlementDelayActive = 54,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known

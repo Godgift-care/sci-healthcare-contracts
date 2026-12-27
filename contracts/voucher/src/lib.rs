@@ -17,30 +17,27 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherContributed,
-    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherMemoSet,
-    VoucherReassigned, VoucherRedirected, VoucherRefunded, VoucherSeriesCreated,
-    VoucherSeriesIssued, VoucherSettled,
+    SettlementDelayChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded,
+    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
+    VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
-    is_valid_outcome_code, Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions,
-    VoucherSeries, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED, OUTCOME_TREATED,
-    OUTCOME_UNSPECIFIED,
+    is_valid_outcome_code, Aggregate, Config, DataKey, Exposure, StatusAggregate, Voucher,
+    VoucherError, VoucherOptions, VoucherStatus, OUTCOME_NO_SHOW, OUTCOME_REFERRED,
+    OUTCOME_TREATED, OUTCOME_UNSPECIFIED,
 };
 
 use storage::{
-    bump_next_id, bump_next_series_id, decrease_open_escrow, extend_instance, has_config,
-    increase_open_escrow, migrate_legacy_vouchers, peek_next_id, read_attestation_cap,
-    read_attestations, read_config, read_contributions, read_dispute_bond, read_dispute_bond_bps,
-    read_dispute_window_bounds, read_escrow_cap, read_expiry_warned, read_expiry_warning_intervals,
+    bump_next_id, decrease_open_escrow, extend_instance, has_config, increase_open_escrow,
+    peek_next_id, read_aggregate, read_attestation_cap, read_attestations, read_config,
+    read_dispute_bond, read_dispute_bond_bps, read_dispute_window_bounds, read_escrow_cap,
     read_exposure, read_open_escrow, read_options, read_pending_max_amount,
-    read_presence_threshold, read_series, read_voucher, read_voucher_series,
-    read_voucher_without_extend, remove_dispute_bond, write_attestation_cap, write_attestations,
-    write_config, write_contributions, write_dispute_bond, write_dispute_bond_bps,
-    write_dispute_window_bounds, write_escrow_cap, write_expiry_warned,
-    write_expiry_warning_intervals, write_exposure, write_options, write_pending_max_amount,
-    write_presence_threshold, write_series, write_voucher, write_voucher_series,
+    read_presence_threshold, read_settlement_delay, read_voucher, read_voucher_without_extend,
+    remove_dispute_bond, write_attestation_cap, write_attestations, write_config,
+    write_dispute_bond, write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap,
+    write_exposure, write_options, write_pending_max_amount, write_presence_threshold,
+    write_settlement_delay, write_voucher,
 };
 
 const BPS_DENOMINATOR: i128 = 10_000;
@@ -94,6 +91,43 @@ pub const DEFAULT_EXPIRY_WARNING_INTERVALS: (u64, u64) = (7 * 24 * 60 * 60, 24 *
 /// clearing a backlog pages through it instead of hitting the ledger limits.
 pub const MAX_BATCH_RESOLVE: u32 = 20;
 
+/// Feature bit: dispute bonds (`set_dispute_bond_bps`, `get_dispute_bond`).
+pub const FEATURE_DISPUTE_BOND: u64 = 1 << 1;
+/// Feature bit: settlement hold (`set_settlement_delay`, `get_settlement_delay`).
+pub const FEATURE_SETTLEMENT_DELAY: u64 = 1 << 2;
+/// Feature bit: dispute urgency score (`dispute_priority`).
+pub const FEATURE_DISPUTE_PRIORITY: u64 = 1 << 3;
+/// Feature bit: status aggregates (`status_aggregates`, `clinic_aggregates`).
+pub const FEATURE_STATUS_AGGREGATES: u64 = 1 << 4;
+/// Feature bit: presence commitments (`create_voucher_with_options`,
+/// `claim_with_proof`).
+pub const FEATURE_PRESENCE_COMMITMENT: u64 = 1 << 5;
+/// Feature bit: co-funding (`add_co_funder`).
+pub const FEATURE_CO_FUNDING: u64 = 1 << 6;
+/// Feature bit: clinic dispute responses (`respond_to_dispute`).
+pub const FEATURE_DISPUTE_RESPONSE: u64 = 1 << 7;
+/// Feature bit: attester share of the protocol fee.
+pub const FEATURE_ATTESTER_SHARE: u64 = 1 << 8;
+/// Feature bit: per-clinic escrow cap and exposure views.
+pub const FEATURE_ESCROW_CAP: u64 = 1 << 9;
+/// Feature bit: per-attester daily attestation cap.
+pub const FEATURE_ATTESTATION_CAP: u64 = 1 << 10;
+/// Feature bit: clinic capacity check at funding.
+pub const FEATURE_PROVIDER_CAPACITY: u64 = 1 << 11;
+/// Features enabled in this build, stored in instance storage as a bitfield.
+pub const FEATURES: u64 = common::FEATURE_UPGRADE
+    | FEATURE_DISPUTE_BOND
+    | FEATURE_SETTLEMENT_DELAY
+    | FEATURE_DISPUTE_PRIORITY
+    | FEATURE_STATUS_AGGREGATES
+    | FEATURE_PRESENCE_COMMITMENT
+    | FEATURE_CO_FUNDING
+    | FEATURE_DISPUTE_RESPONSE
+    | FEATURE_ATTESTER_SHARE
+    | FEATURE_ESCROW_CAP
+    | FEATURE_ATTESTATION_CAP
+    | FEATURE_PROVIDER_CAPACITY;
+
 #[contract]
 pub struct VoucherContract;
 
@@ -118,11 +152,24 @@ impl VoucherContract {
             .instance()
             .set(&DataKey::VoucherBounds, &(min_amount, max_amount));
 
-        events::Initialized {
-            admin: admin.clone(),
-        }
-        .publish(&env);
-        Ok(()) 
+        write_config(
+            &env,
+            &Config {
+                admin: admin.clone(),
+                registry,
+                receipt_book,
+                token,
+                max_amount,
+                dispute_window,
+                fee_bps,
+                attester_share_bps,
+                fee_account,
+            },
+        );
+        extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
+        Initialized { admin }.publish(&env);
+        Ok(())
     }
 
     pub fn set_voucher_bounds(
@@ -1203,8 +1250,17 @@ impl VoucherContract {
         if voucher.status != VoucherStatus::Attested {
             return Err(VoucherError::InvalidStatus);
         }
-        if env.ledger().timestamp() < voucher.dispute_deadline {
+        let now = env.ledger().timestamp();
+        if now < voucher.dispute_deadline {
             return Err(VoucherError::DisputeWindowOpen);
+        }
+        // An admin-configured hold gives the admin time to review an
+        // attestation before the funds leave escrow.
+        let settle_at = voucher
+            .dispute_deadline
+            .saturating_add(read_settlement_delay(&env));
+        if now < settle_at {
+            return Err(VoucherError::SettlementDelayActive);
         }
 
         Self::pay_out(&env, &config, &mut voucher)?;
@@ -1600,6 +1656,23 @@ impl VoucherContract {
         Ok(())
     }
 
+    /// Sets the hold period between the dispute deadline and settlement.
+    ///
+    /// `delay` is seconds added after `dispute_deadline`; `0`, the default,
+    /// restores immediate settlement once the dispute window closes. During the
+    /// hold `settle` fails with `SettlementDelayActive`, giving the admin time
+    /// to review. The delay is read when `settle` runs, so a change applies to
+    /// every attested voucher not yet settled.
+    pub fn set_settlement_delay(env: Env, admin: Address, delay: u64) -> Result<(), VoucherError> {
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+
+        write_settlement_delay(&env, delay);
+        extend_instance(&env);
+        SettlementDelayChanged { admin, delay }.publish(&env);
+        Ok(())
+    }
+
     /// Schedules a new maximum voucher amount at least 24 hours in advance.
     ///
     /// Replacing a pending change restarts the notice period. The active cap
@@ -1686,6 +1759,52 @@ impl VoucherContract {
     /// The clinic's open vouchers: how many, and how much they escrow.
     pub fn get_exposure(env: Env, provider: Address) -> Exposure {
         read_exposure(&env, &provider)
+    }
+
+    /// Seconds held after `dispute_deadline` before `settle` may run; `0`
+    /// means no extra hold.
+    pub fn get_settlement_delay(env: Env) -> u64 {
+        read_settlement_delay(&env)
+    }
+
+    /// Priority score for a disputed voucher: higher is more urgent.
+    ///
+    /// The score is `amount * (age_seconds + 1)`, where `age_seconds` is the
+    /// time since the voucher was disputed (`now - disputed_at`). A larger
+    /// voucher, or an older dispute, scores higher. Integers throughout; the
+    /// score saturates at `i128::MAX` rather than overflowing.
+    ///
+    /// Only `Disputed` vouchers have a priority: any other status returns
+    /// `InvalidStatus`. The admin UI reads this view and sorts by score.
+    pub fn dispute_priority(env: Env, voucher_id: u64) -> Result<i128, VoucherError> {
+        let voucher = read_voucher(&env, voucher_id)?;
+        if voucher.status != VoucherStatus::Disputed {
+            return Err(VoucherError::InvalidStatus);
+        }
+        let now = env.ledger().timestamp();
+        let age = now.saturating_sub(voucher.disputed_at);
+        let age_weight = i128::from(age).saturating_add(1);
+        Ok(voucher.amount.saturating_mul(age_weight))
+    }
+
+    /// Counts and totals of vouchers in each status across all clinics.
+    ///
+    /// Returned in `VoucherStatus` order (0 `Funded` through 5 `Refunded`),
+    /// one row per status including empty buckets. Maintained on every voucher
+    /// write, so the indexer can reconcile its event-derived projections
+    /// against these totals without scanning vouchers.
+    pub fn status_aggregates(env: Env) -> Vec<StatusAggregate> {
+        Self::aggregates_for(&env, None)
+    }
+
+    /// Counts and totals of one clinic's vouchers in each status.
+    ///
+    /// Same rows and order as `status_aggregates`, scoped to `provider` across
+    /// all its services. A reassigned beneficiary reference does not change
+    /// these totals; a redirect moves the voucher from the old clinic's bucket
+    /// to the new one.
+    pub fn clinic_aggregates(env: Env, provider: Address) -> Vec<StatusAggregate> {
+        Self::aggregates_for(&env, Some(provider))
     }
 
     /// Most attestations one attester may make per UTC day.
@@ -1831,6 +1950,7 @@ impl VoucherContract {
             .instance()
             .set(&DataKey::StorageVersion, &new_version);
         extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Ok(())
     }
 
@@ -1842,7 +1962,44 @@ impl VoucherContract {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
     }
 
+    /// Numeric contract version and the bitfield of enabled features.
+    ///
+    /// Written to instance storage when the contract is initialised and
+    /// refreshed by `migrate`. External tools and the indexer read it to see
+    /// which build and optional features a deployment runs. No signature is
+    /// required.
+    pub fn contract_info(env: Env) -> common::ContractInfo {
+        common::read_contract_info(&env, FEATURES)
+    }
+
     // ----- internal -----
+
+    /// Builds the six status rows for the global view (`provider` is `None`)
+    /// or for one clinic's view.
+    fn aggregates_for(env: &Env, provider: Option<Address>) -> Vec<StatusAggregate> {
+        let statuses = [
+            VoucherStatus::Funded,
+            VoucherStatus::Claimed,
+            VoucherStatus::Attested,
+            VoucherStatus::Settled,
+            VoucherStatus::Disputed,
+            VoucherStatus::Refunded,
+        ];
+        let mut rows = Vec::new(env);
+        for status in statuses {
+            let key = match &provider {
+                Some(address) => DataKey::ClinicStatusAggregate(address.clone(), status),
+                None => DataKey::StatusAggregate(status),
+            };
+            let aggregate = read_aggregate(env, &key);
+            rows.push_back(StatusAggregate {
+                status,
+                count: aggregate.count,
+                total: aggregate.total,
+            });
+        }
+        rows
+    }
 
     /// Validates and escrows a new voucher. Shared by `create_voucher` and
     /// `create_voucher_with_options`.

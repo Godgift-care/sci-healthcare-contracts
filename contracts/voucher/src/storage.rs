@@ -4,7 +4,7 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
 
 use crate::types::{
-    Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherSeries, VoucherStatus,
+    Aggregate, Config, DataKey, Exposure, Voucher, VoucherError, VoucherOptions, VoucherStatus,
 };
 
 /// How a voucher is laid out in storage.
@@ -483,6 +483,88 @@ pub(crate) fn read_voucher(env: &Env, id: u64) -> Result<Voucher, VoucherError> 
     Ok(voucher)
 }
 
+/// Count and amount total for `key`; zeroed when nothing has been recorded.
+pub(crate) fn read_aggregate(env: &Env, key: &DataKey) -> Aggregate {
+    match env.storage().persistent().get(key) {
+        Some(aggregate) => {
+            common::extend_persistent(env, key);
+            aggregate
+        }
+        None => Aggregate::default(),
+    }
+}
+
+fn write_aggregate(env: &Env, key: &DataKey, aggregate: &Aggregate) {
+    env.storage().persistent().set(key, aggregate);
+    common::extend_persistent(env, key);
+}
+
+fn add_to_aggregate(env: &Env, key: &DataKey, amount: i128) {
+    let mut aggregate = read_aggregate(env, key);
+    aggregate.count = aggregate.count.saturating_add(1);
+    aggregate.total = aggregate.total.saturating_add(amount);
+    write_aggregate(env, key, &aggregate);
+}
+
+fn remove_from_aggregate(env: &Env, key: &DataKey, amount: i128) {
+    let mut aggregate = read_aggregate(env, key);
+    aggregate.count = aggregate.count.saturating_sub(1);
+    aggregate.total = aggregate.total.saturating_sub(amount).max(0);
+    write_aggregate(env, key, &aggregate);
+}
+
+/// Keeps the aggregate views in step with a voucher write.
+///
+/// Compares the voucher before and after this write so every transition —
+/// funding, status changes, amount changes, redirects and refunds — moves the
+/// global and per-clinic buckets by the same rule. Views can then be read to
+/// reconcile the indexer's event projections without scanning vouchers.
+fn track_aggregates(env: &Env, voucher: &Voucher) {
+    match read_voucher_without_extend(env, voucher.id) {
+        Ok(previous) => {
+            if previous.status != voucher.status || previous.amount != voucher.amount {
+                remove_from_aggregate(
+                    env,
+                    &DataKey::StatusAggregate(previous.status),
+                    previous.amount,
+                );
+                add_to_aggregate(
+                    env,
+                    &DataKey::StatusAggregate(voucher.status),
+                    voucher.amount,
+                );
+            }
+            if previous.status != voucher.status
+                || previous.provider != voucher.provider
+                || previous.amount != voucher.amount
+            {
+                remove_from_aggregate(
+                    env,
+                    &DataKey::ClinicStatusAggregate(previous.provider.clone(), previous.status),
+                    previous.amount,
+                );
+                add_to_aggregate(
+                    env,
+                    &DataKey::ClinicStatusAggregate(voucher.provider.clone(), voucher.status),
+                    voucher.amount,
+                );
+            }
+        }
+        Err(_) => {
+            add_to_aggregate(
+                env,
+                &DataKey::StatusAggregate(voucher.status),
+                voucher.amount,
+            );
+            add_to_aggregate(
+                env,
+                &DataKey::ClinicStatusAggregate(voucher.provider.clone(), voucher.status),
+                voucher.amount,
+            );
+        }
+    }
+}
+
 /// Writes a voucher and keeps the contract instance alive with it.
 ///
 /// Every state transition goes through here, so a contract that is only
@@ -491,6 +573,7 @@ pub(crate) fn read_voucher(env: &Env, id: u64) -> Result<Voucher, VoucherError> 
 /// ledger sequence onto the voucher, which is why callers pass it mutably.
 pub(crate) fn write_voucher(env: &Env, voucher: &mut Voucher) {
     voucher.updated_ledger = env.ledger().sequence();
+    track_aggregates(env, voucher);
     let key = DataKey::Voucher(voucher.id);
     env.storage()
         .persistent()
@@ -737,177 +820,19 @@ pub(crate) fn write_presence_threshold(env: &Env, threshold: i128) {
         .set(&DataKey::PresenceThreshold, &threshold);
 }
 
-/// Reads the `(funder, amount)` contributions list for a voucher. Empty when
-/// the voucher has a single funder and nobody has contributed since.
-pub(crate) fn read_contributions(env: &Env, id: u64) -> Vec<(Address, i128)> {
-    let key = DataKey::Contributions(id);
-    match env.storage().persistent().get(&key) {
-        Some(list) => {
-            common::extend_persistent(env, &key);
-            list
-        }
-        None => Vec::new(env),
-    }
-}
-/// The intervals before expiry at which `check_voucher_expiry` warns. Absent
-/// means the default seven-day and one-day intervals.
-pub(crate) fn read_expiry_warning_intervals(env: &Env) -> Vec<u64> {
-    match env
-        .storage()
-        .instance()
-        .get(&DataKey::ExpiryWarningIntervals)
-    {
-        Some(intervals) => intervals,
-        None => {
-            let (week, day) = crate::DEFAULT_EXPIRY_WARNING_INTERVALS;
-            Vec::from_array(env, [week, day])
-        }
-    }
-}
-
-pub(crate) fn write_expiry_warning_intervals(env: &Env, intervals: &Vec<u64>) {
+/// Seconds added after `dispute_deadline` before `settle` may release funds;
+/// 0 when the admin never set one.
+pub(crate) fn read_settlement_delay(env: &Env) -> u64 {
     env.storage()
         .instance()
-        .get(&DataKey::ClaimGracePeriod)
-        .unwrap_or(crate::DEFAULT_CLAIM_GRACE_SECS)
+        .get(&DataKey::SettlementDelay)
+        .unwrap_or(0)
 }
 
-pub(crate) fn write_claim_grace_period(env: &Env, period: u64) {
+pub(crate) fn write_settlement_delay(env: &Env, delay: u64) {
     env.storage()
         .instance()
-        .set(&DataKey::ClaimGracePeriod, &period);
-}
-
-pub(crate) fn read_address_screening_enabled(env: &Env) -> bool {
-    env.storage()
-        .instance()
-        .get(&DataKey::AddressScreeningEnabled)
-        .unwrap_or(false)
-}
-
-pub(crate) fn write_address_screening_enabled(env: &Env, enabled: bool) {
-    env.storage()
-        .instance()
-        .set(&DataKey::AddressScreeningEnabled, &enabled);
-}
-
-pub(crate) fn read_sanctioned_address(env: &Env, address: &Address) -> bool {
-    env.storage()
-        .instance()
-        .get(&DataKey::SanctionedAddress(address.clone()))
-        .unwrap_or(false)
-}
-
-pub(crate) fn write_sanctioned_address(env: &Env, address: &Address, sanctioned: bool) {
-    let key = DataKey::SanctionedAddress(address.clone());
-    if sanctioned {
-        env.storage().instance().set(&key, &true);
-    } else {
-        env.storage().instance().remove(&key);
-    }
-}
-
-pub(crate) fn write_contributions(env: &Env, id: u64, list: &Vec<(Address, i128)>) {
-    let key = DataKey::Contributions(id);
-    env.storage().persistent().set(&key, list);
-    common::extend_persistent(env, &key);
-}
-
-/// Next series id, then advance the counter.
-pub(crate) fn bump_next_series_id(env: &Env) -> u64 {
-    let id: u64 = env
-        .storage()
-        .instance()
-        .get(&DataKey::NextSeriesId)
-        .unwrap_or(1);
-    env.storage()
-        .instance()
-        .set(&DataKey::NextSeriesId, &(id + 1));
-    id
-}
-
-pub(crate) fn read_series(env: &Env, id: u64) -> Result<VoucherSeries, VoucherError> {
-    let key = DataKey::Series(id);
-    match env.storage().persistent().get(&key) {
-        Some(series) => {
-            common::extend_persistent(env, &key);
-            Ok(series)
-        }
-        None => Err(VoucherError::SeriesNotFound),
-    }
-}
-
-pub(crate) fn write_series(env: &Env, series: &VoucherSeries) {
-    let key = DataKey::Series(series.id);
-    env.storage().persistent().set(&key, series);
-    common::extend_persistent(env, &key);
-    extend_instance(env);
-}
-
-pub(crate) fn read_voucher_series(env: &Env, voucher_id: u64) -> Option<u64> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::VoucherSeries(voucher_id))
-}
-
-pub(crate) fn write_voucher_series(env: &Env, voucher_id: u64, series_id: u64) {
-    let key = DataKey::VoucherSeries(voucher_id);
-    env.storage().persistent().set(&key, &series_id);
-    common::extend_persistent(env, &key);
-}
-
-pub(crate) fn write_expiry_warned(env: &Env, id: u64, warned: &Vec<u64>) {
-    let key = DataKey::ExpiryWarned(id);
-    env.storage().persistent().set(&key, warned);
-    common::extend_persistent(env, &key);
-}
-
-/// Decodes a legacy positional voucher entry, if it is one, into the current
-/// storage layout.
-fn legacy_voucher(raw: &Val, env: &Env, id: u64) -> Option<StoredVoucher> {
-    let fields = Vec::<Val>::try_from_val(env, raw).ok()?;
-    let voucher = match fields.len() as usize {
-        12 => StoredVoucherV1::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        13 => StoredVoucherV2::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        14 => StoredVoucherV3::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        15 => StoredVoucherV4::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        16 => StoredVoucherV5::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        18 => StoredVoucherV6::try_from_val(env, raw)
-            .ok()?
-            .into_voucher(id),
-        _ => return None,
-    };
-    Some(StoredVoucher::from_voucher(&voucher))
-}
-
-/// Rewrites every legacy positional voucher entry as the current layout.
-///
-/// Voucher ids are sequential from `1`, so the instance counter bounds the
-/// scan. Current 19-value entries and unexpected layouts are left untouched,
-/// which makes the migration safe to run more than once. `updated_ledger` is
-/// preserved as stored rather than stamped with the migration ledger.
-pub(crate) fn migrate_legacy_vouchers(env: &Env) {
-    let next_id = peek_next_id(env);
-    for id in 1..next_id {
-        let key = DataKey::Voucher(id);
-        let Some(raw) = env.storage().persistent().get::<_, Val>(&key) else {
-            continue;
-        };
-        if let Some(stored) = legacy_voucher(&raw, env, id) {
-            env.storage().persistent().set(&key, &stored);
-            common::extend_persistent(env, &key);
-        }
-    }
+        .set(&DataKey::SettlementDelay, &delay);
 }
 
 #[cfg(test)]

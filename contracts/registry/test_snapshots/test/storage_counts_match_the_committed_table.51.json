@@ -14,13 +14,10 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "function_name": "upgrade",
+              "function_name": "migrate",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-                },
-                {
-                  "bytes": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6"
                 }
               ]
             }
@@ -66,6 +63,47 @@
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                       }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ContractInfo"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "511"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "StorageVersion"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u32": 1
+                      }
                     }
                   ]
                 }
@@ -95,37 +133,6 @@
           "ext": "v0"
         },
         "live_until": 6311999
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_code": {
-              "ext": {
-                "v1": {
-                  "ext": "v0",
-                  "cost_inputs": {
-                    "ext": "v0",
-                    "n_instructions": 0,
-                    "n_functions": 0,
-                    "n_globals": 0,
-                    "n_table_entries": 0,
-                    "n_types": 0,
-                    "n_data_segments": 1,
-                    "n_elem_segments": 0,
-                    "n_imports": 0,
-                    "n_exports": 0,
-                    "n_data_segment_bytes": 29
-                  }
-                }
-              },
-              "hash": "54d7e34b9924543e5c0a46700cb7447f5fa0200dcd97a3bde4c73508d2c8eee6",
-              "code": "0061736d01000000001e11636f6e7472616374656e766d6574617630000000000000001700000000"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 518400
       },
       {
         "entry": {

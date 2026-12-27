@@ -82,53 +82,17 @@ pub struct Provider {
     pub verification_warned_for: u64,
 }
 
-/// Tiered provider verification level.
+/// One provider entry in an admin `register_providers_batch` call.
 ///
-/// Every registered provider starts at `Bronze`. `Silver` and `Gold` are
-/// earned from the attestation and dispute history recorded in
-/// `ProviderVerificationStats`; see `Registry::record_provider_outcome` for
-/// the thresholds. New tiers are added, never renumbered.
+/// Carries the same fields as `register_provider`, without requiring each
+/// owner's signature: the admin signs the whole batch.
 #[contracttype]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ProviderVerificationTier {
-    Bronze = 0,
-    Silver = 1,
-    Gold = 2,
-}
-
-/// One recorded verification outcome for a provider.
-#[contracttype]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProviderOutcome {
-    /// Care was attested as delivered.
-    Attested = 0,
-    /// A funder dispute was recorded against the provider.
-    Disputed = 1,
-}
-
-/// Attestation/dispute history behind a provider's verification tier.
-///
-/// Stored separately from `Provider` so adding tiers does not change the
-/// provider record layout. A provider with no recorded outcomes reads as
-/// zero counts, `Bronze`, and `updated_at = 0`.
-#[contracttype]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProviderVerificationStats {
-    pub attestation_count: u32,
-    pub dispute_count: u32,
-    pub tier: ProviderVerificationTier,
-    pub updated_at: u64,
-}
-
-impl Default for ProviderVerificationStats {
-    fn default() -> Self {
-        Self {
-            attestation_count: 0,
-            dispute_count: 0,
-            tier: ProviderVerificationTier::Bronze,
-            updated_at: 0,
-        }
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderRegistration {
+    pub owner: Address,
+    pub name: String,
+    pub country: String,
+    pub category: ProviderCategory,
 }
 
 /// Category of a care provider in the registry.
@@ -328,8 +292,8 @@ pub enum RegistryError {
     CategoryExists = 92,
     /// A verification expiry warning window must be positive.
     InvalidExpiryWarningWindow = 93,
-    /// A provider feedback score was outside the allowed 1..=5 range.
-    InvalidRating = 94,
+    /// A provider batch exceeded `MAX_PROVIDERS_PER_BATCH`.
+    BatchTooLarge = 94,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

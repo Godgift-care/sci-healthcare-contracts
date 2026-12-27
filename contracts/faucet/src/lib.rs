@@ -39,11 +39,14 @@ const LIFETIME_TTL_EXTEND: u32 = 90 * DAY_IN_LEDGERS;
 /// Seconds in a UTC day: buckets the shared daily-cap counter.
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
-/// Longest per-address cooldown an admin may configure: 30 days.
-///
-/// Bounds the runtime setting so a typo can never lock every address out of
-/// the testnet faucet for longer than a demo period.
-pub const MAX_COOLDOWN_SECS: u64 = 30 * SECONDS_PER_DAY;
+/// Feature bit: a shared daily minting cap.
+pub const FEATURE_DAILY_CAP: u64 = 1 << 0;
+/// Feature bit: per-address lifetime caps.
+pub const FEATURE_LIFETIME_CAP: u64 = 1 << 1;
+/// Feature bit: pausing drips (`set_paused`).
+pub const FEATURE_PAUSE: u64 = 1 << 2;
+/// Features enabled in this build, stored in instance storage as a bitfield.
+pub const FEATURES: u64 = FEATURE_DAILY_CAP | FEATURE_LIFETIME_CAP | FEATURE_PAUSE;
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -194,6 +197,7 @@ impl Faucet {
                 paused: false,
             },
         );
+        common::write_contract_info(&env, FEATURES);
         Ok(())
     }
 
@@ -368,6 +372,15 @@ impl Faucet {
     /// comparing wasm hashes.
     pub fn version(env: Env) -> String {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Numeric contract version and the bitfield of enabled features.
+    ///
+    /// Written to instance storage when the faucet is initialised. External
+    /// tools and the indexer read it to see which build and optional features
+    /// a deployment runs. No signature is required.
+    pub fn contract_info(env: Env) -> common::ContractInfo {
+        common::read_contract_info(&env, FEATURES)
     }
 
     // ----- internal -----

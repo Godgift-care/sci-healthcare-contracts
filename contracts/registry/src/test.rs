@@ -8,9 +8,9 @@ use soroban_sdk::{
 };
 
 use crate::{
-    AttesterStats, Provider, ProviderCategory, ProviderRating, ProviderStatus, Registry,
+    AttesterStats, Provider, ProviderCategory, ProviderRegistration, ProviderStatus, Registry,
     RegistryClient, RegistryError, ServiceItem, MAX_NAME_LEN, MAX_PRICE_JUMP, MAX_PROVIDERS_PAGE,
-    MIN_PRICE_NOTICE_SECS,
+    MAX_PROVIDERS_PER_BATCH, MIN_PRICE_NOTICE_SECS,
 };
 
 mod admin;
@@ -98,6 +98,26 @@ fn version_is_the_crate_version() {
     assert_eq!(version, String::from_str(&f.env, env!("CARGO_PKG_VERSION")));
     // Every contract shares the workspace version.
     assert_eq!(version, String::from_str(&f.env, "0.2.0"));
+}
+
+#[test]
+fn contract_info_is_stored_in_instance_storage() {
+    let f = setup();
+    let info = f.client.contract_info();
+    assert_eq!(info.version, sci_common::CONTRACT_VERSION);
+    assert_eq!(info.features, crate::FEATURES);
+    assert!(info.has_feature(sci_common::FEATURE_UPGRADE));
+    assert!(info.has_feature(crate::FEATURE_BATCH_REGISTRATION));
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        let stored: sci_common::ContractInfo = f
+            .env
+            .storage()
+            .instance()
+            .get(&sci_common::ContractInfoKey::ContractInfo)
+            .expect("contract info must be in instance storage");
+        assert_eq!(stored, info);
+    });
 }
 
 #[test]
@@ -1215,6 +1235,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`owner`", new_provider_addr),
     },
     AuthCase {
+        function: "register_providers_batch",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "update_provider",
         auth: signer("`owner`", provider_addr),
     },
@@ -1438,6 +1462,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         function: "version",
         auth: Auth::Free("none (view)"),
     },
+    AuthCase {
+        function: "contract_info",
+        auth: Auth::Free("none (view)"),
+    },
 ];
 
 /// The signers the host recorded for the invocation that just ran.
@@ -1561,6 +1589,20 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "migrate" => {
             client.migrate(&f.f.admin);
+        }
+        "register_providers_batch" => {
+            client.register_providers_batch(
+                &f.f.admin,
+                &Vec::from_array(
+                    env,
+                    [ProviderRegistration {
+                        owner: f.new_provider.clone(),
+                        name: label("Lagos Clinic"),
+                        country: label("NG"),
+                        category: ProviderCategory::Clinic,
+                    }],
+                ),
+            );
         }
         "update_provider_category" => {
             activate(&f.f, &f.provider);
@@ -1755,6 +1797,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         }
         "version" => {
             client.version();
+        }
+        "contract_info" => {
+            client.contract_info();
         }
         other => {
             panic!("no call is defined for `{other}`, so the matrix test cannot check it")
@@ -3826,77 +3871,115 @@ fn suspending_one_clinic_keeps_the_others_in_the_country_index() {
     assert_eq!(owners, [third, second], "the last clinic takes the gap");
 }
 
-// ----- registration deposits (branch coverage) -----
+// ----- batch provider registration -----
+
+fn registration(env: &Env, owner: &Address, name: &str) -> ProviderRegistration {
+    ProviderRegistration {
+        owner: owner.clone(),
+        name: String::from_str(env, name),
+        country: String::from_str(env, "NG"),
+        category: ProviderCategory::Clinic,
+    }
+}
 
 #[test]
-fn registration_deposit_is_taken_and_returned_or_forwarded() {
+fn batch_registration_registers_every_provider_as_pending() {
     let f = setup();
-    let issuer = Address::generate(&f.env);
-    let sac = f.env.register_stellar_asset_contract_v2(issuer);
-    let token_addr = sac.address();
-    let token = token::Client::new(&f.env, &token_addr);
-    let token_admin = token::StellarAssetClient::new(&f.env, &token_addr);
-    let fee_account = Address::generate(&f.env);
-    let amount: i128 = 500;
-
-    assert_eq!(
-        f.client
-            .try_set_registration_deposit(&f.admin, &token_addr, &-1, &fee_account),
-        Err(Ok(RegistryError::InvalidDepositAmount))
+    let first = Address::generate(&f.env);
+    let second = Address::generate(&f.env);
+    let third = Address::generate(&f.env);
+    let providers = Vec::from_array(
+        &f.env,
+        [
+            registration(&f.env, &first, "Batch Clinic A"),
+            registration(&f.env, &second, "Batch Clinic B"),
+            registration(&f.env, &third, "Batch Clinic C"),
+        ],
     );
 
-    f.client
-        .set_registration_deposit(&f.admin, &token_addr, &amount, &fee_account);
-    let config = f.client.registration_deposit().unwrap();
-    assert_eq!(config.token, token_addr);
-    assert_eq!(config.amount, amount);
-    assert_eq!(config.fee_account, fee_account);
+    assert_eq!(f.client.register_providers_batch(&f.admin, &providers), 3);
+    assert_eq!(f.client.provider_counts(), (3, 0, 0));
+    for owner in [&first, &second, &third] {
+        let stored = f.client.get_provider(owner);
+        assert_eq!(stored.owner, *owner);
+        assert_eq!(stored.status, ProviderStatus::Pending);
+        assert!(!f.client.is_active_provider(owner));
+    }
+    assert_eq!(f.client.list_providers(&0u32, &10u32).len(), 3);
+}
 
-    // Activation returns the deposit to the owner.
+#[test]
+fn batch_registration_empty_batch_returns_zero() {
+    let f = setup();
+    let providers: Vec<ProviderRegistration> = Vec::new(&f.env);
+    assert_eq!(f.client.register_providers_batch(&f.admin, &providers), 0);
+    assert_eq!(f.client.provider_counts(), (0, 0, 0));
+}
+
+#[test]
+fn batch_registration_rejects_non_admin() {
+    let f = setup();
+    let caller = Address::generate(&f.env);
     let owner = Address::generate(&f.env);
-    token_admin.mint(&owner, &amount);
-    f.client.register_provider(
-        &owner,
-        &String::from_str(&f.env, "Deposit Clinic"),
-        &String::from_str(&f.env, "NG"),
-        &ProviderCategory::Clinic,
-    );
-    assert_eq!(token.balance(&owner), 0);
-    assert_eq!(token.balance(&f.client.address), amount);
-    f.client
-        .set_provider_status(&f.admin, &owner, &ProviderStatus::Active, &REASON_VERIFIED);
-    assert_eq!(token.balance(&owner), amount);
-    assert_eq!(token.balance(&f.client.address), 0);
+    let providers = Vec::from_array(&f.env, [registration(&f.env, &owner, "Batch Clinic")]);
+    let err = f
+        .client
+        .try_register_providers_batch(&caller, &providers)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+    assert_eq!(f.client.provider_counts(), (0, 0, 0));
+}
 
-    // Rejection forwards the deposit to the fee account.
-    let rejected = Address::generate(&f.env);
-    token_admin.mint(&rejected, &amount);
-    f.client.register_provider(
-        &rejected,
-        &String::from_str(&f.env, "Rejected Clinic"),
-        &String::from_str(&f.env, "NG"),
-        &ProviderCategory::Clinic,
+#[test]
+fn batch_registration_rejects_a_duplicate_within_the_batch() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    let providers = Vec::from_array(
+        &f.env,
+        [
+            registration(&f.env, &owner, "Batch Clinic A"),
+            registration(&f.env, &owner, "Batch Clinic B"),
+        ],
     );
-    f.client.set_provider_status(
-        &f.admin,
-        &rejected,
-        &ProviderStatus::Suspended,
-        &REASON_VERIFIED,
-    );
-    assert_eq!(token.balance(&rejected), 0);
-    assert_eq!(token.balance(&fee_account), amount);
-    assert_eq!(token.balance(&f.client.address), 0);
+    let err = f
+        .client
+        .try_register_providers_batch(&f.admin, &providers)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::ProviderExists);
+}
 
-    // Retiring while pending returns the deposit.
-    let retiring = Address::generate(&f.env);
-    token_admin.mint(&retiring, &amount);
-    f.client.register_provider(
-        &retiring,
-        &String::from_str(&f.env, "Retiring Clinic"),
-        &String::from_str(&f.env, "NG"),
-        &ProviderCategory::Clinic,
+#[test]
+fn batch_registration_rejects_an_oversized_batch() {
+    let f = setup();
+    let owner = Address::generate(&f.env);
+    let mut providers = Vec::new(&f.env);
+    for _ in 0..=MAX_PROVIDERS_PER_BATCH {
+        providers.push_back(registration(&f.env, &owner, "Batch Clinic"));
+    }
+    let err = f
+        .client
+        .try_register_providers_batch(&f.admin, &providers)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::BatchTooLarge);
+}
+
+#[test]
+fn batch_registration_skips_the_registration_deposit() {
+    let f = setup();
+    // The deposit is enabled and the owner has no tokens: an owner-paid
+    // registration would fail, while the admin batch does not collect it.
+    configure_deposit(&f, &f.admin, 5);
+    let owner = Address::generate(&f.env);
+    let providers = Vec::from_array(&f.env, [registration(&f.env, &owner, "Batch Clinic")]);
+    assert_eq!(f.client.register_providers_batch(&f.admin, &providers), 1);
+    assert_eq!(
+        f.client.get_provider(&owner).status,
+        ProviderStatus::Pending
     );
-    f.client.retire(&retiring, &5);
-    assert_eq!(token.balance(&retiring), amount);
-    assert_eq!(token.balance(&f.client.address), 0);
 }

@@ -489,10 +489,7 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "Item"
-                          },
-                          {
-                            "u32": 1
+                            "symbol": "ContractInfo"
                           }
                         ]
                       },
@@ -500,26 +497,18 @@
                         "map": [
                           {
                             "key": {
-                              "symbol": "active"
+                              "symbol": "features"
                             },
                             "val": {
-                              "bool": false
+                              "u64": "511"
                             }
                           },
                           {
                             "key": {
-                              "symbol": "code"
+                              "symbol": "version"
                             },
                             "val": {
-                              "u32": 1
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "label"
-                            },
-                            "val": {
-                              "string": "Consultation"
+                              "u32": 512
                             }
                           }
                         ]

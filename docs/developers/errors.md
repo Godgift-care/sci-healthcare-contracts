@@ -53,7 +53,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
 | 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
-| 94 | `InvalidRating` | A provider score given to `record_rating` is outside 1 to 5. | Pass a whole number from 1 to 5. |
+| 94 | `BatchTooLarge` | `register_providers_batch` received more than `MAX_PROVIDERS_PER_BATCH` providers. | Split the providers into smaller batches. |
 
 ## voucher
 
@@ -111,8 +111,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
-| 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
-| 55 | `InvalidRating` | The provider score given to `attest_with_rating` is outside 1 to 5. | Pass a whole number from 1 to 5. |
+| 54 | `SettlementDelayActive` | `settle` was called during the admin-configured hold period after the dispute deadline. | Wait until `dispute_deadline + get_settlement_delay()`. |
 
 ## receipt
 
