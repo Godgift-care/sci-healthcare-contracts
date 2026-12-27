@@ -13,6 +13,7 @@ doctest = false
 [dependencies]
 sci-common = { workspace = true }
 soroban-sdk = { workspace = true }
+sci-common = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

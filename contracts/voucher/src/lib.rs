@@ -17,8 +17,8 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationCapChanged, ClaimReleased, CoFunderRefunded,
     DisputeBondChanged, DisputeBondPosted, DisputeBondReleased, DisputeResolved, DisputeResponded,
     DisputeWindowBoundsChanged, EscrowCapChanged, Initialized, PresenceThresholdChanged,
-    SettlementDelayChanged, VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded,
-    VoucherCreated, VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedirected,
+    VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
+    VoucherDeclined, VoucherDisputed, VoucherReassigned, VoucherRedeemedInGrace, VoucherRedirected,
     VoucherRefunded, VoucherSettled,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
@@ -139,9 +139,25 @@ impl VoucherContract {
         token: Address,
         min_amount: i128,
         max_amount: i128,
-    ) -> Result<(), u32> {
-        if env.storage().instance().has(&DataKey::Admin) {
-            return Err(100);
+        dispute_window: u64,
+        fee_bps: u32,
+        attester_share_bps: u32,
+        fee_account: Address,
+    ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
+        if has_config(&env) {
+            return Err(VoucherError::AlreadyInitialized);
+        }
+        if max_amount <= 0 {
+            return Err(VoucherError::InvalidMaxAmount);
+        }
+        if fee_bps > MAX_FEE_BPS {
+            return Err(VoucherError::InvalidFee);
+        }
+        // The attester's share is carved out of the protocol fee, so it can
+        // never be larger than the fee itself.
+        if attester_share_bps > fee_bps {
+            return Err(VoucherError::InvalidAttesterShare);
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Token, &token);
@@ -181,6 +197,7 @@ impl VoucherContract {
         amount: i128,
         expires_at: u64,
     ) -> Result<u64, VoucherError> {
+        let _guard = common::enter(&env)?;
         Self::fund(
             &env,
             funder,
@@ -211,6 +228,7 @@ impl VoucherContract {
         expires_at: u64,
         expected_price: i128,
     ) -> Result<u64, VoucherError> {
+        let _guard = common::enter(&env)?;
         Self::fund(
             &env,
             funder,
@@ -251,6 +269,7 @@ impl VoucherContract {
         expires_at: u64,
         options: VoucherOptions,
     ) -> Result<u64, VoucherError> {
+        let _guard = common::enter(&env)?;
         Self::fund(
             &env,
             funder,
@@ -580,6 +599,7 @@ impl VoucherContract {
         voucher_id: u64,
         contribution: i128,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         co_funder.require_auth();
 
         if contribution <= 0 {
@@ -729,13 +749,10 @@ impl VoucherContract {
     pub fn create_voucher(
         env: Env,
         funder: Address,
-        provider: Address,
-        beneficiary_ref: BytesN<32>,
-        service_code: u32,
-        amount: i128,
-        expires_at: u64,
-        programme_tag: Bytes,
-    ) -> Result<u64, u32> {
+        voucher_id: u64,
+        new_provider: Address,
+    ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         funder.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
@@ -798,6 +815,7 @@ impl VoucherContract {
         voucher_id: u64,
         new_ref: BytesN<32>,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         funder.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
@@ -851,6 +869,7 @@ impl VoucherContract {
         voucher_id: u64,
         new_amount: i128,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         funder.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
@@ -924,6 +943,7 @@ impl VoucherContract {
     /// voucher funded with a presence commitment is refused
     /// (`PresenceProofRequired`): it is claimed with `claim_with_proof`.
     pub fn claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         Self::claim_voucher(&env, provider, voucher_id, None)
     }
 
@@ -940,6 +960,7 @@ impl VoucherContract {
         voucher_id: u64,
         secret: Bytes,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         Self::claim_voucher(&env, provider, voucher_id, Some(secret))
     }
 
@@ -977,6 +998,7 @@ impl VoucherContract {
         voucher_id: u64,
         reason_code: u32,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         provider.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
@@ -1001,6 +1023,38 @@ impl VoucherContract {
         Ok(())
     }
 
+    /// Lets the provider give up a claim on a voucher whose patient never
+    /// attended, returning it to `Funded` so the funder can reclaim or refund.
+    ///
+    /// Only the voucher's own provider may release it (`NotAuthorized`), and
+    /// only while it is `Claimed` (`InvalidStatus`): once an attester has
+    /// confirmed delivery there is a real payout to make, and a never-claimed
+    /// or already-settled voucher has nothing to release. No money moves — the
+    /// amount stays in escrow against the funder's voucher.
+    pub fn release_claim(env: Env, provider: Address, voucher_id: u64) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
+        provider.require_auth();
+
+        let mut voucher = read_voucher(&env, voucher_id)?;
+        if voucher.provider != provider {
+            return Err(VoucherError::NotAuthorized);
+        }
+        if voucher.status != VoucherStatus::Claimed {
+            return Err(VoucherError::InvalidStatus);
+        }
+
+        voucher.status = VoucherStatus::Funded;
+        voucher.claimed_at = 0;
+        write_voucher(&env, &mut voucher);
+
+        ClaimReleased {
+            provider,
+            voucher_id,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Sets the value above which a voucher must carry a presence commitment.
     ///
     /// `threshold` must not be negative (`InvalidPresenceThreshold`), and `0`
@@ -1011,6 +1065,7 @@ impl VoucherContract {
         admin: Address,
         threshold: i128,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         if threshold < 0 {
@@ -1032,7 +1087,13 @@ impl VoucherContract {
     /// Each attester may attest at most the attestation cap per UTC day
     /// (`AttestationCapReached` beyond it); the counter resets at midnight.
     pub fn attest(env: Env, attester: Address, voucher_id: u64) -> Result<(), VoucherError> {
-        Self::attest_inner(env, attester, voucher_id, types::OUTCOME_UNSPECIFIED, None)
+        let _guard = common::enter(&env)?;
+        Self::attest_inner(
+            env.clone(),
+            attester,
+            voucher_id,
+            types::OUTCOME_UNSPECIFIED,
+        )
     }
 
     /// Attests like `attest`, additionally recording a bounded clinical
@@ -1046,31 +1107,11 @@ impl VoucherContract {
         voucher_id: u64,
         outcome_code: u32,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         if !types::is_valid_outcome_code(outcome_code) {
             return Err(VoucherError::InvalidOutcomeCode);
         }
-        Self::attest_inner(env, attester, voucher_id, outcome_code, None)
-    }
-
-    /// Attests like `attest`, additionally submitting a provider quality score
-    /// in `1..=5`. The score is forwarded to the registry, which keeps a
-    /// running total and count per provider for `provider_rating` queries.
-    pub fn attest_with_rating(
-        env: Env,
-        attester: Address,
-        voucher_id: u64,
-        rating: u32,
-    ) -> Result<(), VoucherError> {
-        if !types::is_valid_rating(rating) {
-            return Err(VoucherError::InvalidRating);
-        }
-        Self::attest_inner(
-            env,
-            attester,
-            voucher_id,
-            types::OUTCOME_UNSPECIFIED,
-            Some(rating),
-        )
+        Self::attest_inner(env.clone(), attester, voucher_id, outcome_code)
     }
 
     fn attest_inner(
@@ -1149,6 +1190,7 @@ impl VoucherContract {
         voucher_id: u64,
         reason_code: u32,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         funder.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
@@ -1210,6 +1252,7 @@ impl VoucherContract {
         voucher_id: u64,
         response_code: u32,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         provider.require_auth();
 
         let mut voucher = read_voucher(&env, voucher_id)?;
@@ -1244,6 +1287,7 @@ impl VoucherContract {
     /// voucher, so a provider is never dependent on the funder or an
     /// operator to get paid.
     pub fn settle(env: Env, voucher_id: u64) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         let mut voucher = read_voucher(&env, voucher_id)?;
 
@@ -1284,6 +1328,7 @@ impl VoucherContract {
     ///
     /// Permissionless for the same reason as `settle`.
     pub fn refund(env: Env, voucher_id: u64) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         let mut voucher = read_voucher(&env, voucher_id)?;
 
@@ -1310,6 +1355,7 @@ impl VoucherContract {
         voucher_id: u64,
         refund_funder: bool,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
 
@@ -1365,6 +1411,7 @@ impl VoucherContract {
         voucher_id: u64,
         to_provider: i128,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
 
@@ -1467,6 +1514,7 @@ impl VoucherContract {
     /// Two steps so a typo in the new address cannot permanently strand
     /// dispute resolution. Proposing again replaces the earlier nominee.
     pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
 
@@ -1481,6 +1529,7 @@ impl VoucherContract {
 
     /// The nominated address accepts and becomes admin.
     pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
 
         let mut config = read_config(&env)?;
@@ -1495,6 +1544,7 @@ impl VoucherContract {
     /// Takes effect at once, including for today's count. Must be at least
     /// 1: to stop an attester entirely, remove it from the registry.
     pub fn set_attestation_cap(env: Env, admin: Address, cap: u32) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         if cap == 0 {
@@ -1518,6 +1568,7 @@ impl VoucherContract {
         min: u64,
         max: u64,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         if min == 0 || min > max {
@@ -1625,6 +1676,7 @@ impl VoucherContract {
         admin: Address,
         max: i128,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         if max < 0 {
@@ -1644,6 +1696,7 @@ impl VoucherContract {
     /// Applies to disputes raised afterwards. A bond already posted keeps the
     /// amount it was posted with.
     pub fn set_dispute_bond_bps(env: Env, admin: Address, bps: u32) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         if bps > MAX_DISPUTE_BOND_BPS {
@@ -1683,6 +1736,7 @@ impl VoucherContract {
         max_amount: i128,
         effective_at: u64,
     ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         if max_amount <= 0 {
@@ -1707,6 +1761,7 @@ impl VoucherContract {
     /// Permissionless so the change does not depend on the admin being online
     /// at the activation time.
     pub fn activate_max_amount(env: Env) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let mut config = read_config(&env)?;
         let (max_amount, effective_at) =
             read_pending_max_amount(&env).ok_or(VoucherError::NoPendingMaxAmount)?;
@@ -1933,7 +1988,22 @@ impl VoucherContract {
             .instance()
             .set(&DataKey::NextVoucherId, &(voucher_id + 1));
 
-        let created_at = env.ledger().timestamp();
+    /// Upgrades the contract's Wasm byte-code in place. Admin only.
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        new_wasm_hash: BytesN<32>,
+    ) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
+        let config = read_config(&env)?;
+        common::require_admin(&config.admin, &admin)?;
+        #[allow(deprecated)]
+        env.deployer()
+            .update_current_contract_wasm(new_wasm_hash.clone());
+        extend_instance(&env);
+        events::Upgraded { new_wasm_hash }.publish(&env);
+        Ok(())
+    }
 
     /// Migrates the contract storage layout after an upgrade. Admin only.
     ///
@@ -1941,6 +2011,7 @@ impl VoucherContract {
     /// preserving every field and `updated_ledger`, then bumps the storage
     /// version. Idempotent: current and unexpected entries are left alone.
     pub fn migrate(env: Env, admin: Address) -> Result<(), VoucherError> {
+        let _guard = common::enter(&env)?;
         let config = read_config(&env)?;
         common::require_admin(&config.admin, &admin)?;
         migrate_legacy_vouchers(&env);
@@ -2186,11 +2257,17 @@ impl VoucherContract {
         }
 
         let config = read_config(env)?;
-        if !RegistryClient::new(env, &config.registry).is_active_provider(&provider) {
-            return Err(VoucherError::ProviderNotActive);
-        }
-
         let now = env.ledger().timestamp();
+        let registry = RegistryClient::new(env, &config.registry);
+        let grace_until = if registry.is_active_provider(&provider) {
+            0
+        } else {
+            let until = registry.deactivation_grace_until(&provider);
+            if until == 0 || now >= until {
+                return Err(VoucherError::ProviderNotActive);
+            }
+            until
+        };
         if now >= voucher.expires_at {
             return Err(VoucherError::VoucherExpired);
         }
@@ -2200,13 +2277,21 @@ impl VoucherContract {
         write_voucher(env, &mut voucher);
 
         VoucherClaimed {
-            provider,
+            provider: provider.clone(),
             voucher_id,
             claimed_at: now,
             service_code: voucher.service_code,
             amount: voucher.amount,
         }
         .publish(env);
+        if grace_until > 0 {
+            VoucherRedeemedInGrace {
+                provider,
+                voucher_id,
+                grace_until,
+            }
+            .publish(env);
+        }
         Ok(())
     }
 
@@ -2240,12 +2325,18 @@ impl VoucherContract {
                 // it at all.
                 if now >= voucher.expires_at {
                     Ok(voucher.expires_at)
-                } else if !RegistryClient::new(env, &config.registry)
-                    .is_active_provider(&voucher.provider)
-                {
-                    Ok(now)
                 } else {
-                    Ok(voucher.expires_at)
+                    let registry = RegistryClient::new(env, &config.registry);
+                    if registry.is_active_provider(&voucher.provider) {
+                        Ok(voucher.expires_at)
+                    } else {
+                        let grace_until = registry.deactivation_grace_until(&voucher.provider);
+                        if grace_until > now {
+                            Ok(grace_until.min(voucher.expires_at))
+                        } else {
+                            Ok(now)
+                        }
+                    }
                 }
             }
             VoucherStatus::Claimed => voucher

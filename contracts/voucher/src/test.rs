@@ -93,12 +93,525 @@ fn setup_with_max_amount(fee_bps: u32, attester_share_bps: u32, max_amount: i128
         &1000,
         &Bytes::from_slice(&env, b"maternal-2027-Q1"),
     );
-    assert_eq!(voucher_id, 1);
+    registry.add_attester(&admin, &attester);
+    registry.set_voucher_contract(&admin, &voucher_addr);
 
-    let voucher = client.get_voucher(&1);
+    Fixture {
+        env,
+        voucher,
+        registry,
+        receipts,
+        token: token_client,
+        sac,
+        admin,
+        funder,
+        provider,
+        attester,
+        fee_account,
+    }
+}
+
+/// Uploads the smallest wasm the host accepts — a header and the environment
+/// metadata section — for calls that only need a hash that is on the ledger.
+fn empty_wasm(env: &Env) -> BytesN<32> {
+    let mut wasm = std::vec::Vec::from(*b"\0asm\x01\0\0\0\0\x1e\x11contractenvmetav0");
+    wasm.extend([0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 0, 0]);
+    env.deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(env, &wasm))
+}
+
+fn patient(env: &Env) -> BytesN<32> {
+    BytesN::from_array(env, &[9u8; 32])
+}
+
+fn advance(env: &Env, secs: u64) {
+    env.ledger().with_mut(|li| li.timestamp += secs);
+}
+
+fn fund(f: &Fixture) -> u64 {
+    f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &(START_TIME + 30 * 24 * 60 * 60),
+    )
+}
+
+/// Funds a voucher above the listed price, the way a mistyped amount does.
+fn fund_overpaid(f: &Fixture, amount: i128) -> u64 {
+    f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &amount,
+        &(START_TIME + 30 * 24 * 60 * 60),
+    )
+}
+
+/// Asserts the reported open escrow and the contract's real token balance are
+/// both `expected`: the two drifting apart is the bug `escrow_summary` exists
+/// to expose.
+fn assert_escrow(f: &Fixture, expected: i128) {
+    let (open_escrow, token_balance) = f.voucher.escrow_summary();
+    assert_eq!(open_escrow, expected, "open_escrow is wrong");
+    assert_eq!(token_balance, expected, "token balance is wrong");
+}
+
+// ----- escrow summary -----
+
+#[test]
+fn escrow_summary_tracks_the_settlement_lifecycle() {
+    let f = setup();
+    assert_escrow(&f, 0);
+
+    let id = fund(&f);
+    assert_escrow(&f, CONSULT_PRICE);
+
+    f.voucher.claim(&f.provider, &id);
+    assert_escrow(&f, CONSULT_PRICE);
+
+    f.voucher.attest(&f.attester, &id);
+    assert_escrow(&f, CONSULT_PRICE);
+
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn escrow_summary_tracks_a_refund() {
+    let f = setup();
+    let id = fund(&f);
+    assert_escrow(&f, CONSULT_PRICE);
+
+    advance(&f.env, 31 * 24 * 60 * 60);
+    f.voucher.refund(&id);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn provider_declines_funded_voucher_and_refunds_funder() {
+    let f = setup();
+    let before = f.token.balance(&f.funder);
+    let id = fund(&f);
+
+    f.voucher.decline(&f.provider, &id, &7u32);
+
+    assert_eq!(f.token.balance(&f.funder), before);
+    assert_eq!(f.token.balance(&f.provider), 0);
+    assert_eq!(f.token.balance(&f.fee_account), 0);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+    assert_escrow(&f, 0);
+}
+
+#[test]
+fn another_provider_cannot_decline_voucher() {
+    let f = setup();
+    let id = fund(&f);
+    let other_provider = Address::generate(&f.env);
+
+    let err = f
+        .voucher
+        .try_decline(&other_provider, &id, &7u32)
+        .err()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(err, VoucherError::NotAuthorized);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Funded);
+    assert_escrow(&f, CONSULT_PRICE);
+}
+
+#[test]
+fn claimed_voucher_cannot_be_declined() {
+    let f = setup();
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+
+    let err = f
+        .voucher
+        .try_decline(&f.provider, &id, &7u32)
+        .err()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(err, VoucherError::InvalidStatus);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
+    assert_escrow(&f, CONSULT_PRICE);
+}
+
+#[test]
+fn escrow_summary_tracks_each_voucher_and_dispute_resolution() {
+    let f = setup();
+    let first = fund(&f);
+    let second = fund(&f);
+    assert_escrow(&f, 2 * CONSULT_PRICE);
+
+    // Settle the first voucher; the second keeps its share in escrow.
+    f.voucher.claim(&f.provider, &first);
+    f.voucher.attest(&f.attester, &first);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&first);
+    assert_escrow(&f, CONSULT_PRICE);
+
+    // Dispute and refund the second; escrow is empty again.
+    f.voucher.claim(&f.provider, &second);
+    f.voucher.dispute(&f.funder, &second, &1u32);
+    assert_escrow(&f, CONSULT_PRICE);
+    f.voucher.resolve_dispute(&f.admin, &second, &true);
+    assert_escrow(&f, 0);
+
+    // The other outcome pays the provider and clears escrow as well.
+    let third = fund(&f);
+    assert_escrow(&f, CONSULT_PRICE);
+    f.voucher.claim(&f.provider, &third);
+    f.voucher.dispute(&f.funder, &third, &1u32);
+    f.voucher.resolve_dispute(&f.admin, &third, &false);
+    assert_escrow(&f, 0);
+}
+
+// ----- funding -----
+
+#[test]
+fn create_voucher_escrows_funds() {
+    let f = setup();
+    let before = f.token.balance(&f.funder);
+
+    let id = fund(&f);
+
+    assert_eq!(id, 1);
+    assert_eq!(f.token.balance(&f.funder), before - CONSULT_PRICE);
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.status, VoucherStatus::Funded);
+    assert_eq!(v.amount, CONSULT_PRICE);
+    assert_eq!(v.provider, f.provider);
+    assert_eq!(v.funder, f.funder);
+}
+
+#[test]
+fn clinic_cannot_fund_its_own_voucher() {
+    let f = setup();
+    let funder_balance = f.token.balance(&f.provider);
+
+    let err = f
+        .voucher
+        .try_create_voucher(
+            &f.provider,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 1000),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(err, VoucherError::SelfFunded);
+    assert_eq!(f.token.balance(&f.provider), funder_balance);
+    assert_eq!(f.voucher.next_voucher_id(), 1);
+}
+
+#[test]
+fn voucher_ids_increment() {
+    let f = setup();
+    assert_eq!(fund(&f), 1);
+    assert_eq!(fund(&f), 2);
+    assert_eq!(f.voucher.next_voucher_id(), 3);
+}
+
+#[test]
+fn create_voucher_at_price_funds_at_the_agreed_price() {
+    let f = setup();
+    let before = f.token.balance(&f.funder);
+
+    let id = f.voucher.create_voucher_at_price(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &(START_TIME + 30 * 24 * 60 * 60),
+        &CONSULT_PRICE,
+    );
+
+    let voucher = f.voucher.get_voucher(&id);
+    assert_eq!(voucher.status, VoucherStatus::Funded);
+    assert_eq!(voucher.amount, CONSULT_PRICE);
+    assert_eq!(f.token.balance(&f.funder), before - CONSULT_PRICE);
+    assert_escrow(&f, CONSULT_PRICE);
+}
+
+#[test]
+fn create_voucher_at_price_rejects_a_raised_price() {
+    let f = setup();
+    let before = f.token.balance(&f.funder);
+    let effective_at = START_TIME + MIN_PRICE_NOTICE_SECS;
+
+    f.registry.schedule_service_price(
+        &f.provider,
+        &CONSULT,
+        &(CONSULT_PRICE * 2),
+        &effective_at,
+        &false,
+    );
+    advance(&f.env, MIN_PRICE_NOTICE_SECS);
+
+    let err = f
+        .voucher
+        .try_create_voucher_at_price(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 30 * 24 * 60 * 60),
+            &CONSULT_PRICE,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::PriceChanged);
+
+    // Nothing moved and no voucher was written.
+    assert_eq!(f.token.balance(&f.funder), before);
+    assert_escrow(&f, 0);
+    assert_eq!(f.voucher.next_voucher_id(), 1);
+}
+
+#[test]
+fn create_voucher_at_price_rejects_a_lowered_price() {
+    let f = setup();
+    // The clinic lowers the price between the quote and the signing call. The
+    // funder did not agree to the new terms, so the call is rejected even
+    // though the amount would still cover it.
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &(CONSULT_PRICE * 9 / 10),
+    );
+
+    let err = f
+        .voucher
+        .try_create_voucher_at_price(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 30 * 24 * 60 * 60),
+            &CONSULT_PRICE,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::PriceChanged);
+
+    // The old entry point is unchanged: it funds at the current price. Put the
+    // price back to the quoted one first so the funded amount is at price (the
+    // plain entry point still enforces the overpayment ceiling). Re-list the
+    // service to raise the price, since a straight increase needs notice.
+    f.registry.remove_service(&f.provider, &CONSULT);
+    f.registry.upsert_service(
+        &f.provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
+    );
+    let id = fund(&f);
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
+    assert!(f.token.balance(&f.funder) > 0);
+}
+
+#[test]
+fn funder_need_not_be_beneficiary() {
+    // A relative abroad funds care for someone at home. Same code path.
+    let f = setup();
+    let id = fund(&f);
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.funder, f.funder);
+    assert_eq!(v.beneficiary_ref, patient(&f.env));
+}
+
+#[test]
+fn cannot_fund_inactive_provider() {
+    let f = setup();
+    f.registry.set_provider_status(
+        &f.admin,
+        &f.provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+
+    let err = f
+        .voucher
+        .try_create_voucher(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 1000),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::ProviderNotActive);
+}
+
+#[test]
+fn cannot_fund_a_retired_clinic() {
+    // A clinic that has left the registry draws no new vouchers: funders
+    // would only be escrowing money nobody can ever claim.
+    let f = setup();
+    f.registry.retire(&f.provider, &REASON_CLOSED);
+
+    let err = f
+        .voucher
+        .try_create_voucher(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 1000),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::ProviderNotActive);
+}
+
+#[test]
+fn funded_voucher_of_a_retired_clinic_refunds_after_grace() {
+    // The clinic closed after the voucher was funded. Existing vouchers keep
+    // a grace period in which the clinic can still claim and settle; after
+    // it ends the funder gets the money back without waiting for expiry.
+    let f = setup();
+    let before = f.token.balance(&f.funder);
+    let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
+    let expires_at = f.voucher.get_voucher(&id).expires_at;
+
+    f.registry.retire(&f.provider, &REASON_CLOSED);
+    assert!(deactivated_at < expires_at);
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
     assert_eq!(
-        voucher.programme_tag,
-        Bytes::from_slice(&env, b"maternal-2027-Q1")
+        f.registry.deactivation_grace_until(&f.provider),
+        grace_until
+    );
+    assert_eq!(f.voucher.refundable_at(&id), grace_until);
+    assert_eq!(
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::NotYetExpired))
+    );
+
+    f.env.ledger().with_mut(|li| li.timestamp = grace_until);
+    f.voucher.refund(&id);
+
+    assert_eq!(f.token.balance(&f.funder), before);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+}
+
+#[test]
+fn care_delivered_before_retirement_still_settles() {
+    // The clinic claimed while it was still active, then retired. Care that
+    // was delivered is still paid for: retirement stops new money in, it
+    // never freezes money already owed for care given.
+    let f = setup();
+    let id = claimed(&f);
+
+    f.registry.retire(&f.provider, &REASON_CLOSED);
+
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+    assert_eq!(f.receipts.get_receipt(&id).provider, f.provider);
+}
+
+#[test]
+fn cannot_fund_unoffered_service() {
+    let f = setup();
+    let err = f
+        .voucher
+        .try_create_voucher(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &999u32,
+            &CONSULT_PRICE,
+            &(START_TIME + 1000),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::ServiceNotOffered);
+}
+
+#[test]
+fn cannot_fund_paused_service() {
+    let f = setup();
+    f.registry
+        .set_service_available(&f.provider, &CONSULT, &false);
+
+    let err = f
+        .voucher
+        .try_create_voucher(
+            &f.funder,
+            &patient(&f.env),
+            &f.provider,
+            &CONSULT,
+            &CONSULT_PRICE,
+            &(START_TIME + 1000),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, VoucherError::ServiceUnavailable);
+    assert_eq!(f.voucher.next_voucher_id(), 1, "no voucher was written");
+
+    // Resumed: funding works again.
+    f.registry
+        .set_service_available(&f.provider, &CONSULT, &true);
+    assert_eq!(fund(&f), 1);
+}
+
+// ----- redirecting a funded voucher -----
+
+fn register_redirect_provider(f: &Fixture) -> Address {
+    let provider = Address::generate(&f.env);
+    f.registry.register_provider(
+        &provider,
+        &String::from_str(&f.env, "New Clinic"),
+        &String::from_str(&f.env, "NG"),
+        &ProviderCategory::Clinic,
+    );
+    f.registry.set_provider_status(
+        &f.admin,
+        &provider,
+        &ProviderStatus::Active,
+        &REASON_VERIFIED,
+    );
+    provider
+}
+
+#[test]
+fn redirect_moves_a_funded_voucher_and_emits_event() {
+    let f = setup();
+    let id = fund(&f);
+    let new_provider = register_redirect_provider(&f);
+    f.registry.upsert_service(
+        &new_provider,
+        &CONSULT,
+        &String::from_str(&f.env, "Outpatient consult"),
+        &CONSULT_PRICE,
     );
 
     // Test emergency pause
@@ -1063,15 +1576,19 @@ fn cannot_claim_expired_voucher() {
 }
 
 #[test]
-fn suspended_provider_cannot_claim() {
+fn suspended_provider_cannot_claim_after_grace() {
     let f = setup();
     let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
     f.registry.set_provider_status(
         &f.admin,
         &f.provider,
         &ProviderStatus::Suspended,
         &REASON_VERIFIED,
     );
+    f.env.ledger().with_mut(|li| {
+        li.timestamp = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+    });
 
     let err = f
         .voucher
@@ -1389,12 +1906,14 @@ fn active_clinic_funded_voucher_still_requires_expiry() {
 }
 
 #[test]
-fn funded_voucher_of_suspended_clinic_refunds_immediately() {
-    // A suspended clinic cannot serve a funded voucher, so the funder must
-    // not wait until expiry to get the money back.
+fn funded_voucher_of_suspended_clinic_refunds_after_grace() {
+    // A suspended clinic has a grace period in which existing vouchers can
+    // still be redeemed. After it ends the funder gets the money back
+    // without waiting for expiry.
     let f = setup();
     let before = f.token.balance(&f.funder);
     let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
     let expires_at = f.voucher.get_voucher(&id).expires_at;
 
     f.registry.set_provider_status(
@@ -1403,14 +1922,15 @@ fn funded_voucher_of_suspended_clinic_refunds_immediately() {
         &ProviderStatus::Suspended,
         &REASON_VERIFIED,
     );
-    assert!(f.env.ledger().timestamp() < expires_at);
-
+    assert!(deactivated_at < expires_at);
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+    assert_eq!(f.voucher.refundable_at(&id), grace_until);
     assert_eq!(
-        f.voucher.refundable_at(&id),
-        f.env.ledger().timestamp(),
-        "a suspended clinic's funder should not wait for expiry"
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::NotYetExpired))
     );
 
+    f.env.ledger().with_mut(|li| li.timestamp = grace_until);
     f.voucher.refund(&id);
 
     // Full refund, no fee, and the provider gets nothing.
@@ -1418,6 +1938,50 @@ fn funded_voucher_of_suspended_clinic_refunds_immediately() {
     assert_eq!(f.token.balance(&f.provider), 0);
     assert_eq!(f.token.balance(&f.fee_account), 0);
     assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+}
+
+#[test]
+fn suspended_clinic_can_still_claim_inside_the_grace_period() {
+    let f = setup();
+    let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
+    f.registry.set_provider_status(
+        &f.admin,
+        &f.provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+
+    f.voucher.claim(&f.provider, &id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Claimed);
+
+    // The same voucher still attests and settles, so care can be paid for.
+    let _ = grace_until;
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+}
+
+#[test]
+fn suspended_clinic_cannot_claim_after_the_grace_period() {
+    let f = setup();
+    let id = fund(&f);
+    let deactivated_at = f.env.ledger().timestamp();
+    f.registry.set_provider_status(
+        &f.admin,
+        &f.provider,
+        &ProviderStatus::Suspended,
+        &REASON_VERIFIED,
+    );
+    let grace_until = deactivated_at + sci_registry::DEACTIVATION_GRACE_SECS;
+    f.env.ledger().with_mut(|li| li.timestamp = grace_until);
+
+    assert_eq!(
+        f.voucher.try_claim(&f.provider, &id),
+        Err(Ok(VoucherError::ProviderNotActive))
+    );
 }
 
 #[test]

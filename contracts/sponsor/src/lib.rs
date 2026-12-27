@@ -63,10 +63,11 @@ pub use types::{
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
 use storage::{
-    available_of, extend_instance, has_config, read_account, read_config, read_match,
-    read_original_of, read_totals, read_withdraw_notice, read_withdraw_request, record_movement,
+    add_committed_for_country, add_committed_for_provider, available_of, committed_for_country,
+    committed_for_provider, extend_instance, has_config, read_account, read_config, read_match,
+    read_original_of, read_totals, record_movement, reduce_committed_for_country,
     reduce_committed_for_provider, write_account, write_config, write_match, write_original_of,
-    write_totals, write_withdraw_notice, write_withdraw_request,
+    write_totals,
 };
 
 /// Basis points in one hundred per cent.
@@ -111,6 +112,7 @@ impl SponsorDesk {
         voucher: Address,
         token: Address,
     ) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         if has_config(&env) {
             return Err(SponsorError::AlreadyInitialized);
         }
@@ -136,6 +138,7 @@ impl SponsorDesk {
     /// signature, into this contract, which holds it on the sponsor's
     /// behalf until it is matched or withdrawn.
     pub fn deposit(env: Env, sponsor: Address, amount: i128) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         let config = Self::read_config(&env)?;
         if config.paused {
             return Err(SponsorError::Paused);
@@ -169,6 +172,7 @@ impl SponsorDesk {
     /// The rules are the sponsor's own. They can be changed at any time; a
     /// match already made keeps the rules it was made under.
     pub fn set_rules(env: Env, sponsor: Address, rules: Rules) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         Self::read_config(&env)?;
         sponsor.require_auth();
         Self::check_rules(&rules)?;
@@ -185,7 +189,8 @@ impl SponsorDesk {
             min_voucher_age_secs: rules.min_voucher_age_secs,
             starts_at: rules.starts_at,
             ends_at: rules.ends_at,
-            max_match_share_bps: rules.max_match_share_bps,
+            cap_per_provider: rules.cap_per_provider,
+            cap_per_country: rules.cap_per_country,
         }
         .publish(&env);
         Ok(())
@@ -221,6 +226,7 @@ impl SponsorDesk {
     ///   of the matched voucher's own amount.
     /// - `BudgetExhausted` — the sponsor's budget cannot cover the match.
     pub fn match_voucher(env: Env, sponsor: Address, voucher_id: u64) -> Result<u64, SponsorError> {
+        let _guard = common::enter(&env)?;
         let config = Self::read_config(&env)?;
         if config.paused {
             return Err(SponsorError::Paused);
@@ -287,12 +293,9 @@ impl SponsorDesk {
         // contract's business: it checks the price and the clinic's status
         // when it creates the matching voucher, and its answer comes back
         // as a typed error.
-        if !rules.eligible_countries.is_empty() {
-            let country =
-                RegistryClient::new(&env, &config.registry).get_provider_country(&provider);
-            if !rules.eligible_countries.contains(&country) {
-                return Err(SponsorError::CountryNotEligible);
-            }
+        let country = RegistryClient::new(&env, &config.registry).get_provider_country(&provider);
+        if !rules.eligible_countries.is_empty() && !rules.eligible_countries.contains(&country) {
+            return Err(SponsorError::CountryNotEligible);
         }
         if !rules.eligible_providers.is_empty() && !rules.eligible_providers.contains(&provider) {
             return Err(SponsorError::ProviderNotEligible);
@@ -332,18 +335,25 @@ impl SponsorDesk {
             return Err(SponsorError::TooManyOpenMatches);
         }
 
-        // Enforce per-provider cap if set.
-        let current_committed = storage::committed_for_provider(&account, &provider);
-        if rules.cap_per_provider > 0
-            && current_committed
-                .checked_add(match_amount)
-                .is_none_or(|total| total > rules.cap_per_provider)
-        {
+        // Enforce per-provider and per-country caps if set.
+        let current_committed = committed_for_provider(&account, &provider);
+        let new_committed = current_committed
+            .checked_add(match_amount)
+            .ok_or(SponsorError::MathOverflow)?;
+        if rules.cap_per_provider > 0 && new_committed > rules.cap_per_provider {
             return Err(SponsorError::CapExceeded);
         }
-        // Track the committed value per provider.
-        // The total `account.committed` is increased by `record_movement` below.
-        storage::add_committed_for_provider(&mut account, &env, provider.clone(), match_amount)?;
+        let current_country = committed_for_country(&account, &country);
+        let new_country = current_country
+            .checked_add(match_amount)
+            .ok_or(SponsorError::MathOverflow)?;
+        if rules.cap_per_country > 0 && new_country > rules.cap_per_country {
+            return Err(SponsorError::CountryCapExceeded);
+        }
+        // Track the committed value per provider and per country. The total
+        // `account.committed` is increased by `record_movement` below.
+        add_committed_for_provider(&mut account, &env, provider.clone(), new_committed);
+        add_committed_for_country(&mut account, &env, country.clone(), new_country);
 
         // The matching voucher, funded by this contract and escrowed by the
         // voucher contract.
@@ -458,6 +468,7 @@ impl SponsorDesk {
     /// could still be delivered. When a notice period is configured, the
     /// sponsor must call `request_withdraw` first and wait until `unlock_at`.
     pub fn withdraw(env: Env, sponsor: Address, amount: i128) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         let config = Self::read_config(&env)?;
         sponsor.require_auth();
         if amount <= 0 {
@@ -575,6 +586,7 @@ impl SponsorDesk {
     /// Permissionless: anyone may call it, and `match_voucher` and
     /// `withdraw` call it for the sponsor they are acting for.
     pub fn reconcile_sponsor(env: Env, sponsor: Address) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         let config = Self::read_config(&env)?;
         let mut account = read_account(&env, &sponsor);
         let mut totals = read_totals(&env);
@@ -587,6 +599,7 @@ impl SponsorDesk {
     /// Nominates a new admin. The nominee has to accept before the role
     /// moves, so a typo cannot hand it to an address nobody controls.
     pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
         AdminProposed {
@@ -599,6 +612,7 @@ impl SponsorDesk {
 
     /// The nominated address accepts and becomes admin.
     pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
         let mut config = Self::read_config(&env)?;
         config.admin = new_admin.clone();
@@ -611,6 +625,7 @@ impl SponsorDesk {
     /// rejected for everyone. Withdrawals keep working: pausing stops money
     /// going out, it does not trap money already here.
     pub fn set_paused(env: Env, admin: Address, paused: bool) -> Result<(), SponsorError> {
+        let _guard = common::enter(&env)?;
         let mut config = Self::require_admin(&env, &admin)?;
         config.paused = paused;
         write_config(&env, &config);
@@ -655,6 +670,25 @@ impl SponsorDesk {
         original_voucher_id: u64,
     ) -> Result<Option<MatchRecord>, SponsorError> {
         Ok(read_match(&env, original_voucher_id))
+    }
+
+    /// The sponsor's committed exposure for a clinic and its country.
+    ///
+    /// Returns `(committed_to_provider, committed_to_country)`, the running
+    /// totals the per-clinic and per-country caps are checked against. The
+    /// caps themselves are in `get_rules`.
+    pub fn get_exposure(
+        env: Env,
+        sponsor: Address,
+        provider: Address,
+    ) -> Result<(i128, i128), SponsorError> {
+        let config = Self::read_config(&env)?;
+        let account = read_account(&env, &sponsor);
+        let country = RegistryClient::new(&env, &config.registry).get_provider_country(&provider);
+        Ok((
+            committed_for_provider(&account, &provider),
+            committed_for_country(&account, &country),
+        ))
     }
 
     /// The match a matching voucher belongs to, if any.
@@ -748,7 +782,7 @@ impl SponsorDesk {
         if rules.cap_per_provider < 0 {
             return Err(SponsorError::InvalidRules);
         }
-        if rules.max_match_share_bps > MAX_MATCH_BPS {
+        if rules.cap_per_country < 0 {
             return Err(SponsorError::InvalidRules);
         }
         if rules.min_voucher_amount < 0 {
@@ -895,6 +929,7 @@ impl SponsorDesk {
             return Ok(());
         }
         let vouchers = VoucherClient::new(env, &config.voucher);
+        let registry = RegistryClient::new(env, &config.registry);
         let mut still_open = Vec::new(env);
         let mut refunded = 0i128;
 
@@ -919,8 +954,11 @@ impl SponsorDesk {
                     refunded = refunded
                         .checked_add(open.amount)
                         .ok_or(SponsorError::MathOverflow)?;
-                    // The per-provider committed balance should also decrease.
+                    // The per-provider and per-country committed balances
+                    // should also decrease.
                     reduce_committed_for_provider(account, env, &provider, open.amount)?;
+                    let country = registry.get_provider_country(&provider);
+                    reduce_committed_for_country(account, env, &country, open.amount)?;
                     MatchRefunded {
                         sponsor: account.sponsor.clone(),
                         matched_voucher_id: open.matched_voucher_id,

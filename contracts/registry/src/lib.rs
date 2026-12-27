@@ -29,8 +29,8 @@ use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, V
 
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
-    CapacityChanged, DisputeUpheldRecorded, Initialized, ProviderCategoryChanged,
-    ProviderRegistered, ProviderStatusChanged, ProviderUpdated, RatingRecorded,
+    CapacityChanged, DeactivationGraceStarted, DisputeUpheldRecorded, Initialized,
+    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderUpdated,
     ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
     VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
     VerifierRemoved, VoucherContractSet,
@@ -41,11 +41,11 @@ pub use types::{
 };
 
 use storage::{
-    extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
-    read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
-    read_verification_stats, read_verifier, remove_service as storage_remove_service, write_admin,
-    write_attester, write_capacity, write_expiry_warning_window, write_provider, write_service,
-    write_verification_stats, write_verifier,
+    clear_deactivated_at, extend_instance, has_admin, has_provider, list_providers_by_country,
+    read_admin, read_attester, read_capacity, read_expiry_warning_window, read_pending_admin,
+    read_provider, read_service, read_verifier, remove_service as storage_remove_service,
+    write_admin, write_attester, write_capacity, write_deactivated_at, write_expiry_warning_window,
+    write_provider, write_service, write_verifier,
 };
 
 /// Least notice a clinic must give before a scheduled price takes effect.
@@ -109,38 +109,9 @@ pub const GOLD_MAX_DISPUTE_BPS: u32 = 500;
 /// `set_expiry_warning_window`. Seven days.
 pub const DEFAULT_EXPIRY_WARNING_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
 
-/// Most providers one `register_providers_batch` call may register.
-///
-/// Caps the work of a single transaction so an oversized batch cannot run
-/// out of the host's resource budget halfway through.
-pub const MAX_PROVIDERS_PER_BATCH: u32 = 50;
-
-/// Feature bit: shared service-category catalogue and gate.
-pub const FEATURE_SERVICE_CATEGORIES: u64 = 1 << 1;
-/// Feature bit: refundable provider registration deposits.
-pub const FEATURE_REGISTRATION_DEPOSIT: u64 = 1 << 2;
-/// Feature bit: admin batch registration (`register_providers_batch`).
-pub const FEATURE_BATCH_REGISTRATION: u64 = 1 << 3;
-/// Feature bit: on-chain attester track record (`attester_stats`).
-pub const FEATURE_ATTESTER_STATS: u64 = 1 << 4;
-/// Feature bit: clinic voucher capacity (`set_capacity`, `get_capacity`).
-pub const FEATURE_PROVIDER_CAPACITY: u64 = 1 << 5;
-/// Feature bit: verifier role (`add_verifier`, `is_verifier`).
-pub const FEATURE_VERIFIER_ROLE: u64 = 1 << 6;
-/// Feature bit: verification expiry and warning window.
-pub const FEATURE_VERIFICATION_EXPIRY: u64 = 1 << 7;
-/// Feature bit: paged provider discovery (`list_providers`, `providers_in`).
-pub const FEATURE_PAGED_DISCOVERY: u64 = 1 << 8;
-/// Features enabled in this build, stored in instance storage as a bitfield.
-pub const FEATURES: u64 = common::FEATURE_UPGRADE
-    | FEATURE_SERVICE_CATEGORIES
-    | FEATURE_REGISTRATION_DEPOSIT
-    | FEATURE_BATCH_REGISTRATION
-    | FEATURE_ATTESTER_STATS
-    | FEATURE_PROVIDER_CAPACITY
-    | FEATURE_VERIFIER_ROLE
-    | FEATURE_VERIFICATION_EXPIRY
-    | FEATURE_PAGED_DISCOVERY;
+/// How long a deactivated provider's existing vouchers may still be claimed
+/// and settled. Seven days.
+pub const DEACTIVATION_GRACE_SECS: u64 = 7 * 24 * 60 * 60;
 
 #[contract]
 pub struct Registry;
@@ -280,6 +251,7 @@ impl Registry {
 
     /// Sets the administrator. Callable exactly once.
     pub fn initialize(env: Env, admin: Address) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         if has_admin(&env) {
             return Err(RegistryError::AlreadyInitialized);
         }
@@ -302,6 +274,7 @@ impl Registry {
         amount: i128,
         fee_account: Address,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         if amount < 0 {
             return Err(RegistryError::InvalidDepositAmount);
@@ -338,6 +311,7 @@ impl Registry {
         country: String,
         category: ProviderCategory,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         owner.require_auth();
         Self::create_pending_provider(&env, owner, name, country, category, true)
     }
@@ -469,6 +443,7 @@ impl Registry {
         name: String,
         country: String,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         owner.require_auth();
 
         if name.is_empty() {
@@ -535,6 +510,7 @@ impl Registry {
         provider_addr: Address,
         category: ProviderCategory,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         provider_addr.require_auth();
 
         let mut provider = read_provider(&env, &provider_addr)?;
@@ -550,11 +526,172 @@ impl Registry {
         Ok(())
     }
 
-    // delegated to command module
+    /// Moves a provider between lifecycle states. Admin or verifier.
+    ///
+    /// Only the four informative transitions are accepted — `Pending →
+    /// Active`, `Pending → Suspended`, `Active → Suspended` and
+    /// `Suspended → Active`. Setting the same status again, or moving a
+    /// provider backwards to `Pending`, is refused with `InvalidTransition`
+    /// instead of emitting an event that misleads the indexer and anyone
+    /// auditing the registry's history. Entering `Retired` is likewise not
+    /// the admin's call: the provider's own owner leaves with `retire`.
+    ///
+    /// `reason_code` is the documented reason for the change (see
+    /// `docs/protocol/trust.md`); it is stored on the provider and emitted
+    /// with the status, so a suspended clinic knows why and a funder can
+    /// tell a fraud suspension from a paperwork one. Code `0` is reserved for
+    /// "no status change yet" (written by registration) and is refused with
+    /// `MissingReasonCode`, so every change — reinstating a suspended clinic
+    /// included — records a real reason. Only the stored admin, signing, can
+    /// call this; the check runs before anything else is read.
+    ///
+    /// When a provider becomes `Active`, they are added to the per-country
+    /// index so `providers_in` can find them. When they become non-`Active`
+    /// (e.g. `Suspended`), they are removed from the index using swap-and-pop
+    /// so the index stays consistent and reads remain O(1) amortized.
+    ///
+    /// A pending provider's deposit is returned on activation and forwarded to
+    /// the saved fee account on rejection (`Pending → Suspended`). If that
+    /// transfer fails, the status change reverts and the deposit remains held.
+    pub fn set_provider_status(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        status: ProviderStatus,
+        reason_code: u32,
+    ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        Self::require_admin_or_verifier(&env, &caller)?;
+        if reason_code == 0 {
+            return Err(RegistryError::MissingReasonCode);
+        }
 
     // delegated to command module
 
-    // delegated to command module
+        // Remember when an active provider was deactivated, so existing
+        // vouchers keep their grace period, and clear it on reactivation.
+        let now = env.ledger().timestamp();
+        if prev_status == ProviderStatus::Active && status != ProviderStatus::Active {
+            write_deactivated_at(&env, &provider_addr, now);
+            DeactivationGraceStarted {
+                provider: provider_addr.clone(),
+                deactivated_at: now,
+                grace_until: now.saturating_add(DEACTIVATION_GRACE_SECS),
+            }
+            .publish(&env);
+        } else if status == ProviderStatus::Active {
+            clear_deactivated_at(&env, &provider_addr);
+        }
+
+        // Update the per-country index when crossing the Active boundary.
+        if prev_status != status {
+            storage::decrement_status_count(&env, prev_status);
+            storage::increment_status_count(&env, status);
+            let country = &provider.country;
+            match (prev_status, status) {
+                // Provider just became active: add to country index.
+                (_, ProviderStatus::Active) => {
+                    let count = storage::read_country_count(&env, country);
+                    storage::write_country_at(&env, country, count, &provider_addr);
+                    storage::write_country_count(&env, country, &(count + 1));
+                }
+                // Provider just became non-active: remove from country index
+                // using swap-and-pop.
+                (ProviderStatus::Active, _) => {
+                    // Find the provider's index in the country list.
+                    let total = storage::read_country_count(&env, country);
+                    let mut idx = None;
+                    for i in 0..total {
+                        if let Some(addr) = storage::read_country_at(&env, country, i) {
+                            if addr == provider_addr {
+                                idx = Some(i);
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(i) = idx {
+                        // Swap with the last element and pop.
+                        let last_idx = total.saturating_sub(1);
+                        if i != last_idx {
+                            if let Some(last_addr) =
+                                storage::read_country_at(&env, country, last_idx)
+                            {
+                                storage::write_country_at(&env, country, i, &last_addr);
+                            }
+                        }
+                        storage::write_country_count(&env, country, &(total - 1));
+                    }
+                }
+                // Reactivation (Pending -> Active or Suspended -> Active) is
+                // handled above; no double-add because we only act on the
+                // transition from non-Active to Active.
+                _ => {}
+            }
+        }
+
+        ProviderStatusChanged {
+            provider: provider_addr,
+            status,
+            reason_code,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets the verification evidence hash for a provider. Admin only.
+    ///
+    /// Records an on-chain hash of the verification bundle (licence,
+    /// inspection report) to make provider verification auditable.
+    pub fn set_verification_evidence(
+        env: Env,
+        admin: Address,
+        provider_addr: Address,
+        evidence_hash: BytesN<32>,
+    ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        Self::require_admin(&env, &admin)?;
+
+        let mut provider = read_provider(&env, &provider_addr)?;
+        provider.verification_evidence = Some(evidence_hash.clone());
+        write_provider(&env, &provider_addr, &provider);
+        extend_instance(&env);
+
+        VerificationEvidenceSet {
+            provider: provider_addr,
+            evidence_hash,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets, or clears with `0`, when a provider's verification lapses.
+    /// Admin or verifier.
+    ///
+    /// Setting a new (non-zero) expiry starts a fresh warning cycle: a
+    /// warning already fired for a previous expiry does not carry over, so
+    /// a renewed provider gets warned again before the new date.
+    pub fn set_verification_expiry(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        expires_at: u64,
+    ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        Self::require_admin_or_verifier(&env, &caller)?;
+
+        let mut provider = read_provider(&env, &provider_addr)?;
+        provider.verification_expires_at = expires_at;
+        provider.verification_warned_for = 0;
+        write_provider(&env, &provider_addr, &provider);
+        extend_instance(&env);
+
+        VerificationExpirySet {
+            provider: provider_addr,
+            expires_at,
+        }
+        .publish(&env);
+        Ok(())
+    }
 
     /// Sets the window before `verification_expires_at` in which
     /// `check_verification_expiry` warns. Admin only.
@@ -563,6 +700,7 @@ impl Registry {
         admin: Address,
         window: u64,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         if window == 0 {
             return Err(RegistryError::InvalidExpiryWarningWindow);
@@ -583,6 +721,7 @@ impl Registry {
         env: Env,
         provider_addr: Address,
     ) -> Result<bool, RegistryError> {
+        let _guard = common::enter(&env)?;
         let mut provider = read_provider(&env, &provider_addr)?;
         let expires_at = provider.verification_expires_at;
         if expires_at == 0 {
@@ -633,6 +772,7 @@ impl Registry {
     /// pending returns any registration deposit; a failed transfer leaves the
     /// provider pending so the deposit can be released later.
     pub fn retire(env: Env, owner: Address, reason_code: u32) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         owner.require_auth();
 
         let mut provider = read_provider(&env, &owner)?;
@@ -654,6 +794,20 @@ impl Registry {
             Self::remove_from_country_index(&env, &provider.country, &owner);
         }
 
+        // Retiring an active provider starts the same deactivation grace as
+        // a suspension; a provider already suspended keeps its original
+        // grace window.
+        if prev_status == ProviderStatus::Active {
+            let now = env.ledger().timestamp();
+            storage::write_deactivated_at(&env, &owner, now);
+            DeactivationGraceStarted {
+                provider: owner.clone(),
+                deactivated_at: now,
+                grace_until: now.saturating_add(DEACTIVATION_GRACE_SECS),
+            }
+            .publish(&env);
+        }
+
         ProviderStatusChanged {
             provider: owner,
             status: ProviderStatus::Retired,
@@ -673,7 +827,71 @@ impl Registry {
     /// `PriceIncreaseNeedsNotice`: use `schedule_service_price`, so a funder
     /// never sees one price and finds another minutes later. A price already
     /// scheduled is left in place.
-    // delegated to command module
+    pub fn upsert_service(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+        label: String,
+        price: i128,
+    ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        provider_addr.require_auth();
+
+        if price <= 0 {
+            return Err(RegistryError::InvalidPrice);
+        }
+        if label.is_empty() {
+            return Err(RegistryError::EmptyName);
+        }
+        if label.len() > MAX_LABEL_LEN {
+            return Err(RegistryError::ValueTooLong);
+        }
+
+        let provider = read_provider(&env, &provider_addr)?;
+        if provider.status != ProviderStatus::Active {
+            return Err(RegistryError::ProviderNotActive);
+        }
+
+        let item = match read_service(&env, &provider_addr, code) {
+            Ok(existing) => {
+                if price > existing.price {
+                    return Err(RegistryError::PriceIncreaseNeedsNotice);
+                }
+                // Re-pricing or relabelling a paused service must not quietly
+                // put it back on sale; only `set_service_available` does that.
+                ServiceItem {
+                    label: label.clone(),
+                    price,
+                    active: true,
+                    ..existing
+                }
+            }
+
+            Err(_) => {
+                Self::check_category(&env, code)?;
+                ServiceItem {
+                    code,
+                    label: label.clone(),
+                    price,
+                    active: true,
+                    available: true,
+                    pending_price: 0,
+                    effective_at: 0,
+                }
+            }
+        };
+        write_service(&env, &provider_addr, code, &item);
+        extend_instance(&env);
+
+        ServiceUpserted {
+            provider: provider_addr,
+            code,
+            label,
+            price,
+        }
+        .publish(&env);
+        Ok(())
+    }
 
     /// Schedules a new price for a listed service, effective at `effective_at`.
     ///
@@ -695,6 +913,7 @@ impl Registry {
         effective_at: u64,
         confirm_large_change: bool,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         provider_addr.require_auth();
 
         if price <= 0 {
@@ -748,6 +967,7 @@ impl Registry {
         provider_addr: Address,
         code: u32,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         provider_addr.require_auth();
 
         // Confirms the service exists before removing it.
@@ -767,7 +987,28 @@ impl Registry {
     ///
     /// While paused, `voucher` refuses to fund the service. Vouchers already
     /// funded against it are unaffected and settle normally.
-    // delegated to command module
+    pub fn set_service_available(
+        env: Env,
+        provider_addr: Address,
+        code: u32,
+        available: bool,
+    ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        provider_addr.require_auth();
+
+        let mut item = read_service(&env, &provider_addr, code)?;
+        item.available = available;
+        write_service(&env, &provider_addr, code, &item);
+        extend_instance(&env);
+
+        ServiceAvailabilityChanged {
+            provider: provider_addr,
+            code,
+            available,
+        }
+        .publish(&env);
+        Ok(())
+    }
 
     /// Declares how many vouchers this clinic can have outstanding (funded but
     /// not yet settled or refunded) at once. `0` means unlimited, which is
@@ -783,6 +1024,7 @@ impl Registry {
         provider_addr: Address,
         max_outstanding: u32,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         provider_addr.require_auth();
 
         read_provider(&env, &provider_addr)?;
@@ -799,6 +1041,7 @@ impl Registry {
 
     /// Grants attester rights. Admin only.
     pub fn add_attester(env: Env, admin: Address, attester: Address) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         if !read_attester(&env, &attester) {
             write_attester(&env, &attester, true);
@@ -817,6 +1060,7 @@ impl Registry {
         admin: Address,
         attester: Address,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         if read_attester(&env, &attester) {
             write_attester(&env, &attester, false);
@@ -853,6 +1097,7 @@ impl Registry {
         code: u32,
         label: String,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         if label.is_empty() {
             return Err(RegistryError::EmptyName);
@@ -878,6 +1123,7 @@ impl Registry {
 
     /// Marks a category inactive, so new services can no longer use it. Admin only.
     pub fn deprecate_category(env: Env, admin: Address, code: u32) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         let key = CategoryKey::Item(code);
         let mut cat: Category = env
@@ -896,6 +1142,7 @@ impl Registry {
 
     /// Turns category enforcement on or off. Off by default. Admin only.
     pub fn set_category_gate(env: Env, admin: Address, enabled: bool) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         env.storage().instance().set(&CategoryKey::Gate, &enabled);
         extend_instance(&env);
@@ -919,6 +1166,7 @@ impl Registry {
         admin: Address,
         voucher: Address,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         storage::write_voucher_contract(&env, &voucher);
         extend_instance(&env);
@@ -933,6 +1181,7 @@ impl Registry {
         attester: Address,
         voucher_id: u64,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_voucher_contract(&env, &voucher)?;
         let mut stats = storage::read_attester_stats(&env, &attester);
         stats.attestations = stats.attestations.saturating_add(1);
@@ -955,6 +1204,7 @@ impl Registry {
         attester: Address,
         voucher_id: u64,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_voucher_contract(&env, &voucher)?;
         let mut stats = storage::read_attester_stats(&env, &attester);
         stats.disputes_upheld = stats.disputes_upheld.saturating_add(1);
@@ -1006,6 +1256,7 @@ impl Registry {
 
     /// Grants verifier rights. Admin only.
     pub fn add_verifier(env: Env, admin: Address, verifier: Address) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         write_verifier(&env, &verifier, true);
         extend_instance(&env);
@@ -1013,7 +1264,19 @@ impl Registry {
         Ok(())
     }
 
-    // delegated to command module
+    /// Revokes verifier rights. Admin only.
+    pub fn remove_verifier(
+        env: Env,
+        admin: Address,
+        verifier: Address,
+    ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        Self::require_admin(&env, &admin)?;
+        write_verifier(&env, &verifier, false);
+        extend_instance(&env);
+        VerifierRemoved { verifier }.publish(&env);
+        Ok(())
+    }
 
     /// Nominates a new admin. Takes effect only once they accept.
     ///
@@ -1041,43 +1304,27 @@ impl Registry {
     /// nothing.
     pub fn record_provider_outcome(
         env: Env,
-        caller: Address,
-        provider_addr: Address,
-        outcome: ProviderOutcome,
-    ) -> Result<ProviderVerificationStats, RegistryError> {
-        Self::require_admin_or_verifier(&env, &caller)?;
-        read_provider(&env, &provider_addr)?;
-
-        let mut stats = read_verification_stats(&env, &provider_addr);
-        match outcome {
-            ProviderOutcome::Attested => {
-                stats.attestation_count = stats
-                    .attestation_count
-                    .checked_add(1)
-                    .ok_or(RegistryError::MathOverflow)?;
-            }
-            ProviderOutcome::Disputed => {
-                stats.dispute_count = stats
-                    .dispute_count
-                    .checked_add(1)
-                    .ok_or(RegistryError::MathOverflow)?;
-            }
-        }
-        stats.tier = Self::verification_tier(stats.attestation_count, stats.dispute_count);
-        stats.updated_at = env.ledger().timestamp();
-        write_verification_stats(&env, &provider_addr, &stats);
-        extend_instance(&env);
-
-        ProviderTierChanged {
-            provider: provider_addr,
-            caller,
-            outcome,
-            attestation_count: stats.attestation_count,
-            dispute_count: stats.dispute_count,
-            tier: stats.tier,
+        admin: Address,
+        new_admin: Address,
+    ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        Self::require_admin(&env, &admin)?;
+        common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
+        AdminProposed {
+            admin,
+            pending_admin: new_admin,
         }
         .publish(&env);
-        Ok(stats)
+        Ok(())
+    }
+
+    /// The nominated address accepts and becomes admin.
+    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
+        let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
+        write_admin(&env, &new_admin);
+        AdminChanged { new_admin }.publish(&env);
+        Ok(())
     }
 
     // ----- views -----
@@ -1087,6 +1334,28 @@ impl Registry {
 
 
 
+    /// The ledger time at which a deactivated provider's grace period ends,
+    /// or `0` when the provider is active or was never active. Existing
+    /// vouchers may still be claimed and settled while the ledger time is
+    /// below this value.
+    pub fn deactivation_grace_until(env: Env, provider_addr: Address) -> u64 {
+        match read_provider(&env, &provider_addr) {
+            Ok(p) if p.status == ProviderStatus::Active => 0,
+            Ok(_) => match storage::read_deactivated_at(&env, &provider_addr) {
+                Some(at) => at.saturating_add(DEACTIVATION_GRACE_SECS),
+                None => 0,
+            },
+            Err(_) => 0,
+        }
+    }
+
+    /// The check `voucher` relies on before escrowing any funds.
+    pub fn is_active_provider(env: Env, provider_addr: Address) -> bool {
+        match read_provider(&env, &provider_addr) {
+            Ok(p) => p.status == ProviderStatus::Active,
+            Err(_) => false,
+        }
+    }
 
     /// The country a provider is registered in, as an ISO 3166-1 alpha-2
     /// code. Empty when the provider is not registered.
@@ -1253,6 +1522,7 @@ impl Registry {
         admin: Address,
         new_wasm_hash: BytesN<32>,
     ) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         #[allow(deprecated)]
         env.deployer()
@@ -1264,6 +1534,7 @@ impl Registry {
 
     /// Migrates the contract storage layout after an upgrade. Admin only.
     pub fn migrate(env: Env, admin: Address) -> Result<(), RegistryError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         let current_version = Self::get_storage_version(env.clone());
         let new_version = current_version.saturating_add(1);

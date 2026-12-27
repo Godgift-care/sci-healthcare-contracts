@@ -53,7 +53,7 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
 | 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
-| 94 | `BatchTooLarge` | `register_providers_batch` received more than `MAX_PROVIDERS_PER_BATCH` providers. | Split the providers into smaller batches. |
+| 94 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## voucher
 
@@ -111,7 +111,7 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 51 | `InvalidCoFunder` | The co-funder is the same address as the funder or the provider. | Co-fund from a different account. |
 | 52 | `ReceiptMintFailed` | The receipt contract refused to mint, so nothing was paid. | Check that the voucher contract is the receipt minter. |
 | 53 | `InvalidDisputeBond` | The dispute bond is above `MAX_DISPUTE_BOND_BPS` (10%). | Pass 0 to 1000 basis points. |
-| 54 | `SettlementDelayActive` | `settle` was called during the admin-configured hold period after the dispute deadline. | Wait until `dispute_deadline + get_settlement_delay()`. |
+| 54 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## receipt
 
@@ -129,7 +129,8 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 8 | `NoPendingMinter` | `accept_minter` was called with no minter nomination waiting. | Have the admin call `propose_minter` first. |
 | 9 | `MathOverflow` | A provider's receipt count or total would overflow. | The mint is refused; report it. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
-| 11 | `BatchTooLarge` | A `bump` batch named more ids than allowed. | Send at most 50 ids per call. |
+| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
+| 12 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## faucet (testnet only)
 
@@ -145,6 +146,7 @@ Source: `FaucetError` in `contracts/faucet/src/lib.rs`.
 | 6 | `DailyCapReached` | Today's minting cap across all addresses is used up. | Try again tomorrow (UTC). |
 | 7 | `Paused` | The faucet is paused. | Wait for the admin to unpause it. |
 | 8 | `LifetimeCapReached` | This address has received its lifetime allowance. | Use another testnet account. |
+| 9 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
 
 ## sponsor
 
@@ -179,6 +181,5 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 25 | `MathOverflow` | A counter would exceed what the token can represent. | Use smaller amounts; report it. |
 | 26 | `CapExceeded` | The match would exceed the per-provider cap set in rules. | Lower the amount, raise the cap, or pick another clinic. |
 | 27 | `NoPendingAdmin` | `accept_admin` was called with no nomination waiting. | Have the current admin call `propose_admin` first. |
-| 28 | `NoWithdrawRequest` | `withdraw` was called without a pending request. | Call `request_withdraw` first. |
-| 29 | `WithdrawNoticeNotElapsed` | The withdrawal notice period has not ended. | Wait until `unlock_at`. |
-| 30 | `WithdrawAmountMismatch` | The withdrawal amount differs from the pending request. | Withdraw the requested amount or request again. |
+| 28 | `CountryCapExceeded` | The match would exceed the sponsor's per-country cap. | Wait for matches in that country to settle, or raise `cap_per_country`. |
+| 29 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |

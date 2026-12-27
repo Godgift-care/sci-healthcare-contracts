@@ -273,9 +273,9 @@ pub enum ReceiptError {
     /// One call is capped so it cannot exceed the host's resource limits;
     /// split the ids and retry.
     BatchTooLarge = 11,
-    /// The receipt exists but was minted before hash-chain proofs, so it
-    /// has no proof and none is fabricated for it.
-    ProofNotFound = 12,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    Reentrant = 12,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -285,7 +285,19 @@ impl From<common::CommonError> for ReceiptError {
         match error {
             common::CommonError::NotAuthorized => ReceiptError::NotAuthorized,
             common::CommonError::NoPendingAdmin => ReceiptError::NoPendingAdmin,
+            common::CommonError::Reentrant => ReceiptError::Reentrant,
         }
+    }
+}
+
+#[cfg(test)]
+mod error_conversion_tests {
+    use super::*;
+
+    #[test]
+    fn reentrant_maps() {
+        let err: ReceiptError = common::CommonError::Reentrant.into();
+        assert_eq!(err, ReceiptError::Reentrant);
     }
 }
 
@@ -302,6 +314,7 @@ impl ReceiptBook {
     /// here; changing it later goes through `propose_minter` and
     /// `accept_minter`.
     pub fn initialize(env: Env, admin: Address, minter: Address) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         if env.storage().instance().has(&DataKey::Admin) {
             return Err(ReceiptError::AlreadyInitialized);
         }
@@ -323,6 +336,7 @@ impl ReceiptBook {
         admin: Address,
         new_minter: Address,
     ) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingMinter, &new_minter);
         MinterProposed {
@@ -335,6 +349,7 @@ impl ReceiptBook {
 
     /// The nominated address accepts and becomes the minter.
     pub fn accept_minter(env: Env, new_minter: Address) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         let new_minter =
             match common::take_pending_admin(&env, &DataKey::PendingMinter, &new_minter) {
                 Ok(minter) => minter,
@@ -370,10 +385,16 @@ impl ReceiptBook {
         net: i128,
         external_ref: Option<String>,
     ) -> Result<(), ReceiptError> {
-        Self::require_minter(&env, &minter)?;
-        let (mut total_count, mut total_amount, mut provider_count, mut provider_total) =
-            Self::read_counters(&env, &provider);
-        let settled_at = env.ledger().timestamp();
+        let _guard = common::enter(&env)?;
+        let stored: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Minter)
+            .ok_or(ReceiptError::NotInitialized)?;
+        if stored != minter {
+            return Err(ReceiptError::NotAuthorized);
+        }
+        minter.require_auth();
 
         Self::mint_one_with_counters(
             &env,
@@ -633,6 +654,7 @@ impl ReceiptBook {
 
     /// Nominates a new admin. Takes effect only once they accept.
     pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         common::propose_admin(&env, &DataKey::PendingAdmin, &new_admin);
         AdminProposed {
@@ -645,6 +667,7 @@ impl ReceiptBook {
 
     /// The nominated address accepts and becomes admin.
     pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         let new_admin = common::take_pending_admin(&env, &DataKey::PendingAdmin, &new_admin)?;
         env.storage().instance().set(&DataKey::Admin, &new_admin);
         AdminChanged { new_admin }.publish(&env);
@@ -694,6 +717,7 @@ impl ReceiptBook {
     /// with `BatchTooLarge` so one call cannot exceed the host's resource
     /// limits; split the ids and call again.
     pub fn bump(env: Env, voucher_ids: Vec<u64>) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         if voucher_ids.len() > MAX_RECEIPTS_PER_BUMP {
             return Err(ReceiptError::BatchTooLarge);
         }
@@ -936,6 +960,7 @@ impl ReceiptBook {
         admin: Address,
         new_wasm_hash: BytesN<32>,
     ) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         #[allow(deprecated)]
         env.deployer()
@@ -947,6 +972,7 @@ impl ReceiptBook {
 
     /// Migrates the contract storage layout after an upgrade. Admin only.
     pub fn migrate(env: Env, admin: Address) -> Result<(), ReceiptError> {
+        let _guard = common::enter(&env)?;
         Self::require_admin(&env, &admin)?;
         let current_version = Self::get_storage_version(env.clone());
         let new_version = current_version.saturating_add(1);

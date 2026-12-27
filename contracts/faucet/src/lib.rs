@@ -101,6 +101,31 @@ pub enum FaucetError {
     Paused = 7,
     /// This address has received its lifetime allowance.
     LifetimeCapReached = 8,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    Reentrant = 9,
+}
+
+/// Maps the shared helpers' failures onto this contract's error numbers.
+impl From<sci_common::CommonError> for FaucetError {
+    fn from(error: sci_common::CommonError) -> Self {
+        match error {
+            sci_common::CommonError::NotAuthorized => FaucetError::NotAuthorized,
+            sci_common::CommonError::NoPendingAdmin => FaucetError::NotAuthorized,
+            sci_common::CommonError::Reentrant => FaucetError::Reentrant,
+        }
+    }
+}
+
+#[cfg(test)]
+mod error_conversion_tests {
+    use super::*;
+
+    #[test]
+    fn reentrant_maps() {
+        let err: FaucetError = sci_common::CommonError::Reentrant.into();
+        assert_eq!(err, FaucetError::Reentrant);
+    }
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -162,6 +187,7 @@ impl Faucet {
         daily_cap: i128,
         lifetime_cap: i128,
     ) -> Result<(), FaucetError> {
+        let _guard = common::enter(&env)?;
         if env.storage().instance().has(&DataKey::Config) {
             return Err(FaucetError::AlreadyInitialized);
         }
@@ -209,6 +235,7 @@ impl Faucet {
     /// many addresses it does not control. A classic account also needs a
     /// trustline for the token, as for any Stellar asset.
     pub fn drip(env: Env, to: Address) -> Result<i128, FaucetError> {
+        let _guard = common::enter(&env)?;
         let config = Self::read_config(&env)?;
         if config.paused {
             return Err(FaucetError::Paused);
@@ -280,6 +307,7 @@ impl Faucet {
         amount: i128,
         cooldown: u64,
     ) -> Result<(), FaucetError> {
+        let _guard = common::enter(&env)?;
         let mut config = Self::require_admin(&env, &admin)?;
         if amount <= 0 || amount > config.daily_cap || cooldown > MAX_COOLDOWN_SECS {
             return Err(FaucetError::InvalidAmount);
@@ -294,6 +322,7 @@ impl Faucet {
     /// Pauses or unpauses the faucet. While paused, `drip` is rejected for
     /// everyone. Pausing does not give up the token admin role. Admin only.
     pub fn set_paused(env: Env, admin: Address, paused: bool) -> Result<(), FaucetError> {
+        let _guard = common::enter(&env)?;
         let mut config = Self::require_admin(&env, &admin)?;
         config.paused = paused;
         Self::write_config(&env, &config);
@@ -343,6 +372,7 @@ impl Faucet {
         admin: Address,
         new_admin: Address,
     ) -> Result<(), FaucetError> {
+        let _guard = common::enter(&env)?;
         let config = Self::require_admin(&env, &admin)?;
         token::StellarAssetClient::new(&env, &config.token).set_admin(&new_admin);
         Ok(())

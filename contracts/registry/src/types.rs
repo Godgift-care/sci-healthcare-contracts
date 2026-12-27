@@ -186,8 +186,9 @@ pub enum DataKey {
     /// `check_verification_expiry` warns. Absent means
     /// `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`.
     ExpiryWarningWindow,
-    /// Attestation/dispute history and tier for one provider.
-    VerificationStats(Address),
+    /// Ledger time when a provider left `Active`, for the deactivation grace
+    /// period. Absent when the provider was never active or was reactivated.
+    DeactivatedAt(Address),
     /// The voucher contract allowed to record attester outcomes.
     VoucherContract,
     /// An attester's `AttesterStats`.
@@ -292,8 +293,9 @@ pub enum RegistryError {
     CategoryExists = 92,
     /// A verification expiry warning window must be positive.
     InvalidExpiryWarningWindow = 93,
-    /// A provider batch exceeded `MAX_PROVIDERS_PER_BATCH`.
-    BatchTooLarge = 94,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    Reentrant = 94,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -303,6 +305,7 @@ impl From<sci_common::CommonError> for RegistryError {
         match error {
             sci_common::CommonError::NotAuthorized => RegistryError::NotAuthorized,
             sci_common::CommonError::NoPendingAdmin => RegistryError::NoPendingAdmin,
+            sci_common::CommonError::Reentrant => RegistryError::Reentrant,
         }
     }
 }
@@ -321,6 +324,49 @@ mod tests {
     fn no_pending_admin_maps() {
         let err: RegistryError = sci_common::CommonError::NoPendingAdmin.into();
         assert_eq!(err, RegistryError::NoPendingAdmin);
+    }
+
+    #[test]
+    fn reentrant_maps() {
+        let err: RegistryError = sci_common::CommonError::Reentrant.into();
+        assert_eq!(err, RegistryError::Reentrant);
+    }
+
+    /// Every status, in the row and column order of `ALLOWED`.
+    const ALL_STATUSES: [ProviderStatus; 4] = [
+        ProviderStatus::Pending,
+        ProviderStatus::Active,
+        ProviderStatus::Suspended,
+        ProviderStatus::Retired,
+    ];
+
+    /// The complete transition table, written out by hand: one row per `from`
+    /// status and one column per `to` status, in `ALL_STATUSES` order.
+    ///
+    /// This is deliberately not derived from `is_transition_allowed`: the
+    /// point is to state what the protocol allows independently, so a change
+    /// to the function has to be matched here or the test fails.
+    const ALLOWED: [[bool; 4]; 4] = [
+        // to: Pending, Active, Suspended, Retired
+        /* Pending   */
+        [false, true, true, false],
+        /* Active    */ [false, false, true, false],
+        /* Suspended */ [false, true, false, false],
+        /* Retired   */ [false, false, false, false],
+    ];
+
+    /// The row and column a status occupies in `ALLOWED`.
+    ///
+    /// The `match` is exhaustive on purpose: adding a `ProviderStatus`
+    /// variant makes this fail to compile, which means a status cannot be
+    /// added without extending the table above and the test below.
+    fn status_index(status: ProviderStatus) -> usize {
+        match status {
+            ProviderStatus::Pending => 0,
+            ProviderStatus::Active => 1,
+            ProviderStatus::Suspended => 2,
+            ProviderStatus::Retired => 3,
+        }
     }
 
     #[test]

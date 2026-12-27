@@ -63,10 +63,10 @@ pub struct Rules {
     /// committed value per clinic and refuses matches that would exceed it.
     /// The cap is reduced when a matched voucher is refunded.
     pub cap_per_provider: i128,
-    /// The providers (clinic addresses) that qualify. Empty means any provider
-    /// qualifies. Bounded to a reasonable length; duplicated entries are
-    /// allowed but have no extra effect.
-    pub eligible_providers: Vec<Address>,
+    /// The maximum total the sponsor will commit to matches for one country,
+    /// as an ISO 3166-1 alpha-2 code. `0` means no cap. The cap is reduced
+    /// when a matched voucher is refunded.
+    pub cap_per_country: i128,
 }
 
 /// A match the sponsor has made whose matching voucher is still open.
@@ -106,6 +106,8 @@ pub struct SponsorAccount {
     /// Committed value per provider, for `cap_per_provider` enforcement.
     /// Zero or absent means no per-provider cap.
     pub committed_per_provider: Vec<(Address, i128)>,
+    /// Committed value per country, for `cap_per_country` enforcement.
+    pub committed_per_country: Vec<(String, i128)>,
 }
 
 /// The desk's totals across every sponsor.
@@ -230,12 +232,11 @@ pub enum SponsorError {
     CapExceeded = 26,
     /// There is no admin nomination waiting to be accepted.
     NoPendingAdmin = 27,
-    /// `withdraw` was called with no request waiting.
-    NoWithdrawRequest = 28,
-    /// The withdrawal's notice period has not ended yet.
-    WithdrawNoticeNotElapsed = 29,
-    /// The withdrawal amount does not match the pending request.
-    WithdrawAmountMismatch = 30,
+    /// The match would breach the sponsor's per-country cap.
+    CountryCapExceeded = 28,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    Reentrant = 29,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -245,6 +246,7 @@ impl From<sci_common::CommonError> for SponsorError {
         match error {
             sci_common::CommonError::NotAuthorized => SponsorError::NotAuthorized,
             sci_common::CommonError::NoPendingAdmin => SponsorError::NoPendingAdmin,
+            sci_common::CommonError::Reentrant => SponsorError::Reentrant,
         }
     }
 }
@@ -263,5 +265,11 @@ mod error_conversion_tests {
     fn no_pending_admin_maps() {
         let err: SponsorError = sci_common::CommonError::NoPendingAdmin.into();
         assert_eq!(err, SponsorError::NoPendingAdmin);
+    }
+
+    #[test]
+    fn reentrant_maps() {
+        let err: SponsorError = sci_common::CommonError::Reentrant.into();
+        assert_eq!(err, SponsorError::Reentrant);
     }
 }
