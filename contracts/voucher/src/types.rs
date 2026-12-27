@@ -142,6 +142,16 @@ pub struct VoucherOptions {
     pub purpose_tag: Option<String>,
 }
 
+/// An expiry extension request for a voucher.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionRequest {
+    pub beneficiary_ref: BytesN<32>,
+    pub new_expiry: u64,
+    pub approved: bool,
+    pub created_at: u64,
+}
+
 /// Protocol-level settings, fixed at initialization.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -218,39 +228,10 @@ pub enum DataKey {
     NextRecurringId,
     /// Contract code / schema version for migrations.
     StorageVersion,
-    /// Address that may call `upgrade`, distinct from `Config.admin`. Set at
-    /// `initialize` to the initial admin, then moved independently via
-    /// `propose_upgrade_authority` / `accept_upgrade_authority`.
-    UpgradeAuthority,
-    /// Address nominated by `propose_upgrade_authority`, awaiting
-    /// `accept_upgrade_authority`.
-    PendingUpgradeAuthority,
-    /// Bond a funder posts to dispute, in basis points of the voucher
-    /// amount. Unset or 0 means disputing is free.
-    DisputeBondBps,
-    /// Bond held for a voucher's open dispute. Absent when none was posted.
-    DisputeBond(u64),
-    /// Seconds before a voucher expires at which `check_voucher_expiry`
-    /// warns. Absent means the default intervals.
-    ExpiryWarningIntervals,
-    /// Intervals already warned for a voucher. Written only after a warning
-    /// fires, so an un-warned voucher pays for no extra entry.
-    ExpiryWarned(u64),
-}
-
-#[contracttype]
-#[derive(Clone, Debug, PartialEq)]
-pub struct RecurringVoucher {
-    pub id: u64,
-    pub funder: Address,
-    pub beneficiary_ref: BytesN<32>,
-    pub provider: Address,
-    pub service_code: u32,
-    pub amount: i128,
-    pub interval_secs: u64,
-    pub next_at: u64,
-    pub remaining: u32,
-    pub cancelled: bool,
+    /// A voucher's expiry extension request, keyed by voucher id.
+    ExtensionRequest(u64),
+    /// Mapping from beneficiary_ref to voucher_id for extension requests.
+    BeneficiaryVoucher(u64),
 }
 
 /// A clinic's open vouchers: every voucher funded to it that has not yet
@@ -337,40 +318,16 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
+    DisputeAlreadyResponded = 32,
+    InvalidResponseCode = 33,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
-    /// A configured maximum voucher amount was zero or negative.
     InvalidMaxAmount = 36,
-    /// A scheduled maximum-amount change gave less than the required notice.
-    MaxAmountNoticeTooShort = 37,
-    /// `apply_max_amount` ran with no maximum-amount change pending.
-    NoPendingMaxAmount = 38,
-    /// A pending maximum-amount change has not yet reached its effective time.
-    MaxAmountChangeNotReady = 39,
-    /// The clinic already responded to this dispute; a dispute is answered once.
-    DisputeAlreadyResponded = 40,
-    /// A dispute response code was zero; zero means "no response".
-    InvalidResponseCode = 41,
-    /// A voucher was funded by the clinic that would be paid for it.
-    SelfFunded = 42,
-    /// The service requires a presence commitment that was not supplied.
-    PresenceCommitmentRequired = 43,
-    /// The funded amount is above the configured maximum voucher amount.
-    AmountExceedsMax = 44,
-    /// The listed service price changed between funding and settlement.
-    PriceChanged = 45,
-    /// A token transfer moved a different amount than the contract expected.
-    TokenAmountMismatch = 46,
-    /// A configured presence-commitment threshold was negative.
-    InvalidPresenceThreshold = 47,
-    /// The address is blocked by the optional sanctioned-address hook.
-    AddressSanctioned = 48,
-    /// The configured claim grace period is outside the allowed bounds.
-    InvalidClaimGracePeriod = 49,
-    /// The recurring template or its remaining instalments are invalid.
-    InvalidRecurringVoucher = 50,
-    /// The recurring template is cancelled or no longer has instalments.
-    RecurringVoucherCancelled = 51,
+    /// An expiry extension request already exists for this voucher.
+    ExtensionRequestExists = 45,
+    /// Extension is not allowed for this voucher (e.g., already approved, or
+    /// voucher is not in a state that allows extension).
+    ExtensionNotAllowed = 46,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

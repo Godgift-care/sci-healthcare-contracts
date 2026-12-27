@@ -317,44 +317,19 @@ pub struct PresenceThresholdChanged {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ClaimGracePeriodChanged {
+pub struct ExtensionRequested {
     #[topic]
-    pub admin: Address,
-    pub period: u64,
+    pub voucher_id: u64,
+    pub beneficiary_ref: BytesN<32>,
+    pub new_expiry: u64,
 }
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AddressScreeningChanged {
+pub struct ExtensionApproved {
     #[topic]
-    pub admin: Address,
-    pub enabled: bool,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AddressSanctionChanged {
-    #[topic]
-    pub admin: Address,
-    pub address: Address,
-    pub sanctioned: bool,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RecurringVoucherCreated {
-    #[topic]
-    pub funder: Address,
-    pub template_id: u64,
-    pub provider: Address,
-    pub service_code: u32,
-    pub amount: i128,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RecurringVoucherCancelled {
-    #[topic]
-    pub funder: Address,
-    pub template_id: u64,
+    pub voucher_id: u64,
+    pub beneficiary_ref: BytesN<32>,
+    pub new_expiry: u64,
+    pub approved: bool,
 }
