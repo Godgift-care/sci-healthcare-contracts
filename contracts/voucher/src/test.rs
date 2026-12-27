@@ -8,10 +8,10 @@ use soroban_sdk::{
 };
 
 use crate::{
-    Exposure, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions, VoucherStatus,
-    DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY, DEFAULT_MAX_VOUCHER_AMOUNT,
-    DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS, MAX_DISPUTE_BOND_BPS,
-    MAX_STATUSES_PER_CALL,
+    Exposure, StatusTotals, VoucherError, VoucherEscrow, VoucherEscrowClient, VoucherOptions,
+    VoucherStatus, DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY,
+    DEFAULT_MAX_VOUCHER_AMOUNT, DISPUTE_RESOLUTION_SECS, MAX_AMOUNT_CHANGE_DELAY_SECS,
+    MAX_DISPUTE_BOND_BPS, MAX_STATUSES_PER_CALL,
 };
 use sci_receipt::{ReceiptBook, ReceiptBookClient};
 use sci_registry::{
@@ -3333,6 +3333,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: signer("`admin`", admin_addr),
     },
     AuthCase {
+        function: "set_escrow_cap_warn_bps",
+        auth: signer("`admin`", admin_addr),
+    },
+    AuthCase {
         function: "set_dispute_bond_bps",
         auth: signer("`admin`", admin_addr),
     },
@@ -3377,6 +3381,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
+        function: "get_escrow_cap_warn_bps",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
         function: "get_presence_threshold",
         auth: Auth::Free("none (view)"),
     },
@@ -3398,6 +3406,10 @@ const AUTH_MATRIX: &[AuthCase] = &[
     },
     AuthCase {
         function: "get_exposure",
+        auth: Auth::Free("none (view)"),
+    },
+    AuthCase {
+        function: "voucher_totals_by_status",
         auth: Auth::Free("none (view)"),
     },
     AuthCase {
@@ -3662,6 +3674,9 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "set_max_escrow_per_provider" => {
             voucher.set_max_escrow_per_provider(&f.f.admin, &CONSULT_PRICE);
         }
+        "set_escrow_cap_warn_bps" => {
+            voucher.set_escrow_cap_warn_bps(&f.f.admin, &8_000u32);
+        }
         "set_expiry_warning_intervals" => {
             voucher.set_expiry_warning_intervals(
                 &f.f.admin,
@@ -3698,8 +3713,14 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
         "get_max_escrow_per_provider" => {
             voucher.get_max_escrow_per_provider();
         }
+        "get_escrow_cap_warn_bps" => {
+            voucher.get_escrow_cap_warn_bps();
+        }
         "get_presence_threshold" => {
             voucher.get_presence_threshold();
+        }
+        "voucher_totals_by_status" => {
+            voucher.voucher_totals_by_status(&VoucherStatus::Funded);
         }
         "get_exposure" => {
             voucher.get_exposure(&f.f.provider);
@@ -3931,11 +3952,23 @@ fn storage_counts_match_the_committed_table() {
 //     the next read — the funder's money is never lost, but the restore is a
 //     fee (see docs/developers/contracts.md#storage-lifetime-ttl).
 //
+// The same advance-past-TTL-then-restore exercise covers every other entry
+// this contract writes: the persistent `Options` and `Exposure` entries, the
+// whole instance (config, counters, caps, pending changes — one TTL shared
+// by all of them), and the temporary attestation counter, which is the one
+// entry that is deleted rather than archived when its TTL lapses. In each
+// case the first access after archival is an ordinary contract call with no
+// explicit restore step: the host restores persistent and instance entries,
+// and the contract's read/write paths then bump them back out.
+//
 // What breaks if this is wrong: an archived voucher has to be restored before
 // `refund` will touch it, so a funder that waited too long pays to get their
-// own money back.
+// own money back; an archived options or exposure entry that came back
+// wrong would let a clinic claim without the patient's proof or escrow past
+// its cap; and an instance that came back wrong would strand the admin
+// handover, the id counter and every cap at once.
 
-use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+use soroban_sdk::testutils::storage::{Instance as _, Persistent as _, Temporary as _};
 
 fn advance_days(f: &Fixture, days: u32) {
     f.env.ledger().with_mut(|li| {
@@ -3955,6 +3988,58 @@ fn instance_ttl(f: &Fixture) -> u32 {
     let contract = f.voucher.address.clone();
     f.env
         .as_contract(&contract, || f.env.storage().instance().get_ttl())
+}
+
+fn persistent_ttl(f: &Fixture, key: &DataKey) -> u32 {
+    let contract = f.voucher.address.clone();
+    f.env
+        .as_contract(&contract, || f.env.storage().persistent().get_ttl(key))
+}
+
+/// Whether a persistent entry exists at all, live or archived. Only used
+/// for entries that must never have been written: the test host keeps
+/// archived entries in its entry set (and restores them on any read), so
+/// existence here says nothing about liveness.
+fn persistent_entry_exists(f: &Fixture, key: &DataKey) -> bool {
+    use soroban_sdk::IntoVal;
+
+    let contract = f.voucher.address.clone();
+    let key = key.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .all()
+            .contains_key(key.into_val(&f.env))
+    })
+}
+
+/// Asserts the ledger has moved past `live_until`, the sequence an entry
+/// written or bumped earlier was live until. That is the archival
+/// assertion: there is no way to peek at an archived entry without the
+/// test host restoring it on the read, so a test pins the entry's
+/// live-until sequence while it is live and then proves the ledger is
+/// beyond it before the first access.
+fn assert_archived(f: &Fixture, live_until: u32) {
+    assert!(
+        f.env.ledger().sequence() > live_until,
+        "ledger {} has not passed live-until {live_until}, so the entry is not archived yet",
+        f.env.ledger().sequence(),
+    );
+}
+
+/// Advances 100 days — past the 90-day persistent TTL — while keeping only
+/// the instance alive: every 25 days an admin write finds five days of
+/// instance TTL left, below the 7-day threshold, and bumps it back to 30.
+/// Persistent entries written before the jump are never touched, so they
+/// lapse and archive on day 90 exactly as an abandoned voucher does.
+fn advance_100_days_keeping_instance_alive(f: &Fixture) {
+    for _ in 0..4 {
+        advance_days(f, 25);
+        f.voucher
+            .set_attestation_cap(&f.admin, &DEFAULT_MAX_ATTESTATIONS_PER_DAY);
+        assert_eq!(instance_ttl(f), THIRTY_DAYS);
+    }
 }
 
 #[test]
@@ -4107,6 +4192,282 @@ fn writes_extend_the_contract_instance() {
     fund(&f);
 
     assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+}
+
+#[test]
+fn archived_options_are_restored_intact_and_extended_on_read() {
+    let f = setup();
+    let secret = Bytes::from_slice(&f.env, b"4471-ana");
+    let options = VoucherOptions {
+        presence_commitment: Some(commit(&f.env, &secret)),
+        dispute_window: Some(5 * 24 * 60 * 60),
+    };
+    let id = fund_with(&f, &options);
+    let plain = fund(&f);
+    assert_eq!(persistent_ttl(&f, &DataKey::Options(id)), NINETY_DAYS);
+    let live_until = f.env.ledger().sequence() + NINETY_DAYS;
+
+    // Nobody reads the options (or either voucher) for 100 days.
+    advance_100_days_keeping_instance_alive(&f);
+
+    // Past the 90-day TTL both entries are archived, not live — but they
+    // still exist for the host to restore.
+    assert_archived(&f, live_until);
+    assert!(persistent_entry_exists(&f, &DataKey::Options(id)));
+    assert!(persistent_entry_exists(&f, &DataKey::Voucher(id)));
+
+    // The first access is an ordinary read with no explicit restore: the
+    // host restores the archived entries, the commitment and window come
+    // back exactly as funded, and the read path bumps both entries back
+    // out to a full 90 days.
+    assert_eq!(f.voucher.get_voucher_options(&id), options);
+    assert_eq!(persistent_ttl(&f, &DataKey::Options(id)), NINETY_DAYS);
+    assert_eq!(voucher_ttl(&f, id), NINETY_DAYS);
+
+    // A plain voucher has no options entry to archive: after the same
+    // silence it still reads as all-off, cleanly, and creates no entry.
+    assert_eq!(
+        f.voucher.get_voucher_options(&plain),
+        VoucherOptions::default()
+    );
+    assert!(!persistent_entry_exists(&f, &DataKey::Options(plain)));
+}
+
+#[test]
+fn archived_exposure_is_restored_intact_and_extended_on_read_and_write() {
+    let f = setup();
+    let first = fund(&f);
+    fund(&f);
+    let key = DataKey::Exposure(f.provider.clone());
+    assert_eq!(persistent_ttl(&f, &key), NINETY_DAYS);
+    assert_eq!(
+        f.voucher.get_exposure(&f.provider),
+        Exposure {
+            vouchers: 2,
+            value: 2 * CONSULT_PRICE,
+        }
+    );
+    let live_until = f.env.ledger().sequence() + NINETY_DAYS;
+
+    // The clinic takes no new vouchers and nobody reads its exposure for
+    // 100 days, so the entry lapses at day 90 and archives.
+    advance_100_days_keeping_instance_alive(&f);
+    assert_archived(&f, live_until);
+    assert!(persistent_entry_exists(&f, &key));
+
+    // An ordinary read restores it intact — the clinic's escrowed total is
+    // not reset by archival — and bumps it back out to 90 days.
+    assert_eq!(
+        f.voucher.get_exposure(&f.provider),
+        Exposure {
+            vouchers: 2,
+            value: 2 * CONSULT_PRICE,
+        }
+    );
+    assert_eq!(persistent_ttl(&f, &key), NINETY_DAYS);
+
+    // A provider with no entry reads as empty after the same silence, and
+    // the read creates no entry for it.
+    let unknown = Address::generate(&f.env);
+    assert_eq!(f.voucher.get_exposure(&unknown), Exposure::default());
+    assert!(!persistent_entry_exists(&f, &DataKey::Exposure(unknown)));
+
+    // The write path works on the restored entry too: refunding one
+    // long-expired voucher releases exactly its share of the exposure.
+    f.voucher.refund(&first);
+    assert_eq!(
+        f.voucher.get_exposure(&f.provider),
+        Exposure {
+            vouchers: 1,
+            value: CONSULT_PRICE,
+        }
+    );
+    assert_eq!(persistent_ttl(&f, &key), NINETY_DAYS);
+}
+
+#[test]
+fn archived_voucher_statuses_read_is_clean_and_get_voucher_bumps_ttl() {
+    let f = setup();
+    let id = fund(&f);
+    let live_until = f.env.ledger().sequence() + NINETY_DAYS;
+
+    advance_100_days_keeping_instance_alive(&f);
+    assert_archived(&f, live_until);
+    assert!(persistent_entry_exists(&f, &DataKey::Voucher(id)));
+
+    // `statuses` never extends TTL (see `statuses_does_not_extend_ttl`), so
+    // on an archived voucher it is a pure restore-and-read: the status
+    // comes back intact with no error and no explicit restore step.
+    let ids = soroban_sdk::Vec::from_array(&f.env, [id]);
+    let statuses = f.voucher.statuses(&ids);
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses.get(0), Some((id, VoucherStatus::Funded)));
+
+    // The normal single-voucher read then bumps the restored entry back
+    // out to a full 90 days.
+    assert_eq!(f.voucher.get_voucher(&id).amount, CONSULT_PRICE);
+    assert_eq!(voucher_ttl(&f, id), NINETY_DAYS);
+}
+
+#[test]
+fn archived_instance_restores_every_key_intact_and_write_bumps_ttl() {
+    let f = setup();
+    let nominee = Address::generate(&f.env);
+
+    // Give every instance key a non-default value to come back to: Config
+    // and NextId/OpenEscrow from funding, then each admin-set key.
+    let id = fund(&f);
+    f.voucher.set_attestation_cap(&f.admin, &7);
+    f.voucher
+        .set_dispute_window_bounds(&f.admin, &(2 * 24 * 60 * 60), &(10 * 24 * 60 * 60));
+    f.voucher
+        .set_max_escrow_per_provider(&f.admin, &(10 * CONSULT_PRICE));
+    f.voucher
+        .set_presence_threshold(&f.admin, &(5 * CONSULT_PRICE));
+    let new_max = 4 * CONSULT_PRICE;
+    let effective_at = START_TIME + 2 * 24 * 60 * 60;
+    f.voucher
+        .schedule_max_amount(&f.admin, &new_max, &effective_at);
+    f.voucher.propose_admin(&f.admin, &nominee);
+    f.voucher.migrate(&f.admin);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+    let instance_live_until = f.env.ledger().sequence() + THIRTY_DAYS;
+    let voucher_live_until = f.env.ledger().sequence() + NINETY_DAYS;
+
+    // Forty days of silence: past the instance's 30-day TTL, so the whole
+    // instance archives — but inside the voucher's 90 days, so only the
+    // instance is being exercised here.
+    advance_days(&f, 40);
+    assert_archived(&f, instance_live_until);
+    assert!(f.env.ledger().sequence() < voucher_live_until);
+    // The archived instance still exists for the host to restore.
+    assert!(f.env.as_contract(&f.voucher.address, || {
+        !f.env.storage().instance().all().is_empty()
+    }));
+
+    // Ordinary views, with no explicit restore, bring every key back
+    // exactly as it was left.
+    let config = f.voucher.get_config();
+    assert_eq!(config.admin, f.admin);
+    assert_eq!(config.fee_bps, FEE_BPS);
+    assert_eq!(config.max_amount, DEFAULT_MAX_VOUCHER_AMOUNT);
+    assert_eq!(f.voucher.next_voucher_id(), id + 1);
+    assert_eq!(f.voucher.get_pending_admin(), Some(nominee.clone()));
+    assert_eq!(
+        f.voucher.get_pending_max_amount(),
+        Some((new_max, effective_at))
+    );
+    assert_eq!(f.voucher.get_attestation_cap(), 7);
+    assert_eq!(
+        f.voucher.get_dispute_window_bounds(),
+        (2 * 24 * 60 * 60, 10 * 24 * 60 * 60)
+    );
+    assert_eq!(f.voucher.escrow_summary(), (CONSULT_PRICE, CONSULT_PRICE));
+    assert_eq!(f.voucher.get_max_escrow_per_provider(), 10 * CONSULT_PRICE);
+    assert_eq!(f.voucher.get_presence_threshold(), 5 * CONSULT_PRICE);
+    assert_eq!(f.voucher.get_storage_version(), 1);
+
+    // The pending handover is still usable, and accepting it is a write
+    // that bumps the restored instance back out to a full 30 days.
+    f.voucher.accept_admin(&nominee);
+    assert_eq!(f.voucher.get_config().admin, nominee);
+    assert_eq!(f.voucher.get_pending_admin(), None);
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+
+    // So is the pending amount change, whose notice period elapsed during
+    // the silence.
+    f.voucher.activate_max_amount();
+    assert_eq!(f.voucher.get_config().max_amount, new_max);
+    assert_eq!(f.voucher.get_pending_max_amount(), None);
+
+    // And the restored counters keep counting from where they left off:
+    // the next voucher takes the next id and adds to the restored escrow.
+    let expires_at = f.env.ledger().timestamp() + 30 * 24 * 60 * 60;
+    let next = f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &expires_at,
+    );
+    assert_eq!(next, id + 1);
+    assert_eq!(f.voucher.next_voucher_id(), id + 2);
+    assert_eq!(
+        f.voucher.escrow_summary(),
+        (2 * CONSULT_PRICE, 2 * CONSULT_PRICE)
+    );
+    assert_eq!(instance_ttl(&f), THIRTY_DAYS);
+}
+
+#[test]
+fn attestations_counter_expires_with_temporary_storage_and_resets_cleanly() {
+    let f = setup();
+    f.voucher.set_attestation_cap(&f.admin, &2);
+    let id = fund(&f);
+    f.voucher.claim(&f.provider, &id);
+    f.voucher.attest(&f.attester, &id);
+    assert_eq!(f.voucher.attestations_left(&f.attester), 1);
+
+    // The counter for the day it counted, in temporary storage with the
+    // two-day TTL that covers that day whatever hour it was written.
+    let day = START_TIME / (24 * 60 * 60);
+    let key = DataKey::Attestations(f.attester.clone(), day);
+    let contract = f.voucher.address.clone();
+    let (live, ttl) = f.env.as_contract(&contract, || {
+        (
+            f.env.storage().temporary().has(&key),
+            f.env.storage().temporary().get_ttl(&key),
+        )
+    });
+    assert!(live);
+    assert_eq!(ttl, 2 * DAY_IN_LEDGERS);
+
+    // One day on it is still there, with one day of TTL left; reads do
+    // not extend a temporary counter.
+    advance_days(&f, 1);
+    let (live, ttl) = f.env.as_contract(&contract, || {
+        (
+            f.env.storage().temporary().has(&key),
+            f.env.storage().temporary().get_ttl(&key),
+        )
+    });
+    assert!(live);
+    assert_eq!(ttl, DAY_IN_LEDGERS);
+
+    // Past the two-day TTL a temporary entry is deleted, not archived:
+    // there is nothing to restore, and access is clean — the attester
+    // simply has the new day's full allowance.
+    advance_days(&f, 2);
+    let live = f
+        .env
+        .as_contract(&contract, || f.env.storage().temporary().has(&key));
+    assert!(!live, "an expired temporary counter must be deleted");
+    assert_eq!(f.voucher.attestations_left(&f.attester), 2);
+
+    // Attesting again on the new day writes a fresh counter for that day.
+    let expires_at = f.env.ledger().timestamp() + 30 * 24 * 60 * 60;
+    let next = f.voucher.create_voucher(
+        &f.funder,
+        &patient(&f.env),
+        &f.provider,
+        &CONSULT,
+        &CONSULT_PRICE,
+        &expires_at,
+    );
+    f.voucher.claim(&f.provider, &next);
+    f.voucher.attest(&f.attester, &next);
+    assert_eq!(f.voucher.attestations_left(&f.attester), 1);
+    let new_key = DataKey::Attestations(f.attester.clone(), day + 3);
+    let (live, ttl) = f.env.as_contract(&contract, || {
+        (
+            f.env.storage().temporary().has(&new_key),
+            f.env.storage().temporary().get_ttl(&new_key),
+        )
+    });
+    assert!(live);
+    assert_eq!(ttl, 2 * DAY_IN_LEDGERS);
 }
 
 // ----- event snapshots for the rest of the surface -----
@@ -6464,6 +6825,199 @@ fn settlement_pays_the_clinic_the_combined_amount() {
     assert_escrow(&f, 0);
 }
 
+// ----- idempotency of settle and refund under repeated/interleaved calls -----
+
+#[test]
+fn settling_an_already_settled_voucher_is_a_clean_noop_and_pays_once() {
+    let f = setup();
+    let id = attested(&f);
+
+    let provider_before = f.token.balance(&f.provider);
+    f.voucher.settle(&id);
+    let provider_after_first = f.token.balance(&f.provider);
+    assert!(
+        provider_after_first > provider_before,
+        "first settle must pay"
+    );
+
+    // A retried transaction (duplicate submission, or a second keeper racing
+    // the first) must not move funds again.
+    assert_eq!(
+        f.voucher.try_settle(&id),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+    assert_eq!(f.token.balance(&f.provider), provider_after_first);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+}
+
+#[test]
+fn refunding_an_already_refunded_voucher_is_a_clean_noop_and_pays_once() {
+    let f = setup();
+    let id = fund(&f);
+    advance(&f.env, 30 * 24 * 60 * 60 + 1);
+
+    let funder_before = f.token.balance(&f.funder);
+    f.voucher.refund(&id);
+    let funder_after_first = f.token.balance(&f.funder);
+    assert!(funder_after_first > funder_before, "first refund must pay");
+
+    assert_eq!(
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+    assert_eq!(f.token.balance(&f.funder), funder_after_first);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+}
+
+#[test]
+fn settling_a_refunded_voucher_is_rejected_without_a_second_payout() {
+    let f = setup();
+    let id = fund(&f);
+    advance(&f.env, 30 * 24 * 60 * 60 + 1);
+    f.voucher.refund(&id);
+
+    // A retry that lands after a refund already went through must not pay
+    // the provider too: only one of settle/refund may ever move the escrow.
+    assert_eq!(
+        f.voucher.try_settle(&id),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Refunded);
+}
+
+#[test]
+fn refunding_a_settled_voucher_is_rejected_without_a_second_payout() {
+    let f = setup();
+    let id = attested(&f);
+    f.voucher.settle(&id);
+
+    assert_eq!(
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+}
+
+#[test]
+fn interleaved_settle_and_refund_retries_never_move_funds_twice() {
+    let f = setup();
+    let id = attested(&f);
+
+    // Simulates a retried transaction racing a settlement keeper: settle,
+    // refund, settle again, refund again, in that order. Only the first
+    // settle may ever pay; every later call is a clean no-op error.
+    f.voucher.settle(&id);
+    let balance_after_settle = f.token.balance(&f.provider);
+
+    assert_eq!(
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+    assert_eq!(
+        f.voucher.try_settle(&id),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+    assert_eq!(
+        f.voucher.try_refund(&id),
+        Err(Ok(VoucherError::InvalidStatus))
+    );
+
+    assert_eq!(f.token.balance(&f.provider), balance_after_settle);
+    assert_eq!(f.voucher.get_voucher(&id).status, VoucherStatus::Settled);
+    assert_escrow(&f, 0);
+}
+
+// ----- escrow-cap warning (issue #413) -----
+
+#[test]
+fn escrow_cap_warning_is_off_by_default() {
+    let f = setup();
+    assert_eq!(f.voucher.get_escrow_cap_warn_bps(), 0);
+
+    f.voucher
+        .set_max_escrow_per_provider(&f.admin, &CONSULT_PRICE);
+    fund(&f);
+
+    // No warning event published: only the voucher_created event exists.
+    assert_eq!(
+        f.env
+            .events()
+            .all()
+            .filter_by_contract(&f.voucher.address)
+            .events()
+            .len(),
+        1
+    );
+}
+
+/// The `escrow_cap_warning` events published for `provider` across the whole
+/// test, in publication order.
+fn escrow_cap_warnings(f: &Fixture) -> std::vec::Vec<ContractEvent> {
+    f.env
+        .events()
+        .all()
+        .filter_by_contract(&f.voucher.address)
+        .events()
+        .iter()
+        .filter(|e| symbol(&topics(e)[0]) == Some("escrow_cap_warning"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn escrow_cap_warning_fires_once_per_crossing() {
+    let f = setup();
+    f.voucher
+        .set_max_escrow_per_provider(&f.admin, &(4 * CONSULT_PRICE));
+    f.voucher.set_escrow_cap_warn_bps(&f.admin, &5_000u32); // 50% of 4x => threshold = 2x
+
+    // Below the threshold: no warning. Read events right after the call:
+    // any further contract call replaces what `events().all()` sees.
+    let first = fund(&f);
+    assert_eq!(escrow_cap_warnings(&f).len(), 0);
+    assert_eq!(f.voucher.get_exposure(&f.provider).value, CONSULT_PRICE);
+
+    // Crossing to exactly the threshold (>=): fires exactly once.
+    let second = fund(&f);
+    let warnings = escrow_cap_warnings(&f);
+    assert_eq!(warnings.len(), 1, "must fire exactly once on crossing");
+    let e = &warnings[0];
+    assert_layout(
+        e,
+        "escrow_cap_warning",
+        &[ScVal::from(&f.provider)],
+        &["exposure", "cap", "bps"],
+    );
+    assert_eq!(field_i128(e, "exposure"), 2 * CONSULT_PRICE);
+    assert_eq!(field_i128(e, "cap"), 4 * CONSULT_PRICE);
+    assert_eq!(field_u32(e, "bps"), 5_000);
+    assert_eq!(f.voucher.get_exposure(&f.provider).value, 2 * CONSULT_PRICE);
+
+    // A third voucher, still above the threshold, must not fire again.
+    fund(&f);
+    assert_eq!(
+        escrow_cap_warnings(&f).len(),
+        0,
+        "staying above the threshold must stay silent"
+    );
+
+    // Settling the first two vouchers drops exposure to just the third's,
+    // below the threshold, clearing the warned flag so a later crossing can
+    // refire.
+    settle_one(&f, first);
+    settle_one(&f, second);
+    assert!(f.voucher.get_exposure(&f.provider).value < 2 * CONSULT_PRICE);
+
+    // Funding again re-crosses the threshold: it must fire a second time.
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    fund(&f);
+    assert_eq!(
+        escrow_cap_warnings(&f).len(),
+        1,
+        "a later crossing after dropping below the threshold must fire again"
+    );
+}
+
 // ----- storage migration correctness (#458) -----
 
 #[test]
@@ -6665,6 +7219,152 @@ fn expiry_warning_intervals_default_to_seven_days_and_one_day() {
             ]
         )
     );
+}
+
+#[test]
+fn escrow_cap_warning_disabled_when_cap_itself_is_unlimited() {
+    let f = setup();
+    // A warn_bps set without ever setting a cap must stay silent: there is
+    // no cap for "near the cap" to mean anything.
+    f.voucher.set_escrow_cap_warn_bps(&f.admin, &1u32);
+    fund(&f);
+    assert_eq!(
+        f.env
+            .events()
+            .all()
+            .filter_by_contract(&f.voucher.address)
+            .events()
+            .len(),
+        1,
+        "only voucher_created"
+    );
+}
+
+#[test]
+fn escrow_cap_warn_bps_is_admin_only_and_bounded() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.voucher.try_set_escrow_cap_warn_bps(&stranger, &1u32),
+        Err(Ok(VoucherError::NotAuthorized))
+    );
+    assert_eq!(
+        f.voucher.try_set_escrow_cap_warn_bps(&f.admin, &10_001u32),
+        Err(Ok(VoucherError::InvalidEscrowCapWarnBps))
+    );
+    // The maximum valid value, 100%, is accepted.
+    f.voucher.set_escrow_cap_warn_bps(&f.admin, &10_000u32);
+    assert_eq!(f.voucher.get_escrow_cap_warn_bps(), 10_000);
+}
+
+#[test]
+fn escrow_cap_warn_bps_changed_event_snapshot() {
+    let f = setup();
+    f.voucher.set_escrow_cap_warn_bps(&f.admin, &8_000u32);
+
+    let e = one_event(&f);
+    assert_layout(
+        &e,
+        "escrow_cap_warn_bps_changed",
+        &[ScVal::from(&f.admin)],
+        &["bps"],
+    );
+    assert_eq!(field_u32(&e, "bps"), 8_000);
+}
+
+// ----- on-chain status aggregates (issue #414) -----
+
+#[test]
+fn voucher_totals_by_status_starts_empty() {
+    let f = setup();
+    for status in [
+        VoucherStatus::Funded,
+        VoucherStatus::Claimed,
+        VoucherStatus::Attested,
+        VoucherStatus::Settled,
+        VoucherStatus::Disputed,
+        VoucherStatus::Refunded,
+    ] {
+        assert_eq!(
+            f.voucher.voucher_totals_by_status(&status),
+            StatusTotals::default()
+        );
+    }
+}
+
+#[test]
+fn voucher_totals_by_status_tracks_the_full_lifecycle() {
+    let f = setup();
+    let id = fund(&f);
+
+    let funded = f.voucher.voucher_totals_by_status(&VoucherStatus::Funded);
+    assert_eq!(funded.count, 1);
+    assert_eq!(funded.value, CONSULT_PRICE);
+
+    f.voucher.claim(&f.provider, &id);
+    assert_eq!(
+        f.voucher.voucher_totals_by_status(&VoucherStatus::Funded),
+        StatusTotals::default()
+    );
+    let claimed_totals = f.voucher.voucher_totals_by_status(&VoucherStatus::Claimed);
+    assert_eq!(claimed_totals.count, 1);
+    assert_eq!(claimed_totals.value, CONSULT_PRICE);
+
+    f.voucher.attest(&f.attester, &id);
+    assert_eq!(
+        f.voucher.voucher_totals_by_status(&VoucherStatus::Claimed),
+        StatusTotals::default()
+    );
+    let attested_totals = f.voucher.voucher_totals_by_status(&VoucherStatus::Attested);
+    assert_eq!(attested_totals.count, 1);
+    assert_eq!(attested_totals.value, CONSULT_PRICE);
+
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+    assert_eq!(
+        f.voucher.voucher_totals_by_status(&VoucherStatus::Attested),
+        StatusTotals::default()
+    );
+    let settled_totals = f.voucher.voucher_totals_by_status(&VoucherStatus::Settled);
+    assert_eq!(settled_totals.count, 1);
+    assert_eq!(settled_totals.value, CONSULT_PRICE);
+}
+
+#[test]
+fn voucher_totals_by_status_tracks_dispute_and_refund() {
+    let f = setup();
+    let id = claimed(&f);
+    f.voucher.dispute(&f.funder, &id, &1u32);
+
+    let disputed = f.voucher.voucher_totals_by_status(&VoucherStatus::Disputed);
+    assert_eq!(disputed.count, 1);
+    assert_eq!(disputed.value, CONSULT_PRICE);
+
+    advance(&f.env, DISPUTE_RESOLUTION_SECS + 1);
+    f.voucher.refund(&id);
+
+    assert_eq!(
+        f.voucher.voucher_totals_by_status(&VoucherStatus::Disputed),
+        StatusTotals::default()
+    );
+    let refunded = f.voucher.voucher_totals_by_status(&VoucherStatus::Refunded);
+    assert_eq!(refunded.count, 1);
+    assert_eq!(refunded.value, CONSULT_PRICE);
+}
+
+#[test]
+fn voucher_totals_by_status_sums_across_multiple_vouchers() {
+    let f = setup();
+    fund(&f);
+    let second = fund(&f);
+    f.voucher.claim(&f.provider, &second);
+
+    let funded = f.voucher.voucher_totals_by_status(&VoucherStatus::Funded);
+    assert_eq!(funded.count, 1);
+    assert_eq!(funded.value, CONSULT_PRICE);
+    let claimed_totals = f.voucher.voucher_totals_by_status(&VoucherStatus::Claimed);
+    assert_eq!(claimed_totals.count, 1);
+    assert_eq!(claimed_totals.value, CONSULT_PRICE);
 }
 
 #[test]

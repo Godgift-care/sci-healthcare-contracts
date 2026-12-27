@@ -58,6 +58,7 @@
 
 * [Local setup](developers/setup.md)
 * [Contract reference](developers/contracts.md)
+* [Contract interface reference](developers/interface-reference.md)
 * [Error code reference](developers/errors.md)
 * [Reading contract events](developers/events.md)
 * [Integrating from another app](developers/integration.md)
