@@ -29,10 +29,9 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DisputeUpheldRecorded, Initialized, OperatorDelegated, OperatorRevoked,
     ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderTagsUpdated,
-    ProviderUpdated,
-    ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved, ServiceUpserted, Upgraded,
-    VerificationEvidenceSet, VerificationExpiringSoon, VerificationExpirySet, VerifierAdded,
-    VerifierRemoved, VoucherContractSet,
+    ProviderUpdated, ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved,
+    ServiceUpserted, Upgraded, VerificationEvidenceSet, VerificationExpiringSoon,
+    VerificationExpirySet, VerifierAdded, VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
     AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
