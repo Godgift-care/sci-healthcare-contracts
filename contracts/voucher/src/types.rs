@@ -105,6 +105,9 @@ pub struct Voucher {
     pub updated_ledger: u32,
     /// Clinic's response to a dispute; zero means no response was submitted.
     pub response_code: u32,
+    /// Optional 32-byte memo the funder attached, e.g. an external payment
+    /// reference or invoice id. Carries no patient data.
+    pub memo: Option<BytesN<32>>,
     /// Clinical outcome code recorded by the attester alongside attestation;
     /// zero (`OUTCOME_UNSPECIFIED`) means `attest` was used instead of
     /// `attest_with_outcome`, or no outcome was given.
@@ -134,22 +137,34 @@ pub struct VoucherOptions {
     /// protocol-wide `Config.dispute_window`. Must lie within the dispute
     /// window bounds.
     pub dispute_window: Option<u64>,
-    /// A funder-set accounting tag, echoed back in `voucher_created` and
-    /// `voucher_settled` so downstream accounting can group vouchers by
-    /// program or purpose without an off-chain lookup. Bounded to
-    /// `MAX_PURPOSE_TAG_LEN` bytes (`PurposeTagTooLong` otherwise). Carries
-    /// no protocol meaning: the contract never reads it to make a decision.
-    pub purpose_tag: Option<String>,
+    /// Optional 32-byte memo stored on the voucher.
+    pub memo: Option<BytesN<32>>,
 }
 
-/// An expiry extension request for a voucher.
+/// A repeating voucher schedule for an ongoing treatment plan.
 #[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExtensionRequest {
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoucherSeries {
+    pub id: u64,
+    pub funder: Address,
     pub beneficiary_ref: BytesN<32>,
-    pub new_expiry: u64,
-    pub approved: bool,
-    pub created_at: u64,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    /// How long each issued voucher stays valid.
+    pub validity_secs: u64,
+    /// Minimum time between two issued vouchers.
+    pub interval_secs: u64,
+    /// Earliest ledger time the next voucher may be issued.
+    pub next_issue_at: u64,
+    /// Voucher that funded the plan and set its terms.
+    pub original_voucher_id: u64,
+    /// Most recently issued voucher in the series.
+    pub last_voucher_id: u64,
+    /// Number of vouchers issued after the original.
+    pub issued_count: u32,
+    /// Whether new vouchers may still be issued.
+    pub active: bool,
 }
 
 /// Protocol-level settings, fixed at initialization.
@@ -204,6 +219,14 @@ pub enum DataKey {
     /// Shortest and longest per-voucher dispute window a funder may choose.
     /// Unset means `DEFAULT_DISPUTE_WINDOW_BOUNDS`.
     DisputeWindowBounds,
+    /// Contributions to a voucher from each funder: `(address, amount)`.
+    Contributions(u64),
+    /// Next voucher series id, starting at 1.
+    NextSeriesId,
+    /// One voucher series schedule.
+    Series(u64),
+    /// Series id a voucher belongs to.
+    VoucherSeries(u64),
     /// Total amount held in escrow by vouchers that are not yet settled or
     /// refunded. Kept in instance storage and updated on every movement of
     /// funds, so `escrow_summary` can report it without scanning vouchers.
@@ -323,11 +346,69 @@ pub enum VoucherError {
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
     InvalidMaxAmount = 36,
-    /// An expiry extension request already exists for this voucher.
-    ExtensionRequestExists = 45,
-    /// Extension is not allowed for this voucher (e.g., already approved, or
-    /// voucher is not in a state that allows extension).
-    ExtensionNotAllowed = 46,
+    /// A scheduled maximum-amount change gave less than the required notice.
+    MaxAmountNoticeTooShort = 37,
+    /// `apply_max_amount` ran with no maximum-amount change pending.
+    NoPendingMaxAmount = 38,
+    /// A pending maximum-amount change has not yet reached its effective time.
+    MaxAmountChangeNotReady = 39,
+    /// The clinic already responded to this dispute; a dispute is answered once.
+    DisputeAlreadyResponded = 40,
+    /// A dispute response code was zero; zero means "no response".
+    InvalidResponseCode = 41,
+    /// A voucher was funded by the clinic that would be paid for it.
+    SelfFunded = 42,
+    /// The service requires a presence commitment that was not supplied.
+    PresenceCommitmentRequired = 43,
+    /// The funded amount is above the configured maximum voucher amount.
+    AmountExceedsMax = 44,
+    /// The listed service price changed between funding and settlement.
+    PriceChanged = 45,
+    /// A token transfer moved a different amount than the contract expected.
+    TokenAmountMismatch = 46,
+    /// A configured presence-commitment threshold was negative.
+    InvalidPresenceThreshold = 47,
+    /// An outcome code given to `attest_with_outcome` is not one of the
+    /// allowed values.
+    InvalidOutcomeCode = 48,
+    /// `add_co_funder` on a voucher that already has one: only a single
+    /// co-funder is supported per voucher.
+    CoFunderAlreadySet = 49,
+    /// A co-funder contribution was zero or negative.
+    InvalidCoFunderAmount = 50,
+    /// The co-funder is the same address as the funder, or the provider.
+    InvalidCoFunder = 51,
+    /// The receipt book refused to mint the care receipt. The payout is
+    /// rolled back with it, so the call can be retried.
+    ReceiptMintFailed = 52,
+    /// The dispute bond is above `MAX_DISPUTE_BOND_BPS`.
+    InvalidDisputeBond = 53,
+    /// An expiry warning interval was zero.
+    InvalidExpiryWarningInterval = 54,
+    /// The contribution amount is not positive.
+    InvalidContribution = 55,
+    /// The series interval must be positive.
+    InvalidSeriesInterval = 56,
+    /// The next series voucher is not due yet.
+    SeriesNotDue = 57,
+    /// The series is inactive.
+    SeriesInactive = 58,
+    /// No series has that id.
+    SeriesNotFound = 59,
+    /// A memo is only valid on a funded voucher.
+    MemoNotAllowed = 60,
+}
+
+/// Clinical outcome recorded alongside an attestation, bounded to a known
+/// set so the indexer and any downstream reporting can trust the value.
+pub const OUTCOME_UNSPECIFIED: u32 = 0;
+pub const OUTCOME_TREATED: u32 = 1;
+pub const OUTCOME_REFERRED: u32 = 2;
+pub const OUTCOME_NO_SHOW: u32 = 3;
+
+/// Whether `code` is one of the allowed outcome codes.
+pub fn is_valid_outcome_code(code: u32) -> bool {
+    matches!(code, OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW)
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

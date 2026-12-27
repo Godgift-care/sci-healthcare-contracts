@@ -217,9 +217,9 @@ pub enum DataKey {
     /// Running total of the amounts of a provider's receipts: the money side
     /// of the clinic's on-chain track record, read by `provider_stats`.
     ProviderTotal(Address),
-    /// Global number of receipts minted.
+    /// Running count of all receipts minted.
     TotalCount,
-    /// Global total amount paid for settled care.
+    /// Running total of the amounts of all receipts minted.
     TotalAmount,
     /// Hash-chain proof for one receipt, keyed by voucher id.
     ReceiptProof(u64),
@@ -251,8 +251,9 @@ pub enum ReceiptError {
     /// up would tell a clinic's accounts something the voucher never paid, so
     /// the mint is refused instead of storing it.
     AmountSplitMismatch = 10,
-    /// A `bump` or `issue_receipts_batch` call exceeded its maximum batch size.
-    /// Split the items and retry.
+    /// A `bump` batch named more ids than `MAX_RECEIPTS_PER_BUMP`.
+    /// One call is capped so it cannot exceed the host's resource limits;
+    /// split the ids and retry.
     BatchTooLarge = 11,
     /// The receipt exists but was minted before hash-chain proofs, so it
     /// has no proof and none is fabricated for it.
