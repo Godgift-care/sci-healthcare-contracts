@@ -312,6 +312,15 @@ pub enum RegistryError {
     /// landed: `InvalidOperator` took 21 on the other branch and codes are
     /// never renumbered once a client has seen them.
     InvalidRegion = 23,
+    /// `propose_owner` was called with the current owner's own address.
+    ///
+    /// Numbered 25 rather than the 21 it carried on the ownership branch:
+    /// `InvalidOperator` and `MetadataUriTooLong` took 21 and 22 on the other
+    /// two branches, and codes are never renumbered once a client has seen
+    /// them.
+    InvalidNewOwner = 25,
+    /// `accept_owner` found no live nomination for the caller.
+    NoPendingOwner = 26,
     /// The address is still inside its `RegistrationCooldown` window.
     RateLimitExceeded = 24,
     UnknownCategory = 90,
