@@ -5,7 +5,6 @@
 
 pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
-pub use sci_common::RetryHint;
 pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN};
 
@@ -13,23 +12,6 @@ use soroban_sdk::{contractevent, Address, BytesN};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Initialized {
     pub admin: Address,
-}
-
-/// Emitted when the upgrade authority nominates a successor. The nominee
-/// must call `accept_upgrade_authority` to complete the handover.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UpgradeAuthorityProposed {
-    #[topic]
-    pub upgrade_authority: Address,
-    pub pending_upgrade_authority: Address,
-}
-
-/// Emitted when the nominee accepts and becomes the upgrade authority.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UpgradeAuthorityChanged {
-    pub new_upgrade_authority: Address,
 }
 
 #[contractevent]
@@ -48,45 +30,6 @@ pub struct VoucherCreated {
     pub amount: i128,
     pub created_at: u64,
     pub expires_at: u64,
-    pub programme_tag: Bytes,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherContributed {
-    #[topic]
-    pub funder: Address,
-    pub voucher_id: u64,
-    pub amount: i128,
-    pub total: i128,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherSeriesCreated {
-    #[topic]
-    pub funder: Address,
-    pub series_id: u64,
-    pub original_voucher_id: u64,
-    pub interval_secs: u64,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherSeriesIssued {
-    #[topic]
-    pub funder: Address,
-    pub series_id: u64,
-    pub voucher_id: u64,
-    pub issued_count: u32,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherMemoSet {
-    #[topic]
-    pub funder: Address,
-    pub voucher_id: u64,
 }
 
 #[contractevent]
@@ -111,19 +54,6 @@ pub struct VoucherDeclined {
     pub reason_code: u32,
     pub service_code: u32,
     pub amount: i128,
-}
-
-/// Fired when a voucher is claimed while its provider is deactivated but
-/// still inside the deactivation grace period. The claim succeeds, and this
-/// warning tells indexers and funders that the provider is not currently
-/// active.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherRedeemedInGrace {
-    #[topic]
-    pub provider: Address,
-    pub voucher_id: u64,
-    pub grace_until: u64,
 }
 
 /// A provider gave up a claim on a voucher whose patient never attended,
@@ -177,25 +107,6 @@ pub struct DisputeBondChanged {
     pub bps: u32,
 }
 
-/// The admin changed the band `set_fee_bps` must keep `fee_bps` inside.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FeeBoundsChanged {
-    #[topic]
-    pub admin: Address,
-    pub min_fee_bps: u32,
-    pub max_fee_bps: u32,
-}
-
-/// The admin changed the protocol fee, in basis points.
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FeeBpsChanged {
-    #[topic]
-    pub admin: Address,
-    pub fee_bps: u32,
-}
-
 /// A funder posted a bond with their dispute.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -244,22 +155,6 @@ pub struct VoucherSettled {
     /// Appended: the part of `fee` routed to the attester. The fee account
     /// received `fee - attester_share`, so `net + fee == amount`.
     pub attester_share: i128,
-    /// Appended: the same accounting tag the voucher was funded with
-    /// (`VoucherOptions.purpose_tag`), or `None` when not set. Echoed here
-    /// too so a settlement can be grouped without looking the voucher up.
-    pub purpose_tag: Option<String>,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherRedeemed {
-    #[topic]
-    pub provider: Address,
-    pub voucher_id: u64,
-    pub amount: i128,
-    pub net: i128,
-    pub fee: i128,
-    pub remaining: i128,
 }
 
 #[contractevent]
@@ -339,10 +234,39 @@ pub struct VoucherReassigned {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeResolved {
+    #[topic]
+    pub admin: Address,
+    pub voucher_id: u64,
+    /// `true` only when the funder received the whole voucher back.
+    pub refunded_funder: bool,
+    /// Appended: the gross amount awarded to the clinic, before the fee.
+    /// Zero on a full refund, the whole voucher on a full payout, and
+    /// anything between for `resolve_split`.
+    pub to_provider: i128,
+    /// Appended: the protocol fee deducted from `to_provider`.
+    pub fee: i128,
+    /// Appended: the remainder returned to the funder.
+    pub to_funder: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttestationCapChanged {
     #[topic]
     pub admin: Address,
     pub cap: u32,
+}
+
+/// The admin changed the range a funder's per-voucher dispute window must
+/// fall in.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeWindowBoundsChanged {
+    #[topic]
+    pub admin: Address,
+    pub min: u64,
+    pub max: u64,
 }
 
 /// The admin changed the most value one clinic may hold in escrow. `max` is
@@ -365,15 +289,55 @@ pub struct PresenceThresholdChanged {
     pub threshold: i128,
 }
 
-/// Fired when a funder extends a voucher's expiry.
+/// The admin changed the escrow-cap warning threshold, in basis points of
+/// `EscrowCap`. `bps` is 0 when the warning is disabled.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VoucherExtended {
+pub struct EscrowCapWarnBpsChanged {
+    #[topic]
+    pub admin: Address,
+    pub bps: u32,
+}
+
+/// A clinic's open escrow crossed `EscrowCapWarnBps` of its escrow cap.
+/// Fires once per crossing: it stays silent on every further funding call
+/// while the clinic remains above the threshold, and can fire again only
+/// after the clinic's exposure drops back below it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowCapWarning {
+    #[topic]
+    pub provider: Address,
+    pub exposure: i128,
+    pub cap: i128,
+    pub bps: u32,
+}
+
+/// Fired by `check_voucher_expiry` once per configured interval before a
+/// live voucher expires, so the indexer can trigger a reminder.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherExpiringSoon {
     #[topic]
     pub funder: Address,
     pub voucher_id: u64,
-    pub old_expires_at: u64,
-    pub new_expires_at: u64,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    pub expires_at: u64,
+    /// The configured interval (seconds before expiry) this warning is for.
+    pub interval_secs: u64,
+    pub now: u64,
+}
+
+/// The admin activated a scheduled change to the maximum voucher amount.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MaxAmountChanged {
+    #[topic]
+    pub admin: Address,
+    pub previous_max_amount: i128,
+    pub new_max_amount: i128,
 }
 
 /// A funded voucher moved to another beneficiary reference.
@@ -394,4 +358,15 @@ pub struct TransferGateChanged {
     #[topic]
     pub admin: Address,
     pub enabled: bool,
+}
+
+/// Fired when a funder extends a voucher's expiry.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherExtended {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub old_expires_at: u64,
+    pub new_expires_at: u64,
 }
