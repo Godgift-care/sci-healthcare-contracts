@@ -1,5 +1,5 @@
- //!
- //! A shared pausable helper used by registry, voucher, sponsor and faucet.
+//!
+//! A shared pausable helper used by registry, voucher, sponsor and faucet.
 //!
 //! Each contract provides its own `DataKey`, error type and events, but the
 //! storage mechanics and admin checks are consistent.

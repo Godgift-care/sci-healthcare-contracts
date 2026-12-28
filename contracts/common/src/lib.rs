@@ -1,6 +1,6 @@
 #![no_std]
 
- //! # SCI Healthcare — shared contract helpers
+//! # SCI Healthcare — shared contract helpers
 //!
 //! Storage policy and admin handover used by `registry`, `voucher` and
 //! `receipt`. These are the parts that were copied into every contract and
@@ -38,9 +38,7 @@ pub use contract_info::{
     CONTRACT_VERSION, FEATURE_UPGRADE,
 };
 pub use paging::page_bounds;
-pub use pause::{
-    read_pause, write_pause, Paused, PausedChanged,
-};
+pub use pause::{read_pause, write_pause, Paused, PausedChanged};
 pub use ttl::{
     extend_instance, extend_persistent, ATTESTATIONS_TTL, DAY_IN_LEDGERS, INSTANCE_TTL_EXTEND,
     INSTANCE_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND, PERSISTENT_TTL_THRESHOLD,
