@@ -201,6 +201,13 @@ pub enum DataKey {
     AttesterStats(Address),
     /// Cooldown until which an address may re-register, to resist spam.
     RegistrationCooldown(Address),
+    /// Ledger time at which a provider was deactivated, so its outstanding
+    /// vouchers stay claimable for `DEACTIVATION_GRACE_SECS` afterwards.
+    /// Absent while the provider is active.
+    DeactivatedAt(Address),
+    /// ISO 3166-2 subdivision code a provider declared, stored outside the
+    /// `Provider` record so adding one does not rewrite the stored type.
+    ProviderRegion(Address),
 }
 
 /// An attester's track record, counted from voucher outcomes.
@@ -296,6 +303,17 @@ pub enum RegistryError {
     ValueTooLong = 20,
     /// The delegated operator address must differ from the provider.
     InvalidOperator = 21,
+    /// A service's `metadata_uri` exceeds `MAX_METADATA_URI_LEN`.
+    MetadataUriTooLong = 22,
+    /// A region is not a valid ISO 3166-2 subdivision code, or exceeds
+    /// `MAX_REGION_LEN`.
+    ///
+    /// Numbered 23 rather than the 21 it carried before the operator feature
+    /// landed: `InvalidOperator` took 21 on the other branch and codes are
+    /// never renumbered once a client has seen them.
+    InvalidRegion = 23,
+    /// The address is still inside its `RegistrationCooldown` window.
+    RateLimitExceeded = 24,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,

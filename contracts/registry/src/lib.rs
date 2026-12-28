@@ -1,6 +1,19 @@
-//! Registry contract for healthcare providers and service catalogues.
-
 #![no_std]
+// A panic aborts the whole invocation with an opaque host error. Contract
+// code must return a typed error instead, so both are denied outside tests.
+// Tests keep them for brevity: they are fail-fast assertions, not contract
+// behaviour.
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+//! # SCI Healthcare — Provider Registry
+//!
+//! Answers one question for the rest of the protocol: *who is allowed to do
+//! what*. It holds verified care providers, the coarse service categories
+//! each one is approved to bill for, and the set of attesters permitted to
+//! confirm that care was delivered.
+//!
+//! No patient-identifying data is stored here, or anywhere else in this
+//! protocol. Services are coarse categories, never diagnoses.
 
 mod events;
 mod storage;
@@ -9,66 +22,71 @@ mod types;
 #[cfg(test)]
 mod test;
 
-use soroban_sdk::{
-    contract, contractimpl, contracttype, token, Address, BytesN, Env, String, Symbol, Vec,
-};
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RegistryError {
-    NotInitialized = 1,
-    ProviderExists = 2,
-    ProviderNotFound = 3,
-    ProviderNotActive = 4,
-    InvalidCountry = 5,
-    EmptyName = 6,
-    ValueTooLong = 7,
-    InvalidDepositAmount = 8,
-    InvalidPrice = 9,
-    PriceIncreaseNeedsNotice = 10,
-    PriceNoticeTooShort = 11,
-    LargePriceJumpNeedsConfirmation = 12,
-    ServiceNotFound = 13,
-    InvalidTransition = 14,
-    MissingReasonCode = 15,
-    InvalidExpiryWarningWindow = 16,
-    NotAuthorized = 17,
-    RateLimitExceeded = 18,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProviderStatus {
-    Pending = 1,
-    Active = 2,
-    Suspended = 3,
-    Retired = 4,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProviderCategory {
-    Clinic = 1,
-    Pharmacy = 2,
-    Laboratory = 3,
-    Maternity = 4,
-    Other = 5,
-}
+use sci_common as common;
+use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, String, Vec};
 
 pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
-    CapacityChanged, DisputeUpheldRecorded, Initialized, OperatorDelegated, OperatorRevoked,
-    ProviderCategoryChanged, ProviderRegistered, ProviderStatusChanged, ProviderTagsUpdated,
-    ProviderUpdated, ServiceAvailabilityChanged, ServicePriceScheduled, ServiceRemoved,
-    ServiceUpserted, Upgraded, VerificationEvidenceSet, VerificationExpiringSoon,
+    CapacityChanged, DeactivationGraceStarted, DisputeUpheldRecorded, Initialized,
+    OperatorDelegated, OperatorRevoked, OwnerChanged, OwnerProposed, ProviderCategoryChanged,
+    ProviderRegionSet, ProviderRegistered, ProviderStatusChanged, ProviderUpdated, RatingRecorded,
+    RegionChanged, ServiceAvailabilityChanged, ServiceCapacityChanged, ServicePriceScheduled,
+    ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet, VerificationExpiringSoon,
     VerificationExpirySet, VerifierAdded, VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
-    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderStatus,
-    RegistrationDepositConfig, RegistryError, ServiceItem,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderRating,
+    ProviderStatus, RegistrationDepositConfig, RegistryError, ServiceItem,
 };
 
-pub const MAX_NAME_LEN: u32 = 100;
+use storage::{
+    extend_instance, has_admin, has_provider, list_providers_by_country, read_admin, read_attester,
+    read_capacity, read_expiry_warning_window, read_pending_admin, read_provider, read_service,
+    read_verifier, remove_service as storage_remove_service, write_admin, write_attester,
+    write_capacity, write_expiry_warning_window, write_provider, write_service, write_verifier,
+};
+
+/// Least notice a clinic must give before a scheduled price takes effect.
+/// 24 hours, so a funder who has just seen a price can still pay it.
+pub const MIN_PRICE_NOTICE_SECS: u64 = 24 * 60 * 60;
+
+/// Maximum length of a clinic/provider name in characters.
+pub const MAX_NAME_LEN: u32 = 64;
+
+/// Maximum length of a service label in characters.
+pub const MAX_LABEL_LEN: u32 = 48;
+
+/// Longest `metadata_uri` a service may carry, in bytes.
+pub const MAX_METADATA_URI_LEN: u32 = 256;
+
+/// Maximum number of specialisation tags a single provider may set.
+pub const MAX_TAGS_PER_PROVIDER: u32 = 5;
+
+/// Maximum byte length of a single specialisation tag.
+pub const MAX_TAG_LEN: u32 = 32;
+
+/// Longest ISO 3166-2 subdivision code a region may carry.
+pub const MAX_REGION_LEN: u32 = 12;
+
+/// Most providers one `list_providers` call may return.
+pub use storage::MAX_PROVIDERS_PAGE;
+
+/// Maximum number of providers indexed per specialisation tag.
+pub use storage::MAX_PROVIDERS_PER_TAG;
+
+/// A scheduled price at least this many times the current one is treated as
+/// a probable typo and rejected unless the caller passes
+/// `confirm_large_change = true`.
+///
+/// The comparison is against the price funders see today, not against a price
+/// that is already scheduled. Lowering a price, or scheduling the current
+/// price to call a change off, never needs the flag.
+pub const MAX_PRICE_JUMP: u32 = 5;
+
+/// Default window before `verification_expires_at` in which
+/// `check_verification_expiry` warns, until the admin sets another with
+/// `set_expiry_warning_window`. Seven days.
+pub const DEFAULT_EXPIRY_WARNING_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// How long a deactivated provider's existing vouchers may still be claimed
 /// and settled. Seven days.
@@ -79,23 +97,58 @@ pub struct Registry;
 
 #[contractimpl]
 impl Registry {
+    /// Sets the administrator. Callable exactly once.
     pub fn initialize(env: Env, admin: Address) -> Result<(), RegistryError> {
-        if env.storage().instance().has(&Symbol::new(&env, "admin")) {
-            return Err(RegistryError::ProviderExists);
+        if has_admin(&env) {
+            return Err(RegistryError::AlreadyInitialized);
         }
-        env.storage()
-            .instance()
-            .set(&Symbol::new(&env, "admin"), &admin);
-        Ok()
+        write_admin(&env, &admin);
+        extend_instance(&env);
+        Initialized { admin }.publish(&env);
+        Ok(())
     }
 
-    pub fn get_admin(env: Env) -> Result<Address, RegistryError> {
-        env.storage()
-            .instance()
-            .get(&Symbol::new(&env, "admin"))
-            .ok_or(RegistryError::NotInitialized)
+    /// Sets the token, amount and rejection destination for future registrations.
+    ///
+    /// Existing deposits retain the terms recorded when their provider
+    /// registered. An amount of zero disables deposits without changing the
+    /// behavior of `register_provider`.
+    pub fn set_registration_deposit(
+        env: Env,
+        admin: Address,
+        token: Address,
+        amount: i128,
+        fee_account: Address,
+    ) -> Result<(), RegistryError> {
+        Self::require_admin(&env, &admin)?;
+        if amount < 0 {
+            return Err(RegistryError::InvalidDepositAmount);
+        }
+
+        env.storage().instance().set(
+            &DataKey::RegistrationDepositConfig,
+            &RegistrationDepositConfig {
+                token,
+                amount,
+                fee_account,
+            },
+        );
+        extend_instance(&env);
+        Ok(())
     }
 
+    /// Reads the deposit terms for future registrations, if configured.
+    pub fn registration_deposit(env: Env) -> Option<RegistrationDepositConfig> {
+        extend_instance(&env);
+        env.storage()
+            .instance()
+            .get(&DataKey::RegistrationDepositConfig)
+    }
+
+    /// Self-registers a provider in `Pending` state.
+    ///
+    /// Registration is permissionless; activation is not. A provider cannot
+    /// receive vouchers until an admin moves it to `Active`.
     pub fn register_provider(
         env: Env,
         owner: Address,
@@ -105,22 +158,55 @@ impl Registry {
     ) -> Result<(), RegistryError> {
         let _guard = common::enter(&env)?;
         owner.require_auth();
+
         if name.is_empty() {
             return Err(RegistryError::EmptyName);
         }
         if name.len() > MAX_NAME_LEN {
             return Err(RegistryError::ValueTooLong);
         }
-        if country.len() != 2 {
+        // ISO 3166-1 alpha-2 is exactly two ASCII uppercase letters — never
+        // two arbitrary characters. A lowercase "ng", a digit, two spaces or
+        // a multi-byte character that happens to occupy two bytes would
+        // split one country into two entries in the app and the indexer, so
+        // it never enters the registry. The full ISO list is an off-chain
+        // concern; the shape is not.
+        let country_bytes = country.to_bytes();
+        if country_bytes.len() != 2 || !country_bytes.iter().all(|byte| byte.is_ascii_uppercase()) {
             return Err(RegistryError::InvalidCountry);
         }
-
-        let key = (Symbol::new(&env, "provider"), owner.clone());
-        if env.storage().persistent().has(&key) {
+        if has_provider(&env, &owner) {
             return Err(RegistryError::ProviderExists);
         }
 
-        let record = ProviderRecord {
+        let registered_at = env.ledger().timestamp();
+
+        // Self-registration is permissionless, so an address that has just
+        // been rejected is held off for a cooldown rather than being allowed
+        // to re-register in the next ledger and spam the verifier queue.
+        let cooldown_key = DataKey::RegistrationCooldown(owner.clone());
+        if let Some(until) = env
+            .storage()
+            .temporary()
+            .get::<_, u64>(&cooldown_key)
+            .filter(|until| registered_at < *until)
+        {
+            let _ = until;
+            return Err(RegistryError::RateLimitExceeded);
+        }
+
+        let deposit_config: Option<RegistrationDepositConfig> = env
+            .storage()
+            .instance()
+            .get(&DataKey::RegistrationDepositConfig);
+        if let Some(config) = deposit_config.as_ref().filter(|config| config.amount > 0) {
+            Self::receive_registration_deposit(&env, config, &owner)?;
+            let key = DataKey::RegistrationDeposit(owner.clone());
+            env.storage().persistent().set(&key, config);
+            common::extend_persistent(&env, &key);
+        }
+
+        let provider = Provider {
             owner: owner.clone(),
             name: name.clone(),
             country: country.clone(),
@@ -129,6 +215,7 @@ impl Registry {
             reason_code: 0,
             category,
             verification_evidence: None,
+            region: None,
             verification_expires_at: 0,
             verification_warned_for: 0,
             cooldown_until: 0,
@@ -152,21 +239,11 @@ impl Registry {
             provider: owner,
             name,
             country,
+            registered_at,
             category,
-            status: ProviderStatus::Pending,
-            reason_code: 0,
-            last_updated_timestamp: env.ledger().timestamp(),
-        };
-        env.storage().persistent().set(&key, &record);
-        Ok()
-    }
-
-    pub fn get_provider(env: Env, owner: Address) -> Result<ProviderRecord, RegistryError> {
-        let key = (Symbol::new(&env, "provider"), owner);
-        env.storage()
-            .persistent()
-            .get(&key)
-            .ok_or(RegistryError::ProviderNotFound)
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Provider self-service profile updates (#491) with rate-limiting.
@@ -457,9 +534,9 @@ impl Registry {
 
     /// Sets when a provider's verification expires. Admin or verifier.
     ///
-    /// Sets `verified_until` to `until`. If `until` is zero, the expiry is
+    /// Sets `verification_expires_at` to `until`. If `until` is zero, the expiry is
     /// cleared and the provider stays active indefinitely (subject to
-    /// `is_active_provider` checking `verified_until == 0`).
+    /// `is_active_provider` checking `verification_expires_at == 0`).
     pub fn set_provider_verification_until(
         env: Env,
         caller: Address,
@@ -469,7 +546,7 @@ impl Registry {
         Self::require_admin_or_verifier(&env, &caller)?;
 
         let mut provider = read_provider(&env, &provider_addr)?;
-        provider.verified_until = until;
+        provider.verification_expires_at = until;
         write_provider(&env, &provider_addr, &provider);
         extend_instance(&env);
         Ok(())
@@ -477,9 +554,9 @@ impl Registry {
 
     /// Extends or sets a provider's verification expiry. Admin or verifier.
     ///
-    /// Sets `verified_until` to `until`. If `until` is zero, the expiry is
+    /// Sets `verification_expires_at` to `until`. If `until` is zero, the expiry is
     /// cleared and the provider stays active indefinitely (subject to
-    /// `is_active_provider` checking `verified_until == 0`).
+    /// `is_active_provider` checking `verification_expires_at == 0`).
     pub fn renew_verification(
         env: Env,
         caller: Address,
@@ -489,7 +566,7 @@ impl Registry {
         Self::require_admin_or_verifier(&env, &caller)?;
 
         let mut provider = read_provider(&env, &provider_addr)?;
-        provider.verified_until = until;
+        provider.verification_expires_at = until;
         write_provider(&env, &provider_addr, &provider);
         extend_instance(&env);
         Ok(())
@@ -615,6 +692,7 @@ impl Registry {
         code: u32,
         label: String,
         price: i128,
+        metadata_uri: Option<String>,
     ) -> Result<(), RegistryError> {
         provider_addr.require_auth();
 
@@ -626,6 +704,11 @@ impl Registry {
         }
         if label.len() > MAX_LABEL_LEN {
             return Err(RegistryError::ValueTooLong);
+        }
+        if let Some(ref uri) = metadata_uri {
+            if uri.len() > MAX_METADATA_URI_LEN {
+                return Err(RegistryError::MetadataUriTooLong);
+            }
         }
 
         let provider = read_provider(&env, &provider_addr)?;
@@ -644,6 +727,7 @@ impl Registry {
                     label: label.clone(),
                     price,
                     active: true,
+                    metadata_uri: metadata_uri.clone(),
                     ..existing
                 }
             }
@@ -658,6 +742,7 @@ impl Registry {
                     available: true,
                     pending_price: 0,
                     effective_at: 0,
+                    metadata_uri: metadata_uri.clone(),
                 }
             }
         };
@@ -669,6 +754,7 @@ impl Registry {
             code,
             label,
             price,
+            metadata_uri,
         }
         .publish(&env);
         Ok(())
@@ -1120,13 +1206,14 @@ impl Registry {
     }
 
     /// The check `voucher` relies on before escrowing any funds.
-    /// Returns false once the current ledger timestamp is past `verified_until`,
-    /// unless `verified_until` is zero (no expiry tracked, provider stays active).
+    /// Returns false once the current ledger timestamp is past `verification_expires_at`,
+    /// unless `verification_expires_at` is zero (no expiry tracked, provider stays active).
     pub fn is_active_provider(env: Env, provider_addr: Address) -> bool {
         match read_provider(&env, &provider_addr) {
             Ok(p) => {
                 p.status == ProviderStatus::Active
-                    && (p.verified_until == 0 || env.ledger().timestamp() <= p.verified_until)
+                    && (p.verification_expires_at == 0
+                        || env.ledger().timestamp() <= p.verification_expires_at)
             }
             Err(_) => false,
         }
@@ -1358,24 +1445,67 @@ impl Registry {
         let Some(deposit) = env
             .storage()
             .persistent()
-            .get(&key)
-            .ok_or(RegistryError::ProviderNotFound)?;
+            .get::<_, RegistrationDepositConfig>(&key)
+        else {
+            return Ok(());
+        };
+        common::extend_persistent(env, &key);
 
-        let now = env.ledger().timestamp();
-        let rate_key = (Symbol::new(&env, "rate_limit"), owner.clone());
-        if let Some(last_time) = env.storage().temporary().get::<_, u64>(&rate_key) {
-            if now < last_time + 60 {
-                return Err(RegistryError::RateLimitExceeded);
-            }
+        let destination = if rejected_for_cause {
+            &deposit.fee_account
+        } else {
+            owner
+        };
+        let client = token::Client::new(env, &deposit.token);
+        let registry = env.current_contract_address();
+        let registry_before = Self::token_balance(&client, &registry)?;
+        let recipient_before = Self::token_balance(&client, destination)?;
+        match client.try_transfer(&registry, destination, &deposit.amount) {
+            Ok(Ok(())) => {}
+            _ => return Err(RegistryError::TokenTransferFailed),
         }
+        let registry_after = Self::token_balance(&client, &registry)?;
+        let recipient_after = Self::token_balance(&client, destination)?;
+        Self::require_exact_movement(registry_before, registry_after, -deposit.amount)?;
+        Self::require_exact_movement(recipient_before, recipient_after, deposit.amount)?;
+        env.storage().persistent().remove(&key);
+        Ok(())
+    }
 
-        record.name = name;
-        record.country = country;
-        record.last_updated_timestamp = now;
+    fn require_exact_movement(
+        before: i128,
+        after: i128,
+        expected: i128,
+    ) -> Result<(), RegistryError> {
+        match after.checked_sub(before) {
+            Some(moved) if moved == expected => Ok(()),
+            _ => Err(RegistryError::TokenAmountMismatch),
+        }
+    }
 
-        env.storage().persistent().set(&key, &record);
-        env.storage().temporary().set(&rate_key, &now);
-        Ok()
+    fn require_voucher_contract(env: &Env, voucher: &Address) -> Result<(), RegistryError> {
+        if storage::read_voucher_contract(env).as_ref() != Some(voucher) {
+            return Err(RegistryError::NotAuthorized);
+        }
+        voucher.require_auth();
+        Ok(())
+    }
+
+    fn require_admin(env: &Env, admin: &Address) -> Result<(), RegistryError> {
+        let stored = read_admin(env)?;
+        common::require_admin(&stored, admin)?;
+        Ok(())
+    }
+
+    fn require_admin_or_verifier(env: &Env, caller: &Address) -> Result<(), RegistryError> {
+        let admin = read_admin(env)?;
+        let is_admin = &admin == caller;
+        let is_verifier = read_verifier(env, caller);
+        if !is_admin && !is_verifier {
+            return Err(RegistryError::NotAuthorized);
+        }
+        caller.require_auth();
+        Ok(())
     }
 }
 

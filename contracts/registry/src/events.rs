@@ -8,7 +8,7 @@ pub use sci_common::AdminProposed;
 pub use sci_common_upgrade::Upgraded;
 use soroban_sdk::{contractevent, Address, BytesN, String};
 
-use crate::types::{ProviderCategory, ProviderOutcome, ProviderStatus, ProviderVerificationTier};
+use crate::types::{ProviderCategory, ProviderStatus};
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
