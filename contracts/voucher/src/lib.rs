@@ -61,8 +61,8 @@ pub use events::{
     DisputeWindowBoundsChanged, EscrowCapChanged, EscrowCapWarnBpsChanged, EscrowCapWarning,
     Initialized, MaxAmountChanged, PresenceThresholdChanged, TransferGateChanged,
     VoucherAmountReduced, VoucherAttested, VoucherClaimed, VoucherCoFunded, VoucherCreated,
-    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherReassigned, VoucherRedirected,
-    VoucherExtended, VoucherRefunded, VoucherSettled, VoucherTransferred,
+    VoucherDeclined, VoucherDisputed, VoucherExpiringSoon, VoucherExtended, VoucherReassigned,
+    VoucherRedirected, VoucherRefunded, VoucherSettled, VoucherTransferred,
 };
 pub use interfaces::{ReceiptClient, RegistryClient};
 pub use types::{
@@ -77,11 +77,10 @@ use storage::{
     read_attestations, read_config, read_dispute_bond, read_dispute_bond_bps,
     read_dispute_window_bounds, read_escrow_cap, read_escrow_cap_warn_bps, read_expiry_warned,
     read_expiry_warning_intervals, read_exposure, read_exposure_warned, read_fee_bounds,
-    read_open_escrow,
-    read_options, read_pending_max_amount, read_presence_threshold, read_status_totals,
-    read_transfer_enabled, read_voucher, read_voucher_without_extend, remove_dispute_bond,
-    write_attestation_cap, write_attestations, write_config, write_dispute_bond,
-    write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap,
+    read_open_escrow, read_options, read_pending_max_amount, read_presence_threshold,
+    read_status_totals, read_transfer_enabled, read_voucher, read_voucher_without_extend,
+    remove_dispute_bond, write_attestation_cap, write_attestations, write_config,
+    write_dispute_bond, write_dispute_bond_bps, write_dispute_window_bounds, write_escrow_cap,
     write_escrow_cap_warn_bps, write_expiry_warned, write_expiry_warning_intervals, write_exposure,
     write_exposure_warned, write_options, write_pending_max_amount, write_presence_threshold,
     write_transfer_enabled, write_voucher,

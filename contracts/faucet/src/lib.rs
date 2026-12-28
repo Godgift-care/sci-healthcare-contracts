@@ -39,6 +39,12 @@ const LIFETIME_TTL_EXTEND: u32 = 90 * DAY_IN_LEDGERS;
 /// Seconds in a UTC day: buckets the shared daily-cap counter.
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
+/// Longest per-address cooldown an admin may configure: 30 days.
+///
+/// Bounds the runtime setting so a typo can never lock every address out of
+/// the testnet faucet for longer than a demo period.
+pub const MAX_COOLDOWN_SECS: u64 = 30 * SECONDS_PER_DAY;
+
 /// Feature bit: a shared daily minting cap.
 pub const FEATURE_DAILY_CAP: u64 = 1 << 0;
 /// Feature bit: per-address lifetime caps.
@@ -111,6 +117,9 @@ impl From<sci_common::CommonError> for FaucetError {
     fn from(error: sci_common::CommonError) -> Self {
         match error {
             sci_common::CommonError::NotAuthorized => FaucetError::NotAuthorized,
+            // The faucet has no two-step admin handover, so `require_admin`
+            // never returns this; map it to the same refusal if a shared helper
+            // ever surfaces it.
             sci_common::CommonError::NoPendingAdmin => FaucetError::NotAuthorized,
             sci_common::CommonError::Reentrant => FaucetError::Reentrant,
         }
@@ -125,20 +134,6 @@ mod error_conversion_tests {
     fn reentrant_maps() {
         let err: FaucetError = sci_common::CommonError::Reentrant.into();
         assert_eq!(err, FaucetError::Reentrant);
-    }
-}
-
-/// Maps the shared helpers' failures onto this contract's error numbers, so
-/// callers keep seeing the same codes they did before the helpers were shared.
-impl From<common::CommonError> for FaucetError {
-    fn from(error: common::CommonError) -> Self {
-        match error {
-            common::CommonError::NotAuthorized => FaucetError::NotAuthorized,
-            // The faucet has no two-step admin handover, so `require_admin`
-            // never returns this; map it to the same refusal if a shared helper
-            // ever surfaces it.
-            common::CommonError::NoPendingAdmin => FaucetError::NotAuthorized,
-        }
     }
 }
 
