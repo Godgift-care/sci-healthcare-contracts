@@ -475,6 +475,8 @@ pub enum SponsorError {
     NoExpiryConfigured = 41,
     /// `reclaim_budget` was called before the campaign's `ends_at`.
     CampaignNotExpired = 42,
+    /// The sponsor has exceeded the per-country cap set in rules.
+    CountryCapExceeded = 43,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so

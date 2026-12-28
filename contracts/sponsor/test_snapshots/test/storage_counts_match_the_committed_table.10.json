@@ -297,6 +297,14 @@
                   "map": [
                     {
                       "key": {
+                        "symbol": "cap_per_country"
+                      },
+                      "val": {
+                        "i128": "0"
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "cap_per_provider"
                       },
                       "val": {
@@ -349,6 +357,14 @@
                       },
                       "val": {
                         "u32": 10000
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "max_match_share_bps"
+                      },
+                      "val": {
+                        "u32": 0
                       }
                     },
                     {
@@ -436,7 +452,7 @@
     ]
   ],
   "ledger": {
-    "protocol_version": 29,
+    "protocol_version": 30,
     "sequence_number": 0,
     "timestamp": 1700000000,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -891,6 +907,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "cooldown_until"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "country"
                     },
                     "val": {
@@ -1324,35 +1348,6 @@
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "ContractInfo"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "features"
-                            },
-                            "val": {
-                              "u64": "511"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "version"
-                            },
-                            "val": {
-                              "u32": 512
-                            }
-                          }
-                        ]
-                      }
                     }
                   ]
                 }
@@ -1458,35 +1453,6 @@
                             },
                             "val": {
                               "address": "CDS3FDGQ4JA2V3F26Y4BMWWJEC5TT26RJBN7KIQKUMVO2MAOCMDTSZ7A"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "ContractInfo"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "features"
-                            },
-                            "val": {
-                              "u64": "4095"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "version"
-                            },
-                            "val": {
-                              "u32": 512
                             }
                           }
                         ]
@@ -1944,6 +1910,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "committed_per_country"
+                    },
+                    "val": {
+                      "vec": []
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "committed_per_provider"
                     },
                     "val": {
@@ -1980,6 +1954,14 @@
                     },
                     "val": {
                       "map": [
+                        {
+                          "key": {
+                            "symbol": "cap_per_country"
+                          },
+                          "val": {
+                            "i128": "0"
+                          }
+                        },
                         {
                           "key": {
                             "symbol": "cap_per_provider"
@@ -2034,6 +2016,14 @@
                           },
                           "val": {
                             "u32": 10000
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "max_match_share_bps"
+                          },
+                          "val": {
+                            "u32": 0
                           }
                         },
                         {
@@ -2160,7 +2150,7 @@
                               "symbol": "admin"
                             },
                             "val": {
-                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                             }
                           },
                           {
@@ -2193,6 +2183,35 @@
                             },
                             "val": {
                               "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ContractInfo"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "7"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
                             }
                           }
                         ]
@@ -2292,26 +2311,6 @@
           "ext": "v0"
         },
         "live_until": 518400
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
-              "key": {
-                "ledger_key_nonce": {
-                  "nonce": "1194852393571756375"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
       },
       {
         "entry": {

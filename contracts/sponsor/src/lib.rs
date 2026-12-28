@@ -236,6 +236,7 @@ impl SponsorDesk {
             ends_at: rules.ends_at,
             cap_per_provider: rules.cap_per_provider,
             cap_per_country: rules.cap_per_country,
+            max_match_share_bps: rules.max_match_share_bps,
         }
         .publish(&env);
         Ok(())
@@ -477,7 +478,7 @@ impl SponsorDesk {
                 .checked_add(match_amount)
                 .ok_or(SponsorError::MathOverflow)?;
             if next > rules.cap_per_country {
-                return Err(SponsorError::CapExceeded);
+                return Err(SponsorError::CountryCapExceeded);
             }
         }
         // Track the committed value per provider and per country.
@@ -1229,9 +1230,36 @@ impl SponsorDesk {
         Ok(read_epoch_stats(&env, epoch, &sponsor))
     }
 
-    /// The epoch a ledger time falls in, under the configured epoch length.
-    pub fn epoch_of(env: Env, at: u64) -> u32 {
-        read_epoch_config(&env).epoch_of(at)
+    /// The epoch the current ledger time falls in.
+    pub fn current_epoch(env: Env) -> u32 {
+        let now = env.ledger().timestamp();
+        read_epoch_config(&env).epoch_of(now)
+    }
+
+    /// The configured epoch length and the time epoch 0 began.
+    pub fn get_epoch_config(env: Env) -> EpochConfig {
+        read_epoch_config(&env)
+    }
+
+    /// A sponsor's geographic targets, if it set any.
+    pub fn get_geo_rules(env: Env, sponsor: Address) -> Option<GeoRules> {
+        read_geo_rules(&env, &sponsor)
+    }
+
+    /// One commitment, by id.
+    pub fn get_commitment(env: Env, id: u64) -> Option<Commitment> {
+        read_commitment(&env, id)
+    }
+
+    /// The commitment ids a sponsor holds, oldest first.
+    pub fn commitments_of(env: Env, sponsor: Address) -> Vec<u64> {
+        read_sponsor_commitments(&env, &sponsor)
+    }
+
+    /// Budget a sponsor has reserved for its commitments and not yet
+    /// released. It can be neither withdrawn nor matched away.
+    pub fn reserved_budget(env: Env, sponsor: Address) -> i128 {
+        read_reserved(&env, &sponsor)
     }
 
     /// The ranked sponsors for one epoch, best first, paged by `start` and
@@ -1241,7 +1269,7 @@ impl SponsorDesk {
     /// host limits. Only the first `MAX_LEADERBOARD_ENTRIES` sponsors of an
     /// epoch are ranked; one that joined after that still reads its own
     /// numbers from `epoch_stats`.
-    pub fn epoch_leaderboard(
+    pub fn leaderboard(
         env: Env,
         epoch: u32,
         start: u32,
@@ -1341,6 +1369,11 @@ impl SponsorDesk {
             return Err(SponsorError::InvalidRules);
         }
         if rules.cap_per_voucher <= 0 {
+            return Err(SponsorError::InvalidRules);
+        }
+        // A share cap above `MAX_MATCH_BPS` could never bind, so it is a
+        // mistake rather than a permissive setting.
+        if rules.max_match_share_bps > MAX_MATCH_BPS {
             return Err(SponsorError::InvalidRules);
         }
         if rules.cap_per_provider < 0 {
@@ -1682,7 +1715,11 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
+            // A voucher the voucher contract cannot answer for is kept open.
+            // Dropping it here would lose the match -- and the escrowed money
+            // with it -- on nothing more than an unavailable read.
             let Some(summary) = vouchers.voucher_summary(&open.matched_voucher_id) else {
+                still_open.push_back(open.clone());
                 continue;
             };
             let provider = summary.2;

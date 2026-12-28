@@ -47,6 +47,9 @@ pub struct RulesSet {
     pub cap_per_provider: i128,
     /// The most the sponsor will commit to one country; `0` means no cap.
     pub cap_per_country: i128,
+    /// The most the sponsor will add as a share of the matched voucher's own
+    /// amount, in basis points; `0` means no share cap.
+    pub max_match_share_bps: u32,
 }
 
 #[contractevent]

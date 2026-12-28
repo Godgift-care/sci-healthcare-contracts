@@ -766,6 +766,7 @@ mod per_provider_cap_coverage {
                 eligible_countries: Vec::new(env),
                 eligible_service_codes: Vec::new(env),
                 eligible_providers: Vec::new(env),
+                max_match_share_bps: 0,
                 starts_at: 0,
                 ends_at: 0,
                 cap_per_provider: 0,
@@ -869,6 +870,7 @@ mod per_provider_cap_coverage {
     fn reduce_committed_for_provider_clamps_at_zero() {
         let env = Env::default();
         let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
         let mut account = blank_account(&env, sponsor);
         account.committed = 10;
         add_committed_for_provider(&mut account, &env, provider.clone(), 10).unwrap();

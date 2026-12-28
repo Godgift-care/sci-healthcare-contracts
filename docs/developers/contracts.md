@@ -1267,7 +1267,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- | --- |
 | `initialized` | - | `admin` |
 | `budget_deposited` | `sponsor` | `amount`, `available` |
-| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at`, `cap_per_provider`, `cap_per_country` |
+| `rules_set` | `sponsor` | `match_bps`, `cap_per_voucher`, `min_voucher_amount`, `min_voucher_age_secs`, `starts_at`, `ends_at`, `cap_per_provider`, `cap_per_country`, `max_match_share_bps` |
 | `match_created` | `sponsor`, `original_voucher_id` | `matched_voucher_id`, `provider`, `service_code`, `amount`, `matched_at` |
 | `match_settled` | `sponsor` | `matched_voucher_id`, `amount` |
 | `match_refunded` | `sponsor` | `matched_voucher_id`, `amount` |
@@ -1279,6 +1279,10 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `commitment_epoch_released` | `sponsor`, `commitment_id` | `epoch`, `amount`, `reserved` |
 | `commitment_cancelled` | `sponsor`, `commitment_id` | `released` |
 | `commitment_completed` | `sponsor`, `commitment_id` | `epochs` |
+| `withdraw_notice_changed` | `admin` | `notice_secs` |
+| `withdraw_requested` | `sponsor` | `amount`, `unlock_at` |
+| `withdraw_request_cancelled` | `sponsor` | - |
+| `budget_reclaimed` | `sponsor` | `amount`, `available` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 

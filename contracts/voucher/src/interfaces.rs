@@ -2,7 +2,7 @@
 // list as the contract, which is longer than clippy's default budget.
 #![allow(clippy::too_many_arguments)]
 
-use soroban_sdk::{contractclient, Address, BytesN, Env};
+use soroban_sdk::{contractclient, Address, BytesN, Env, String};
 
 /// The slice of `sci-registry` this contract depends on.
 ///
@@ -35,5 +35,8 @@ pub trait ReceiptInterface {
         amount: i128,
         fee: i128,
         net: i128,
+        // Optional off-chain reference the clinic's own system uses. The
+        // voucher contract has none to pass, so it always sends `None`.
+        external_ref: Option<String>,
     );
 }
