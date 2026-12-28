@@ -2,7 +2,16 @@
 
 #![no_std]
 
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, String, Symbol};
+mod events;
+mod storage;
+mod types;
+
+#[cfg(test)]
+mod test;
+
+use soroban_sdk::{
+    contract, contractimpl, contracttype, token, Address, BytesN, Env, String, Symbol, Vec,
+};
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,7 +83,9 @@ impl Registry {
         if env.storage().instance().has(&Symbol::new(&env, "admin")) {
             return Err(RegistryError::ProviderExists);
         }
-        env.storage().instance().set(&Symbol::new(&env, "admin"), &admin);
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "admin"), &admin);
         Ok()
     }
 
@@ -1113,7 +1124,10 @@ impl Registry {
     /// unless `verified_until` is zero (no expiry tracked, provider stays active).
     pub fn is_active_provider(env: Env, provider_addr: Address) -> bool {
         match read_provider(&env, &provider_addr) {
-            Ok(p) => p.status == ProviderStatus::Active && (p.verified_until == 0 || env.ledger().timestamp() <= p.verified_until),
+            Ok(p) => {
+                p.status == ProviderStatus::Active
+                    && (p.verified_until == 0 || env.ledger().timestamp() <= p.verified_until)
+            }
             Err(_) => false,
         }
     }
