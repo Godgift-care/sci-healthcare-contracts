@@ -971,6 +971,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `get_storage_version` | none (view) |
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
+| `correct_receipt` | `admin` |
 | `version` | none (view) |
 | `contract_info` | none (view) |
 
@@ -1000,6 +1001,7 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | `minter_changed` | — | `minter` |
 | `receipt_minted` | `beneficiary_ref`, `provider` | `voucher_id`, `service_code`, `amount`, `settled_at` |
 | `receipt_corrected` | `voucher_id`, `new_voucher_id` | `admin`, `reason` |
+| `batch_receipts_issued` | `provider` | `service_code`, `count`, `total_amount` |
 
 `admin_proposed` and `admin_changed` are shared from `sci-common`; see the [shared events](#shared-events-sci-common) table below.
 

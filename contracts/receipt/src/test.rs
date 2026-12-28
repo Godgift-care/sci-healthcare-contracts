@@ -5,8 +5,8 @@ use std::string::ToString;
 use soroban_sdk::{testutils::Address as _, Address, BytesN, Env, String, Vec};
 
 use crate::{
-    DataKey, ReceiptBook, ReceiptBookClient, ReceiptError, MAX_RECEIPTS_PAGE,
-    MAX_RECEIPTS_PER_BUMP, MAX_RECEIPTS_PER_CALL,
+    BatchReceiptItem, DataKey, ReceiptBook, ReceiptBookClient, ReceiptError, MAX_RECEIPTS_PAGE,
+    MAX_RECEIPTS_PER_BATCH, MAX_RECEIPTS_PER_BUMP, MAX_RECEIPTS_PER_CALL,
 };
 
 struct Fixture {
@@ -151,6 +151,7 @@ fn mint_receipt(f: &Fixture, voucher_id: u64, provider: &Address, amount: i128) 
         &amount,
         &0i128,
         &amount,
+        &None::<String>,
     );
 }
 
@@ -267,6 +268,7 @@ fn failed_mint_does_not_advance_the_chain() {
             &10i128,
             &0i128,
             &10i128,
+            &None::<String>,
         )
         .is_err());
     // Split that does not add up.
@@ -281,6 +283,7 @@ fn failed_mint_does_not_advance_the_chain() {
             &10i128,
             &3i128,
             &6i128,
+            &None::<String>,
         )
         .is_err());
     assert_eq!(f.client.get_receipt_chain_head(), head);
@@ -1346,6 +1349,35 @@ fn run_case(f: &AuthFixture, function: &str) -> CaseRun {
                 &0i128,
                 &30_000_000i128,
                 &1_699_999_000u64,
+            );
+        }
+        "issue_receipts_batch" => {
+            client.issue_receipts_batch(
+                &f.f.minter,
+                &Address::generate(env),
+                &101u32,
+                &soroban_sdk::Vec::from_array(
+                    env,
+                    [BatchReceiptItem {
+                        voucher_id: 1,
+                        beneficiary_ref: bref(env, 7),
+                        amount: 30_000_000,
+                        fee: 300_000,
+                        net: 29_700_000,
+                    }],
+                ),
+            );
+        }
+        "correct_receipt" => {
+            mint_one(&f.f);
+            client.correct_receipt(
+                &f.f.admin,
+                &1u64,
+                &2u64,
+                &30_000_000i128,
+                &300_000i128,
+                &29_700_000i128,
+                &String::from_str(env, "wrong amount recorded"),
             );
         }
         "propose_admin" => {
@@ -2572,12 +2604,33 @@ fn stored_type_fixtures_decode_against_current_code() {
         ),
     );
 
-    // The current nine-field positional layout gets a new fixture, so future
-    // changes cannot silently replace the record of what deployed releases
-    // wrote.
+    // The nine-field positional layout written before the external reference
+    // and the correction fields were recorded. It is a historical fixture and
+    // must keep decoding as `StoredReceiptV3`, not be overwritten with the
+    // current layout: `read_receipt` dispatches on the stored field count and
+    // migrates a nine-field entry lazily on first read.
     check_stored_type(
         &env,
         "receipt_v3",
+        crate::storage::StoredReceiptV3(
+            42,
+            bref(&env, 7),
+            provider.clone(),
+            101,
+            30_000_000,
+            300_000,
+            29_700_000,
+            1_700_000_000,
+            1_699_000_000,
+        ),
+    );
+
+    // The current thirteen-field positional layout gets its own fixture, so a
+    // future change cannot silently replace the record of what this release
+    // writes.
+    check_stored_type(
+        &env,
+        "receipt_v4",
         crate::storage::StoredReceipt::from_receipt(&crate::Receipt {
             voucher_id: 42,
             beneficiary_ref: bref(&env, 7),
@@ -2589,6 +2642,10 @@ fn stored_type_fixtures_decode_against_current_code() {
             external_ref: Some(String::from_str(&env, "record-1234")),
             settled_at: 1_700_000_000,
             created_at: 1_699_000_000,
+            // An ordinary receipt: never corrected, and not a correction.
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         }),
     );
 }
@@ -3247,6 +3304,7 @@ fn a_receipt_without_a_funding_time_is_left_out_of_the_average() {
         &1_000i128,
         &10i128,
         &990i128,
+        &None::<String>,
     );
     mint_after(&f, 2, &provider, 4 * DAY);
 
@@ -3274,6 +3332,7 @@ fn only_untimed_receipts_report_no_average_rather_than_zero_seconds() {
         &1_000i128,
         &10i128,
         &990i128,
+        &None::<String>,
     );
 
     let stats = f.client.provider_settlement_stats(&provider);
