@@ -1,9 +1,9 @@
 use sci_common as common;
-use soroban_sdk::{Address, BytesN, Env};
+use soroban_sdk::{contracttype, Address, BytesN, Env, String, TryFromVal, Val, Vec};
 
 use crate::types::{
     Commitment, CommitmentEntry, Config, DataKey, EpochConfig, EpochStats, GeoRules, MatchRecord,
-    Rules, SponsorAccount, SponsorError, Totals,
+    Rules, SponsorAccount, SponsorError, Totals, WithdrawRequest,
 };
 
 pub(crate) fn extend_instance(env: &Env) {
@@ -70,6 +70,10 @@ impl OldSponsorAccount {
                 min_voucher_age_secs: self.rules.min_voucher_age_secs,
                 eligible_countries: self.rules.eligible_countries,
                 eligible_service_codes: self.rules.eligible_service_codes,
+                // `OldRules` predates both caps, so an account written by an
+                // older deployment migrates with neither in force.
+                cap_per_country: 0,
+                max_match_share_bps: 0,
                 starts_at: self.rules.starts_at,
                 ends_at: self.rules.ends_at,
                 cap_per_provider: self.rules.cap_per_provider,
@@ -77,6 +81,9 @@ impl OldSponsorAccount {
             },
             open_matches: self.open_matches,
             committed_per_provider: self.committed_per_provider,
+            // `OldSponsorAccount` predates the per-country cap, so nothing is
+            // counted against it until the next match writes one.
+            committed_per_country: Vec::new(env),
         }
     }
 }
@@ -122,6 +129,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         eligible_countries: soroban_sdk::Vec::new(env),
         eligible_providers: soroban_sdk::Vec::new(env),
         eligible_service_codes: soroban_sdk::Vec::new(env),
+        max_match_share_bps: 0,
 
         starts_at: 0,
         ends_at: 0,
@@ -235,6 +243,74 @@ pub(crate) fn committed_for_provider(account: &SponsorAccount, provider: &Addres
         }
     }
     0
+}
+
+/// Return the committed value for a given country, if any.
+pub(crate) fn committed_for_country(account: &SponsorAccount, country: &String) -> i128 {
+    for (c, amount) in &account.committed_per_country {
+        if c.eq(country) {
+            return amount;
+        }
+    }
+    0
+}
+
+/// Add to the committed value for a country.
+pub(crate) fn add_committed_for_country(
+    account: &mut SponsorAccount,
+    env: &Env,
+    country: String,
+    amount: i128,
+) -> Result<(), SponsorError> {
+    let current = committed_for_country(account, &country);
+    let updated = current
+        .checked_add(amount)
+        .ok_or(SponsorError::MathOverflow)?;
+    let mut new_vec = soroban_sdk::Vec::new(env);
+    let mut replaced = false;
+    for entry in account.committed_per_country.iter() {
+        if entry.0 == country {
+            if !replaced {
+                new_vec.push_back((country.clone(), updated));
+                replaced = true;
+            }
+        } else {
+            new_vec.push_back(entry);
+        }
+    }
+    if !replaced {
+        new_vec.push_back((country, updated));
+    }
+    account.committed_per_country = new_vec;
+    Ok(())
+}
+
+/// Reduce the committed value for a country, clamping at zero and dropping
+/// the entry once nothing is left.
+pub(crate) fn reduce_committed_for_country(
+    account: &mut SponsorAccount,
+    env: &Env,
+    country: &String,
+    amount: i128,
+) -> Result<(), SponsorError> {
+    let current = committed_for_country(account, country);
+    let updated = current.checked_sub(amount).unwrap_or(0).max(0);
+    let mut new_vec = soroban_sdk::Vec::new(env);
+    let mut replaced = false;
+    for entry in account.committed_per_country.iter() {
+        if entry.0 == *country {
+            if !replaced {
+                if updated > 0 {
+                    new_vec.push_back((country.clone(), updated));
+                }
+                replaced = true;
+            }
+        } else {
+            new_vec.push_back(entry);
+        }
+    }
+    account.committed_per_country = new_vec;
+    Ok(())
 }
 
 /// Add to the committed value for a provider.

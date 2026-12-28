@@ -67,6 +67,13 @@ pub struct Rules {
     /// as an ISO 3166-1 alpha-2 code. `0` means no cap. The cap is reduced
     /// when a matched voucher is refunded.
     pub cap_per_country: i128,
+    /// The most the sponsor will add as a share of the matched voucher's own
+    /// amount, in basis points. `0` means no share cap.
+    ///
+    /// Unlike `cap_per_voucher`, which is a fixed amount, this scales with
+    /// the voucher, so the original funder always keeps at least the rest of
+    /// the total funding. A match above the cap is refused, not clamped.
+    pub max_match_share_bps: u32,
 }
 
 /// One geographic target: a country and, optionally, a subdivision inside
@@ -333,6 +340,37 @@ pub enum DataKey {
     Beneficiaries(Address),
     /// Service category codes a sponsor restricts matches to.
     EligibleCategories(Address),
+    /// Seconds a sponsor must wait between requesting and completing a
+    /// withdrawal. Absent means no notice period.
+    WithdrawNotice,
+    /// A sponsor's pending withdrawal request, if any.
+    WithdrawRequest(Address),
+    /// A sponsor's geographic targets.
+    GeoRules(Address),
+    /// Length of one sponsorship epoch and the time the first one started.
+    EpochConfig,
+    /// Number of commitments ever created, which is also the next id.
+    CommitmentCount,
+    /// One commitment, by id.
+    Commitment(u64),
+    /// The commitment ids one sponsor holds.
+    SponsorCommitments(Address),
+    /// Budget a sponsor has reserved for its commitments but not yet
+    /// released, so it cannot be withdrawn or matched away.
+    Reserved(Address),
+    /// `Reserved` summed across every sponsor.
+    ReservedTotal,
+    /// Number of entries in one sponsor's commitment ledger.
+    CommitmentLedgerCount(Address),
+    /// One entry in a sponsor's commitment ledger, by index.
+    CommitmentLedger(Address, u32),
+    /// One sponsor's stats for one epoch.
+    EpochStats(u32, Address),
+    /// Whether a sponsor has already matched a given beneficiary in an
+    /// epoch, so the unique-beneficiary count never double-counts.
+    EpochBeneficiary(u32, Address, BytesN<32>),
+    /// The ranked sponsors for one epoch, best first.
+    EpochRanking(u32),
 }
 
 #[contracterror]
@@ -411,6 +449,32 @@ pub enum SponsorError {
     CommitmentNotActive = 33,
     /// The sponsor has as many commitments as one account may hold.
     TooManyCommitments = 34,
+    /// A state-mutating entry point was re-entered before the outer call
+    /// finished.
+    ///
+    /// Numbered 35 rather than the 29 it carried on the reentrancy branch:
+    /// `InvalidGeoRules` took 29 on the geo branch, and error codes are never
+    /// renumbered once a client has seen them.
+    Reentrant = 35,
+    /// The match falls outside the campaign's `starts_at`/`ends_at` window.
+    CampaignNotActive = 36,
+    /// The match would exceed `max_match_share_bps` of the matched voucher's
+    /// own amount.
+    MatchExceedsShareCap = 37,
+    /// `withdraw` was called during a notice period with no live request, or
+    /// `cancel_withdraw_request` with nothing to cancel.
+    ///
+    /// Numbered 38 rather than the 28 it carried on the withdrawal-notice
+    /// branch, which `RegionNotEligible` took on the geo branch.
+    NoWithdrawRequest = 38,
+    /// The amount withdrawn does not match the amount requested.
+    WithdrawAmountMismatch = 39,
+    /// The withdrawal's notice period has not elapsed yet.
+    WithdrawNoticeNotElapsed = 40,
+    /// `reclaim_budget` was called on a campaign with no `ends_at`.
+    NoExpiryConfigured = 41,
+    /// `reclaim_budget` was called before the campaign's `ends_at`.
+    CampaignNotExpired = 42,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -446,4 +510,18 @@ mod error_conversion_tests {
         let err: SponsorError = sci_common::CommonError::Reentrant.into();
         assert_eq!(err, SponsorError::Reentrant);
     }
+}
+
+/// A sponsor's pending withdrawal request.
+///
+/// Recorded by `request_withdraw` and consumed by `withdraw`. The amount is
+/// held so a sponsor cannot request a small withdrawal, wait out the notice
+/// period and then take a larger one.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WithdrawRequest {
+    /// The amount the sponsor asked to withdraw.
+    pub amount: i128,
+    /// The ledger time from which the withdrawal may be completed.
+    pub unlock_at: u64,
 }

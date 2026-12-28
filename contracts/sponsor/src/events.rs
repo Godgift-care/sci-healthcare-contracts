@@ -7,6 +7,8 @@ pub use sci_common::AdminChanged;
 pub use sci_common::AdminProposed;
 use soroban_sdk::{contractevent, Address, Vec};
 
+use crate::types::RegionTarget;
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Initialized {
