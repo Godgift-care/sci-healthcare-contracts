@@ -15,7 +15,7 @@ Reference version: `0.2.0`.
 
 ## registry
 
-62 functions, 1 error enum, 26 events, 18 custom types.
+84 functions, 1 error enum, 35 events, 27 custom types.
 
 ### Functions
 
@@ -28,6 +28,22 @@ Reference version: `0.2.0`.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `new_admin` | `Address` | — |
+
+#### `accept_owner`
+
+`accept_owner(new_owner: Address) -> Result<(), RegistryError>`
+
+> The nominated address accepts ownership of a provider, signing for it.
+>
+> Moves the provider record and every associated service entry to
+> `new_owner`, keeps the verification status and other provider data, and
+> removes the old provider and service entries. An alias from the old
+> address to the new one is written so vouchers already funded to the old
+> owner keep resolving their clinic (see `resolve_provider`).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `new_owner` | `Address` | — |
 
 #### `add_attester`
 
@@ -91,6 +107,30 @@ Reference version: `0.2.0`.
 | --- | --- | --- |
 | `provider_addr` | `Address` | — |
 
+#### `contract_info`
+
+`contract_info() -> ContractInfo`
+
+> Numeric contract version and the bitfield of enabled features.
+>
+> Written to instance storage when the registry is initialised and
+> refreshed by `migrate`. External tools and the indexer read it to see
+> which build and optional features a deployment runs. No signature is
+> required.
+
+#### `deactivation_grace_until`
+
+`deactivation_grace_until(provider_addr: Address) -> u64`
+
+> The ledger time at which a deactivated provider's grace period ends,
+> or `0` when the provider is active or was never active. Existing
+> vouchers may still be claimed and settled while the ledger time is
+> below this value.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+
 #### `delegate_operator`
 
 `delegate_operator(provider: Address, operator: Address) -> Result<(), RegistryError>`
@@ -122,9 +162,6 @@ Reference version: `0.2.0`.
 
 `get_capacity(provider_addr: Address) -> u32`
 
-> Most vouchers the clinic accepts outstanding at once; `0` is
-> unlimited. `voucher` reads this before funding.
-
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `provider_addr` | `Address` | — |
@@ -152,6 +189,16 @@ Reference version: `0.2.0`.
 #### `get_pending_admin`
 
 `get_pending_admin() -> Option<{"value_type":"address"}>`
+
+#### `get_pending_owner`
+
+`get_pending_owner(owner: Address) -> Option<{"value_type":"address"}>`
+
+> The address this provider nominated in `propose_owner`, if any.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `owner` | `Address` | — |
 
 #### `get_provider`
 
@@ -191,9 +238,67 @@ Reference version: `0.2.0`.
 | --- | --- | --- |
 | `provider_addr` | `Address` | — |
 
+#### `get_provider_tags`
+
+`get_provider_tags(provider_addr: Address) -> Vec<String>`
+
+> Returns the normalized specialisation tags set by `provider_addr`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+
+#### `get_provider_verification_stats`
+
+`get_provider_verification_stats(provider_addr: Address) -> Result<ProviderVerificationStats, RegistryError>`
+
+> A provider's attestation/dispute history and verification tier.
+>
+> A registered provider with no recorded outcomes returns zero counts
+> and `Bronze`; an unregistered address is `ProviderNotFound`, never a
+> misleading Bronze.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+
+#### `get_provider_verification_tier`
+
+`get_provider_verification_tier(provider_addr: Address) -> Result<ProviderVerificationTier, RegistryError>`
+
+> A provider's verification tier: `Bronze`, `Silver` or `Gold`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+
+#### `get_region`
+
+`get_region(provider_addr: Address) -> Option<{"value_type":"string"}>`
+
+> A provider's region, or `None` if it never set one.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+
 #### `get_service`
 
 `get_service(provider_addr: Address, code: u32) -> Result<ServiceItem, RegistryError>`
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+| `code` | `u32` | — |
+
+#### `get_service_capacity`
+
+`get_service_capacity(provider_addr: Address, code: u32) -> u32`
+
+> Most vouchers the clinic accepts outstanding at once; `0` is
+> unlimited. `voucher` reads this before funding.
+> Most active vouchers the clinic accepts for one service at once; `0`
+> is unlimited. `voucher` reads this before a claim.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -273,6 +378,8 @@ Reference version: `0.2.0`.
 `is_active_provider(provider_addr: Address) -> bool`
 
 > The check `voucher` relies on before escrowing any funds.
+> Returns false once the current ledger timestamp is past `verification_expires_at`,
+> unless `verification_expires_at` is zero (no expiry tracked, provider stays active).
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -380,11 +487,41 @@ Reference version: `0.2.0`.
 | `admin` | `Address` | — |
 | `new_admin` | `Address` | — |
 
+#### `propose_owner`
+
+`propose_owner(owner: Address, new_owner: Address) -> Result<(), RegistryError>`
+
+> Sets the verification evidence hash for a provider. Admin only.
+>
+> Records an on-chain hash of the verification bundle (licence,
+> inspection report) to make provider verification auditable.
+> Nominates an address to take over this provider. Owner signs.
+>
+> Two steps, like the contract admin handover: a typo in `new_owner`
+> would otherwise hand a clinic's registration, services and
+> verification to an address nobody controls. Proposing again replaces
+> the earlier nominee.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `owner` | `Address` | — |
+| `new_owner` | `Address` | — |
+
 #### `provider_counts`
 
 `provider_counts() -> (u32, u32, u32)`
 
 > Returns provider counts by lifecycle status: `(pending, active, suspended)`.
+
+#### `provider_rating`
+
+`provider_rating(provider_addr: Address) -> ProviderRating`
+
+> A provider's aggregated rating: `total / count`, all zero until rated.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
 
 #### `providers_by_tag`
 
@@ -462,6 +599,53 @@ Reference version: `0.2.0`.
 | `attester` | `Address` | — |
 | `voucher_id` | `u64` | — |
 
+#### `record_provider_outcome`
+
+`record_provider_outcome(caller: Address, provider_addr: Address, outcome: ProviderOutcome) -> Result<ProviderVerificationStats, RegistryError>`
+
+> Records one attestation or dispute outcome for a provider and
+> recomputes its verification tier. Admin or verifier only.
+>
+> Tiers are earned from history, not granted directly:
+>
+> - `Bronze`: every registered provider starts here.
+> - `Silver`: at least `SILVER_MIN_ATTESTATIONS` attestations and
+> disputes at most `SILVER_MAX_DISPUTE_BPS` of all recorded outcomes.
+> - `Gold`: at least `GOLD_MIN_ATTESTATIONS` attestations and disputes
+> at most `GOLD_MAX_DISPUTE_BPS` of all recorded outcomes.
+>
+> A dispute can therefore demote a provider, and further attestations
+> can earn the tier back. The registry cannot observe voucher
+> attestations or disputes by itself \xe2\x80\x94 it holds no voucher address \xe2\x80\x94 so
+> the admin/verifier records each outcome here; that recording step is
+> the seam a future voucher-to-registry call would replace. Counts are
+> checked: an overflowing counter fails with `MathOverflow` and records
+> nothing.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `caller` | `Address` | — |
+| `provider_addr` | `Address` | — |
+| `outcome` | `ProviderOutcome` | — |
+
+#### `record_rating`
+
+`record_rating(voucher: Address, attester: Address, provider_addr: Address, voucher_id: u64, rating: u32) -> Result<(), RegistryError>`
+
+> Records a 1..=5 quality score from an attester for the provider of a
+> voucher. Only the voucher contract, from `attest_with_rating`.
+>
+> Scores accumulate in `ProviderRating { total, count }`; the average is
+> `total / count`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `voucher` | `Address` | — |
+| `attester` | `Address` | — |
+| `provider_addr` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `rating` | `u32` | — |
+
 #### `register_provider`
 
 `register_provider(owner: Address, name: String, country: String, category: ProviderCategory) -> Result<(), RegistryError>`
@@ -477,6 +661,30 @@ Reference version: `0.2.0`.
 | `name` | `String` | — |
 | `country` | `String` | — |
 | `category` | `ProviderCategory` | — |
+
+#### `register_providers_batch`
+
+`register_providers_batch(admin: Address, providers: Vec<ProviderRegistration>) -> Result<u32, RegistryError>`
+
+> Admin registers several providers in one transaction.
+>
+> Each entry is validated and written exactly as `register_provider`
+> does: the provider starts `Pending`, is appended to the registration
+> index, increments the pending count and emits `ProviderRegistered`.
+> The admin signs once for the whole batch; the owners do not sign.
+>
+> Because the owners do not sign, the batch does not collect the
+> optional registration deposit. Use `register_provider` when a deposit
+> is configured and the provider is paying it.
+>
+> The whole call reverts if any entry is invalid or already registered.
+> A batch larger than `MAX_PROVIDERS_PER_BATCH` is refused with
+> `BatchTooLarge`. Returns the number of providers registered.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `providers` | `Vec<ProviderRegistration>` | — |
 
 #### `registration_deposit`
 
@@ -519,6 +727,36 @@ Reference version: `0.2.0`.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 | `verifier` | `Address` | — |
+
+#### `renew_verification`
+
+`renew_verification(caller: Address, provider_addr: Address, until: u64) -> Result<(), RegistryError>`
+
+> Extends or sets a provider's verification expiry. Admin or verifier.
+>
+> Sets `verification_expires_at` to `until`. If `until` is zero, the expiry is
+> cleared and the provider stays active indefinitely (subject to
+> `is_active_provider` checking `verification_expires_at == 0`).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `caller` | `Address` | — |
+| `provider_addr` | `Address` | — |
+| `until` | `u64` | — |
+
+#### `resolve_provider`
+
+`resolve_provider(addr: Address) -> Address`
+
+> The address that owns a provider today, following ownership aliases.
+>
+> Returns `addr` itself when it is a current owner or was never a
+> provider. Vouchers funded before an ownership transfer store the old
+> address; they resolve it through this view before paying or claiming.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `addr` | `Address` | — |
 
 #### `retire`
 
@@ -636,31 +874,52 @@ Reference version: `0.2.0`.
 | `provider` | `Address` | — |
 | `operator` | `Address` | — |
 
+#### `set_provider_region`
+
+`set_provider_region(provider_addr: Address, region: String) -> Result<(), RegistryError>`
+
+> Declares the subdivision a provider operates in, inside its country.
+>
+> `region` is the ISO 3166-2 subdivision code *without* the country
+> prefix: `"LA"` for Lagos in Nigeria (`NG-LA`), `"NAIROBI"` for the
+> Kenyan county of Nairobi. One to six ASCII uppercase letters, digits or
+> hyphens, not starting or ending with a hyphen. The country itself stays
+> on `Provider.country`, so a region can never contradict it.
+>
+> Callable by the provider's own address, which is the anchor
+> `register_provider` records. The region is optional: a provider that
+> never sets one stays matchable by country, and a sponsor that targets
+> regions treats it as ineligible rather than guessing (see
+> `docs/developers/contracts.md`). Stored under its own key, so
+> providers registered before regions existed keep working.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+| `region` | `String` | — |
+
 #### `set_provider_status`
 
 `set_provider_status(caller: Address, provider_addr: Address, status: ProviderStatus, reason_code: u32) -> Result<(), RegistryError>`
 
 > Moves a provider between lifecycle states. Admin or verifier.
 >
-> Only the four informative transitions are accepted: `Pending \xe2\x86\x92
-> Active`, `Pending \xe2\x86\x92 Suspended`, `Active \xe2\x86\x92 Suspended` and `Suspended
-> \xe2\x86\x92 Active`. Re-setting the same status, or moving back to `Pending`,
-> is refused with `InvalidTransition` rather than emitting a
-> misleading event. Entering `Retired` is the provider's own call,
-> through `retire`.
+> Only the four informative transitions are accepted \xe2\x80\x94 `Pending \xe2\x86\x92
+> Active`, `Pending \xe2\x86\x92 Suspended`, `Active \xe2\x86\x92 Suspended` and
+> `Suspended \xe2\x86\x92 Active`. Setting the same status again, or moving a
+> provider backwards to `Pending`, is refused with `InvalidTransition`
+> instead of emitting an event that misleads the indexer and anyone
+> auditing the registry's history. Entering `Retired` is likewise not
+> the admin's call: the provider's own owner leaves with `retire`.
 >
-> `reason_code` is the documented reason (see
-> `docs/protocol/trust.md`), stored and emitted with the status. Code
-> `0` means "no status change yet" and is refused with
-> `MissingReasonCode`. Only the stored admin, signing, may call this.
->
-> Becoming `Active` adds the provider to the per-country index that
-> `providers_in` reads; becoming non-`Active` removes it by
-> swap-and-pop, keeping reads O(1) amortized.
->
-> A pending provider's deposit is returned on activation and forwarded
-> to the fee account on rejection (`Pending \xe2\x86\x92 Suspended`); if that
-> transfer fails the status change reverts and the deposit stays held.
+> `reason_code` is the documented reason for the change (see
+> `docs/protocol/trust.md`); it is stored on the provider and emitted
+> with the status, so a suspended clinic knows why and a funder can
+> tell a fraud suspension from a paperwork one. Code `0` is reserved for
+> "no status change yet" (written by registration) and is refused with
+> `MissingReasonCode`, so every change \xe2\x80\x94 reinstating a suspended clinic
+> included \xe2\x80\x94 records a real reason. Only the stored admin, signing, can
+> call this; the chec
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -668,6 +927,40 @@ Reference version: `0.2.0`.
 | `provider_addr` | `Address` | — |
 | `status` | `ProviderStatus` | — |
 | `reason_code` | `u32` | — |
+
+#### `set_provider_tags`
+
+`set_provider_tags(provider_addr: Address, tags: Vec<String>) -> Result<(), RegistryError>`
+
+> Sets up to `MAX_TAGS_PER_PROVIDER` (5) searchable specialisation tags
+> for an active provider, replacing any previous tag list.
+>
+> Tags are ASCII-lowercased and restricted to `[a-z0-9_-]` with length
+> `1..=MAX_TAG_LEN` (32 bytes). Duplicates (after normalization) are
+> rejected with `DuplicateTag`. The reverse search index (`providers_by_tag`)
+> is updated atomically: removed tags drop the provider via O(1) swap-and-pop,
+> and newly added tags append it up to `MAX_PROVIDERS_PER_TAG`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+| `tags` | `Vec<String>` | — |
+
+#### `set_provider_verification_until`
+
+`set_provider_verification_until(caller: Address, provider_addr: Address, until: u64) -> Result<(), RegistryError>`
+
+> Sets when a provider's verification expires. Admin or verifier.
+>
+> Sets `verification_expires_at` to `until`. If `until` is zero, the expiry is
+> cleared and the provider stays active indefinitely (subject to
+> `is_active_provider` checking `verification_expires_at == 0`).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `caller` | `Address` | — |
+| `provider_addr` | `Address` | — |
+| `until` | `u64` | — |
 
 #### `set_region`
 
@@ -718,14 +1011,30 @@ Reference version: `0.2.0`.
 | `code` | `u32` | — |
 | `available` | `bool` | — |
 
+#### `set_service_capacity`
+
+`set_service_capacity(provider_addr: Address, code: u32, max_active: u32) -> Result<(), RegistryError>`
+
+> Declares how many vouchers this clinic can have active for one service
+> at once. `0` means unlimited, which is also the default for a service
+> that never sets it.
+>
+> A voucher becomes active when the clinic claims it and stops being
+> active when it settles or refunds. `voucher` checks this limit at claim
+> time, so a funder can still fund a voucher while the service is busy,
+> but the clinic cannot take on more work than it declared it can serve.
+> Lowering the limit below the current count affects only new claims;
+> active vouchers settle or refund as normal.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider_addr` | `Address` | — |
+| `code` | `u32` | — |
+| `max_active` | `u32` | — |
+
 #### `set_verification_evidence`
 
 `set_verification_evidence(admin: Address, provider_addr: Address, evidence_hash: BytesN<32>) -> Result<(), RegistryError>`
-
-> Sets the verification evidence hash for a provider. Admin only.
->
-> Records an on-chain hash of the verification bundle (licence,
-> inspection report) to make provider verification auditable.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -769,6 +1078,9 @@ Reference version: `0.2.0`.
 `update_provider(owner: Address, name: String, country: String) -> Result<(), RegistryError>`
 
 > Updates a clinic's name and/or country. Callable by provider owner only.
+>
+> An active provider that changes country moves between the per-country
+> discovery indexes in the same call.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -786,6 +1098,18 @@ Reference version: `0.2.0`.
 | --- | --- | --- |
 | `provider_addr` | `Address` | — |
 | `category` | `ProviderCategory` | — |
+
+#### `update_self_profile`
+
+`update_self_profile(owner: Address, name: String, country: String) -> Result<(), RegistryError>`
+
+> Provider self-service profile updates (#491) with rate-limiting.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `owner` | `Address` | — |
+| `name` | `String` | — |
+| `country` | `String` | — |
 
 #### `upgrade`
 
@@ -906,6 +1230,22 @@ Topics: `capacity_changed`
 | `provider` | topic list | `Address` | — |
 | `max_outstanding` | data | `u32` | — |
 
+#### `deactivation_grace_started`
+
+Struct `DeactivationGraceStarted`; data format `map`.
+
+> Fired when an active provider is deactivated (`Suspended` or `Retired`).
+> Existing vouchers may still be claimed and settled until `grace_until`;
+> after that the provider is treated as fully inactive.
+
+Topics: `deactivation_grace_started`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `deactivated_at` | data | `u64` | — |
+| `grace_until` | data | `u64` | — |
+
 #### `dispute_upheld_recorded`
 
 Struct `DisputeUpheldRecorded`; data format `map`.
@@ -955,6 +1295,36 @@ Topics: `operator_revoked`
 | Field | Location | Type | Description |
 | --- | --- | --- | --- |
 | `provider` | topic list | `Address` | — |
+
+#### `owner_changed`
+
+Struct `OwnerChanged`; data format `map`.
+
+> The nominee accepted: the provider record, its services, its capacity and
+> its verification data now live under `new_owner`. `owner` keeps resolving
+> to `new_owner` through the permanent provider alias.
+
+Topics: `owner_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `owner` | topic list | `Address` | The previous owner address. |
+| `new_owner` | data | `Address` | The address that now owns the provider. |
+
+#### `owner_proposed`
+
+Struct `OwnerProposed`; data format `map`.
+
+> A clinic's current owner nominated a new address to own the provider
+> record and all its services. Nothing moves until the nominee signs
+> `accept_owner`.
+
+Topics: `owner_proposed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `owner` | topic list | `Address` | The current owner, who must sign `propose_owner`. |
+| `new_owner` | data | `Address` | The nominated address, which must sign `accept_owner`. |
 
 #### `provider_category_changed`
 
@@ -1015,6 +1385,26 @@ Topics: `provider_tags_updated`
 | `provider` | topic list | `Address` | — |
 | `tags` | data | `Vec<String>` | — |
 
+#### `provider_tier_changed`
+
+Struct `ProviderTierChanged`; data format `map`.
+
+> A provider outcome was recorded and its verification tier recomputed.
+>
+> The counts are the provider's totals after this outcome, so an indexer can
+> maintain the current tier from this event alone.
+
+Topics: `provider_tier_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `caller` | topic list | `Address` | — |
+| `outcome` | data | `ProviderOutcome` | — |
+| `attestation_count` | data | `u32` | — |
+| `dispute_count` | data | `u32` | — |
+| `tier` | data | `ProviderVerificationTier` | — |
+
 #### `provider_updated`
 
 Struct `ProviderUpdated`; data format `map`.
@@ -1026,6 +1416,24 @@ Topics: `provider_updated`
 | `owner` | topic list | `Address` | — |
 | `name` | data | `String` | — |
 | `country` | data | `String` | — |
+
+#### `rating_recorded`
+
+Struct `RatingRecorded`; data format `map`.
+
+> One more rating score for this provider. `total` and `count` are the new
+> running aggregates, so `total / count` is the current average score.
+
+Topics: `rating_recorded`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `attester` | data | `Address` | — |
+| `voucher_id` | data | `u64` | — |
+| `rating` | data | `u32` | — |
+| `total` | data | `u64` | — |
+| `count` | data | `u32` | — |
 
 #### `region_changed`
 
@@ -1040,6 +1448,27 @@ Topics: `region_changed`
 | `provider` | topic list | `Address` | — |
 | `region` | data | `String` | — |
 
+#### `retry_hint`
+
+Struct `RetryHint`; data format `map`.
+
+> Published when a cross-contract call fails for a reason a later retry can
+> fix, such as hitting a host resource limit.
+>
+> `target` is the contract that was called and `function` is the function
+> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
+> the next attempt and `retry_at` is the ledger timestamp to retry at.
+
+Topics: `retry_hint`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `target` | topic list | `Address` | — |
+| `function` | topic list | `Symbol` | — |
+| `attempt` | data | `u32` | — |
+| `delay_secs` | data | `u64` | — |
+| `retry_at` | data | `u64` | — |
+
 #### `service_availability_changed`
 
 Struct `ServiceAvailabilityChanged`; data format `map`.
@@ -1051,6 +1480,21 @@ Topics: `service_availability_changed`
 | `provider` | topic list | `Address` | — |
 | `code` | topic list | `u32` | — |
 | `available` | data | `bool` | — |
+
+#### `service_capacity_changed`
+
+Struct `ServiceCapacityChanged`; data format `map`.
+
+> A clinic declared how many active vouchers it can serve for one service.
+> `max_active` is 0 for unlimited.
+
+Topics: `service_capacity_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `code` | topic list | `u32` | — |
+| `max_active` | data | `u32` | — |
 
 #### `service_price_scheduled`
 
@@ -1199,14 +1643,23 @@ Topics: `voucher_contract_set`
 | 19 | `TokenAmountMismatch` | — |
 | 20 | `ValueTooLong` | A provider name or service label exceeds its maximum length. |
 | 21 | `InvalidOperator` | The delegated operator address must differ from the provider. |
+| 22 | `MetadataUriTooLong` | A service's `metadata_uri` exceeds `MAX_METADATA_URI_LEN`. |
+| 23 | `InvalidRegion` | A region is not a valid ISO 3166-2 subdivision code, or exceeds `MAX_REGION_LEN`. Numbered 23 rather than the 21 it carried before the operator feature landed: `InvalidOperator` took 21 on the other branch and codes are never renumbered once a client has seen them. |
+| 24 | `RateLimitExceeded` | The address is still inside its `RegistrationCooldown` window. |
+| 25 | `InvalidNewOwner` | `propose_owner` was called with the current owner's own address. Numbered 25 rather than the 21 it carried on the ownership branch: `InvalidOperator` and `MetadataUriTooLong` took 21 and 22 on the other two branches, and codes are never renumbered once a client has seen them. |
+| 26 | `NoPendingOwner` | `accept_owner` found no live nomination for the caller. |
+| 27 | `InvalidRating` | A provider feedback score was outside the allowed 1..=5 range. Numbered after the codes this branch already used; the branch this feature came from gave it 94. |
+| 28 | `MathOverflow` | A verification counter would overflow `u32`. |
+| 29 | `BatchTooLarge` | A provider batch exceeded `MAX_PROVIDERS_PER_BATCH`. |
 | 90 | `UnknownCategory` | — |
 | 91 | `CategoryDeprecated` | — |
 | 92 | `CategoryExists` | — |
 | 93 | `InvalidExpiryWarningWindow` | A verification expiry warning window must be positive. |
-| 94 | `TooManyTags` | A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags. |
-| 95 | `InvalidTag` | A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters. |
-| 96 | `DuplicateTag` | Two tags in the same list normalized to the same value. |
-| 97 | `TagCapacityReached` | The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`. |
+| 94 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. |
+| 95 | `TooManyTags` | A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags. The tags branch (#520) numbered these 94-97; 94 was already `Reentrant` on main, so they follow it instead. |
+| 96 | `InvalidTag` | A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters. |
+| 97 | `DuplicateTag` | Two tags in the same list normalized to the same value. |
+| 98 | `TagCapacityReached` | The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`. |
 
 ### Types
 
@@ -1262,6 +1715,22 @@ Struct.
 | `owner` | `Address` | — |
 | `tag` | `String` | — |
 
+#### `ContractInfo`
+
+Struct.
+
+> The version of one contract build and the bitfield of its enabled features.
+>
+> `version` is packed as `major << 16 | minor << 8 | patch`. `features` has
+> one bit per feature: bit N is set when the feature it names is enabled.
+> Bits are added, never reassigned, so an external tool can remember what a
+> bit meant in an older build.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `features` | `u64` | — |
+| `version` | `u32` | — |
+
 #### `CreateContractHostFnContext`
 
 Struct.
@@ -1289,6 +1758,27 @@ Struct.
 | `executable` | `ContractExecutable` | — |
 | `salt` | `BytesN<32>` | — |
 
+#### `Paused`
+
+Struct.
+
+> Wrapper around a boolean stored in persistent storage, indicating whether
+> the contract is currently paused.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `bool` | — |
+
+#### `PausedChanged`
+
+Struct.
+
+> Event emitted when the pause state changes.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `paused` | `bool` | The new pause state. |
+
 #### `Provider`
 
 Struct.
@@ -1312,11 +1802,58 @@ Struct.
 | `verification_expires_at` | `u64` | When this provider's verification lapses, set by `set_verification_expiry`. Zero means no expiry is tracked. |
 | `verification_warned_for` | `u64` | The `verification_expires_at` value a warning has already been fired for, so `check_verification_expiry` warns at most once per cycle. Zero means no warning has fired for the current expiry. |
 
-#### `RegistrationDepositConfig`
+#### `ProviderRating`
+
+Struct.
+
+> A provider's aggregated quality score from attester feedback.
+>
+> `total` is the sum of every score recorded (each in `1..=5`) and `count`
+> is the number of scores. The running average is `total / count`; an
+> unrated provider reads `{ total: 0, count: 0 }`.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `count` | `u32` | — |
+| `total` | `u64` | — |
+
+#### `ProviderRegistration`
 
 Struct.
 
 > Token and destination used for refundable provider registration deposits.
+> One provider entry in an admin `register_providers_batch` call.
+>
+> Carries the same fields as `register_provider`, without requiring each
+> owner's signature: the admin signs the whole batch.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `category` | `ProviderCategory` | — |
+| `country` | `String` | — |
+| `name` | `String` | — |
+| `owner` | `Address` | — |
+
+#### `ProviderVerificationStats`
+
+Struct.
+
+> Attestation/dispute history behind a provider's verification tier.
+>
+> Stored separately from `Provider` so adding tiers does not change the
+> provider record layout. A provider with no recorded outcomes reads as
+> zero counts, `Bronze`, and `updated_at = 0`.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `attestation_count` | `u32` | — |
+| `dispute_count` | `u32` | — |
+| `tier` | `ProviderVerificationTier` | — |
+| `updated_at` | `u64` | — |
+
+#### `RegistrationDepositConfig`
+
+Struct.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1370,6 +1907,17 @@ Enum.
 | `Maternity` | 3 | — |
 | `Other` | 4 | — |
 
+#### `ProviderOutcome`
+
+Enum.
+
+> One recorded verification outcome for a provider.
+
+| Case | Value | Description |
+| --- | --- | --- |
+| `Attested` | 0 | Care was attested as delivered. |
+| `Disputed` | 1 | A funder dispute was recorded against the provider. |
+
 #### `ProviderStatus`
 
 Enum.
@@ -1393,6 +1941,23 @@ Enum.
 | `Active` | 1 | — |
 | `Suspended` | 2 | — |
 | `Retired` | 3 | Withdrawn from the registry by its own owner via `retire`. Not active, cannot receive vouchers, and no status change \xe2\x80\x94 by the admin or anyone else \xe2\x80\x94 can leave it: re-registering is the way back. |
+
+#### `ProviderVerificationTier`
+
+Enum.
+
+> Tiered provider verification level.
+>
+> Every registered provider starts at `Bronze`. `Silver` and `Gold` are
+> earned from the attestation and dispute history recorded in
+> `ProviderVerificationStats`; see `Registry::record_provider_outcome` for
+> the thresholds. New tiers are added, never renumbered.
+
+| Case | Value | Description |
+| --- | --- | --- |
+| `Bronze` | 0 | — |
+| `Silver` | 1 | — |
+| `Gold` | 2 | — |
 
 #### `CategoryKey`
 
@@ -1438,6 +2003,19 @@ Union.
 | `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
 | `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
 
+#### `ContractInfoKey`
+
+Union.
+
+> Shared instance-storage key for [`ContractInfo`].
+>
+> Every contract uses the same key, so a tool reading raw instance storage
+> finds the entry in the same place in each contract.
+
+| Case | Payload | Description |
+| --- | --- | --- |
+| `ContractInfo` | `()` | — |
+
 #### `DataKey`
 
 Union.
@@ -1454,6 +2032,7 @@ Union.
 | `ProviderAt` | `(u32)` | Provider address at a registration index, in registration order. |
 | `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
 | `Capacity` | `(Address)` | Most vouchers a clinic accepts outstanding at once; absent means unlimited. |
+| `ServiceCapacity` | `(Address, u32)` | Most active vouchers a clinic accepts for one service at once; absent means unlimited. |
 | `CountryCount` | `(String)` | Number of active providers in a country, for pagination. |
 | `CountryAt` | `(String, u32)` | Address of the active provider at `index` in a country's list, in insertion order. Uses swap-and-pop on removal so reads stay O(1). |
 | `StatusCount` | `(ProviderStatus)` | Number of providers in a given status. |
@@ -1463,9 +2042,21 @@ Union.
 | `Operator` | `(Address)` | Address a provider has delegated to act on its behalf. |
 | `StorageVersion` | `()` | Contract code / schema version for migrations. |
 | `ExpiryWarningWindow` | `()` | Admin-configured window before `verification_expires_at` in which `check_verification_expiry` warns. Absent means `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`. |
+| `PendingOwner` | `(Address)` | The address this provider's current owner nominated in `propose_owner`, keyed by the current owner. |
+| `PendingOwnerOf` | `(Address)` | Reverse of `PendingOwner`: the current owner that nominated this address, keyed by the nominee. `accept_owner(new_owner)` looks up this key because the nominee's signature is the only one it has. |
+| `ProviderAlias` | `(Address)` | Permanent old-address-to-new-address alias written when a provider changes owner. Provider and service reads follow it so a voucher funded to the old address still resolves the clinic that owns it now. |
+| `ServiceCodes` | `(Address)` | The service codes a provider currently lists, kept so `accept_owner` can move every service entry to the new owner without a storage scan. |
 | `VoucherContract` | `()` | The voucher contract allowed to record attester outcomes. |
 | `AttesterStats` | `(Address)` | An attester's `AttesterStats`. |
-| `ProviderRegion` | `(Address)` | A provider's ISO 3166-2 subdivision code, e.g. `"LA"` for Lagos. Absent means the provider has not declared one. |
+| `ProviderRating` | `(Address)` | A provider's aggregated `ProviderRating`. |
+| `RegistrationCooldown` | `(Address)` | Cooldown until which an address may re-register, to resist spam. |
+| `DeactivatedAt` | `(Address)` | Ledger time at which a provider was deactivated, so its outstanding vouchers stay claimable for `DEACTIVATION_GRACE_SECS` afterwards. Absent while the provider is active. |
+| `ProviderRegion` | `(Address)` | Geohash prefix a provider declared, stored outside the `Provider` record so adding one does not rewrite the stored type. |
+| `ProviderTags` | `(Address)` | Normalized specialisation tags for a provider (up to `MAX_TAGS_PER_PROVIDER`). |
+| `TagCount` | `(String)` | Number of providers indexed under a normalized tag. |
+| `TagProviderAt` | `(String, u32)` | Provider address at `index` in a normalized tag's list (swap-and-pop on removal). |
+| `TagProviderIndex` | `(String, Address)` | Index of a provider inside a normalized tag's list for O(1) removal. |
+| `VerificationStats` | `(Address)` | Attestation/dispute history and tier for one provider. |
 
 #### `Executable`
 
@@ -1499,7 +2090,7 @@ Union.
 
 ## voucher
 
-62 functions, 1 error enum, 32 events, 22 custom types.
+91 functions, 1 error enum, 45 events, 32 custom types.
 
 ### Functions
 
@@ -1512,16 +2103,6 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `new_admin` | `Address` | — |
-
-#### `accept_upgrade_authority`
-
-`accept_upgrade_authority(new_upgrade_authority: Address) -> Result<(), VoucherError>`
-
-> The nominated address accepts and becomes the upgrade authority.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `new_upgrade_authority` | `Address` | — |
 
 #### `activate_max_amount`
 
@@ -1555,6 +2136,22 @@ Union.
 | `co_funder` | `Address` | — |
 | `voucher_id` | `u64` | — |
 | `contribution` | `i128` | — |
+
+#### `apply_config`
+
+`apply_config(admin: Address) -> Result<(), VoucherError>`
+
+> Activates the proposed configuration once its delay has passed.
+>
+> The admin signs, so activation is a deliberate act rather than
+> something a keeper can time. Fails with `NoPendingConfig` when nothing
+> is proposed and `ConfigChangeNotReady` before `effective_at`. Only
+> `fee_bps`, `dispute_window` and `fee_account` change; the token,
+> registry, receipt book, maximum amount and attester share do not.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
 
 #### `attest`
 
@@ -1590,6 +2187,20 @@ Union.
 | `voucher_id` | `u64` | — |
 | `outcome_code` | `u32` | — |
 
+#### `attest_with_rating`
+
+`attest_with_rating(attester: Address, voucher_id: u64, rating: u32) -> Result<(), VoucherError>`
+
+> Attests like `attest`, additionally submitting a provider quality score
+> in `1..=5`. The score is forwarded to the registry, which keeps a
+> running total and count per provider for `provider_rating` queries.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `attester` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `rating` | `u32` | — |
+
 #### `attestations_left`
 
 `attestations_left(attester: Address) -> u32`
@@ -1599,6 +2210,61 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `attester` | `Address` | — |
+
+#### `cancel`
+
+`cancel(funder: Address, voucher_id: u64) -> Result<(), VoucherError>`
+
+> Cancels a funded voucher and refunds the funder in full, with no fee.
+>
+> Only the voucher's funder may cancel it (`NotAuthorized`), and only
+> while it is still `Funded` (`InvalidStatus`): after the clinic has
+> claimed it, the clinic is expecting to be paid for care that may
+> already have happened, so the refund paths are `decline`, `release`
+> and `refund` instead. Cancelling twice is refused by the same status
+> check, because the first cancel leaves the voucher `Refunded`.
+>
+> The money moves through `pay_back`, the same path `refund` and
+> `decline` use, so the running escrow total, the clinic's exposure and
+> the persistent TTL are handled exactly as they are for any other
+> refund. The voucher keeps the terminal `Refunded` status: no new
+> status variant is introduced, so existing indexers, `statuses` callers
+> and the sponsor desk keep decoding it unchanged. `voucher_cancelled`
+> records *why* it was refunded.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `voucher_id` | `u64` | — |
+
+#### `cancel_recurring_template`
+
+`cancel_recurring_template(funder: Address, template_id: u64) -> Result<(), VoucherError>`
+
+> Materialises the next due instalment as an ordinary voucher.
+>
+> Anyone may call it: the funder's authorisation is carried by the token
+> transfer the funding itself makes, and letting a keeper trigger a due
+> instalment is the point of a standing instruction.
+> Alias of `cancel_recurring_voucher`, named after the template it
+> cancels.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `template_id` | `u64` | — |
+
+#### `cancel_recurring_voucher`
+
+`cancel_recurring_voucher(funder: Address, template_id: u64) -> Result<(), VoucherError>`
+
+> Stops every future instalment. Only the funder may cancel; vouchers
+> already materialised keep their ordinary lifecycle.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `template_id` | `u64` | — |
 
 #### `check_voucher_expiry`
 
@@ -1651,6 +2317,72 @@ Union.
 | `voucher_id` | `u64` | — |
 | `secret` | `Bytes` | — |
 
+#### `clinic_aggregates`
+
+`clinic_aggregates(provider: Address) -> Vec<StatusAggregate>`
+
+> Counts and totals of one clinic's vouchers in each status.
+>
+> Same rows and order as `status_aggregates`, scoped to `provider` across
+> all its services. A reassigned beneficiary reference does not change
+> these totals; a redirect moves the voucher from the old clinic's bucket
+> to the new one.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `provider` | `Address` | — |
+
+#### `contract_info`
+
+`contract_info() -> ContractInfo`
+
+> The build and the optional features this deployment runs.
+>
+> Written to instance storage when the contract is initialised and
+> refreshed by `migrate`. External tools and the indexer read it to see
+> which build and optional features a deployment runs. No signature is
+> required.
+
+#### `create_recurring_template`
+
+`create_recurring_template(funder: Address, beneficiary_ref: BytesN<32>, provider: Address, service_code: u32, amount: i128, interval_secs: u64, first_at: u64, count: u32) -> Result<u64, VoucherError>`
+
+> The same call under the name the test suite and the client libraries
+> use. Kept because both names were published.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `beneficiary_ref` | `BytesN<32>` | — |
+| `provider` | `Address` | — |
+| `service_code` | `u32` | — |
+| `amount` | `i128` | — |
+| `interval_secs` | `u64` | — |
+| `first_at` | `u64` | — |
+| `count` | `u32` | — |
+
+#### `create_recurring_voucher`
+
+`create_recurring_voucher(funder: Address, beneficiary_ref: BytesN<32>, provider: Address, service_code: u32, amount: i128, interval_secs: u64, first_at: u64, count: u32) -> Result<u64, VoucherError>`
+
+> Creates a recurring voucher template: a standing instruction to fund
+> the same care repeatedly.
+>
+> The template escrows nothing. Each due instalment is materialised as an
+> ordinary voucher, so a funder whose balance runs out simply fails to
+> materialise the next one instead of having money locked up front.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `beneficiary_ref` | `BytesN<32>` | — |
+| `provider` | `Address` | — |
+| `service_code` | `u32` | — |
+| `amount` | `i128` | — |
+| `interval_secs` | `u64` | — |
+| `first_at` | `u64` | — |
+| `count` | `u32` | — |
+
 #### `create_voucher`
 
 `create_voucher(funder: Address, beneficiary_ref: BytesN<32>, provider: Address, service_code: u32, amount: i128, expires_at: u64) -> Result<u64, VoucherError>`
@@ -1694,6 +2426,24 @@ Union.
 | `amount` | `i128` | — |
 | `expires_at` | `u64` | — |
 | `expected_price` | `i128` | — |
+
+#### `create_voucher_with_memo`
+
+`create_voucher_with_memo(funder: Address, beneficiary_ref: BytesN<32>, provider: Address, service_code: u32, amount: i128, expires_at: u64, memo: Option<{"value_type":{"bytes_n":{"n":32}}}>) -> Result<u64, VoucherError>`
+
+> `create_voucher` with an optional 32-byte memo, for example an external
+> payment reference or an invoice id. `None` leaves the field empty, the
+> same as `create_voucher`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `beneficiary_ref` | `BytesN<32>` | — |
+| `provider` | `Address` | — |
+| `service_code` | `u32` | — |
+| `amount` | `i128` | — |
+| `expires_at` | `u64` | — |
+| `memo` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | — |
 
 #### `create_voucher_with_options`
 
@@ -1757,6 +2507,24 @@ Union.
 | `voucher_id` | `u64` | — |
 | `reason_code` | `u32` | — |
 
+#### `dispute_priority`
+
+`dispute_priority(voucher_id: u64) -> Result<i128, VoucherError>`
+
+> Priority score for a disputed voucher: higher is more urgent.
+>
+> The score is `amount * (age_seconds + 1)`, where `age_seconds` is the
+> time since the voucher was disputed (`now - disputed_at`). A larger
+> voucher, or an older dispute, scores higher. Integers throughout; the
+> score saturates at `i128::MAX` rather than overflowing.
+>
+> Only `Disputed` vouchers have a priority: any other status returns
+> `InvalidStatus`. The admin UI reads this view and sorts by score.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `voucher_id` | `u64` | — |
+
 #### `escrow_summary`
 
 `escrow_summary() -> Result<(i128, i128), VoucherError>`
@@ -1772,11 +2540,41 @@ Union.
 >
 > No authorisation: anyone may run the check.
 
+#### `extend_expiry`
+
+`extend_expiry(funder: Address, voucher_id: u64, new_expires_at: u64) -> Result<(), VoucherError>`
+
+> Lets a funder extend a voucher's expiry when the voucher is still
+> `Funded`. The new expiry must be strictly later than the current one.
+> Once the window passes, the voucher behaves as normal (can be claimed,
+> attested, settled, or refunded at the new expiry).
+>
+> Errors:
+>
+> - `NotAuthorized` \xe2\x80\x94 the caller is not the voucher's funder.
+> - `InvalidStatus` \xe2\x80\x94 the voucher is no longer `Funded`.
+> - `InvalidExpiry` \xe2\x80\x94 `new_expires_at` is not strictly later than the
+> current `expires_at`.
+> - `InvalidStatus` \xe2\x80\x94 the voucher is `Claimed` or later (already past
+> the funded stage).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `new_expires_at` | `u64` | — |
+
 #### `get_attestation_cap`
 
 `get_attestation_cap() -> u32`
 
 > Most attestations one attester may make per UTC day.
+
+#### `get_claim_grace_period`
+
+`get_claim_grace_period() -> u64`
+
+> The configured claim grace period, or the default when never set.
 
 #### `get_config`
 
@@ -1833,8 +2631,7 @@ Union.
 
 `get_fee_bounds() -> (u32, u32)`
 
-> The band the protocol fee must lie in: `(0, MAX_FEE_BPS)` until
-> narrowed with `set_fee_bounds`.
+> The band the protocol fee must stay inside, as `(min_bps, max_bps)`.
 
 #### `get_max_escrow_per_provider`
 
@@ -1846,17 +2643,17 @@ Union.
 
 `get_pending_admin() -> Option<{"value_type":"address"}>`
 
+#### `get_pending_config`
+
+`get_pending_config() -> Option<{"value_type":{"udt":{"name":"PendingConfig"}}}>`
+
+> The configuration change waiting out its delay, or `None`.
+
 #### `get_pending_max_amount`
 
 `get_pending_max_amount() -> Option<{"value_type":{"tuple":{"value_types":["i128","u64"]}}}>`
 
 > Scheduled maximum amount and effective time, if a change is pending.
-
-#### `get_pending_upgrade_authority`
-
-`get_pending_upgrade_authority() -> Option<{"value_type":"address"}>`
-
-> The nominee awaiting `accept_upgrade_authority`, if any.
 
 #### `get_presence_threshold`
 
@@ -1865,11 +2662,22 @@ Union.
 > Value above which a voucher must carry a presence commitment; `0`
 > means the protocol imposes no requirement.
 
-#### `get_rounding_policy`
+#### `get_recurring_voucher`
 
-`get_rounding_policy() -> RoundingPolicy`
+`get_recurring_voucher(template_id: u64) -> Result<RecurringVoucher, VoucherError>`
 
-> The active fee-rounding policy. `Down` when the admin never set one.
+> Reads a recurring template.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `template_id` | `u64` | — |
+
+#### `get_settlement_delay`
+
+`get_settlement_delay() -> u64`
+
+> Seconds held after `dispute_deadline` before `settle` may run; `0`
+> means no extra hold.
 
 #### `get_storage_version`
 
@@ -1919,6 +2727,31 @@ Union.
 | `attester_share_bps` | `u32` | — |
 | `fee_account` | `Address` | — |
 
+#### `is_address_sanctioned`
+
+`is_address_sanctioned(address: Address) -> bool`
+
+> Whether `address` is blocked. Always false while screening is off, so
+> a denylist left behind by a previous admin has no effect on its own.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `address` | `Address` | — |
+
+#### `is_address_screening_enabled`
+
+`is_address_screening_enabled() -> bool`
+
+> Whether the screening hook is on.
+
+#### `materialize_recurring_voucher`
+
+`materialize_recurring_voucher(template_id: u64) -> Result<u64, VoucherError>`
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `template_id` | `u64` | — |
+
 #### `migrate`
 
 `migrate(admin: Address) -> Result<(), VoucherError>`
@@ -1932,34 +2765,6 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `admin` | `Address` | — |
-
-#### `next_action`
-
-`next_action(voucher_id: u64) -> Result<(NextAction, u64), VoucherError>`
-
-> The next step this protocol expects for a voucher, and the ledger
-> time by which it must happen \xe2\x80\x94 so a client can show what to do next
-> without inferring it from `status` and the timestamp fields itself.
->
-> Matches the lifecycle in `VoucherStatus`'s docs exactly:
-> - `Funded` \xe2\x86\x92 `Claim` by `expires_at`.
-> - `Claimed` \xe2\x86\x92 `Attest` by `expires_at + CLAIM_GRACE_SECS` (the
-> provider's own `release_claim` is also valid here, with no deadline).
-> - `Attested` \xe2\x86\x92 `Settle` by `dispute_deadline` (the funder's `dispute`
-> is also valid here, before that deadline).
-> - `Disputed` \xe2\x86\x92 `ResolveDispute` by `disputed_at + DISPUTE_RESOLUTION_SECS`.
-> - `Settled` or `Refunded` \xe2\x86\x92 `None`, deadline `0`: terminal, nothing
-> more happens.
->
-> Once a deadline passes, `refund` becomes the alternative action for
-> every non-terminal status above; this view reports the forward-moving
-> action due first, not that fallback.
->
-> A view: it never bumps the voucher's TTL, like `statuses`.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `voucher_id` | `u64` | — |
 
 #### `next_voucher_id`
 
@@ -1979,19 +2784,29 @@ Union.
 | `admin` | `Address` | — |
 | `new_admin` | `Address` | — |
 
-#### `propose_upgrade_authority`
+#### `propose_config`
 
-`propose_upgrade_authority(upgrade_authority: Address, new_upgrade_authority: Address) -> Result<(), VoucherError>`
+`propose_config(admin: Address, fee_bps: u32, dispute_window: u64, fee_account: Address) -> Result<(), VoucherError>`
 
-> Nominates a new upgrade authority, distinct from the operational
-> `admin`. Takes effect only once they accept. See issue #406: the
-> admin that runs day-to-day operations should not also hold upgrade
-> power, so `upgrade` checks this authority, never `Config.admin`.
+> Proposes a new fee, default dispute window and fee account.
+>
+> The change is announced first and can only be activated by
+> `apply_config` after `CONFIG_CHANGE_DELAY_SECS` (72 hours), so a fee
+> rise cannot land without warning. The fee must not exceed
+> `MAX_FEE_BPS` (`InvalidFee`) and must still cover
+> `attester_share_bps` (`InvalidAttesterShare`), which is carved out of
+> it. The dispute window must lie within the admin-set bounds
+> (`InvalidDisputeWindow`).
+>
+> A voucher already funded keeps the fee it snapshotted; see `Voucher`.
+> Proposing again replaces the pending change and restarts the delay.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `upgrade_authority` | `Address` | — |
-| `new_upgrade_authority` | `Address` | — |
+| `admin` | `Address` | — |
+| `fee_bps` | `u32` | — |
+| `dispute_window` | `u64` | — |
+| `fee_account` | `Address` | — |
 
 #### `quote`
 
@@ -2229,6 +3044,18 @@ Union.
 | `max_amount` | `i128` | — |
 | `effective_at` | `u64` | — |
 
+#### `set_address_screening`
+
+`set_address_screening(admin: Address, enabled: bool) -> Result<(), VoucherError>`
+
+> Turns the optional address screening hook on or off. Off by default, so
+> a deployment that does not need it is unaffected.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `enabled` | `bool` | — |
+
 #### `set_attestation_cap`
 
 `set_attestation_cap(admin: Address, cap: u32) -> Result<(), VoucherError>`
@@ -2242,6 +3069,22 @@ Union.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 | `cap` | `u32` | — |
+
+#### `set_claim_grace_period`
+
+`set_claim_grace_period(admin: Address, period: u64) -> Result<(), VoucherError>`
+
+> Sets how long a claimed but unattested voucher waits past its expiry
+> before the funder may take the money back.
+>
+> An attester that is merely slow must not cost a clinic care it has
+> already given, so the window is configurable within bounds rather than
+> fixed. It applies to later refund calculations, not retroactively.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `period` | `u64` | — |
 
 #### `set_dispute_bond_bps`
 
@@ -2306,42 +3149,6 @@ Union.
 | `admin` | `Address` | — |
 | `intervals` | `Vec<u64>` | — |
 
-#### `set_fee_bounds`
-
-`set_fee_bounds(admin: Address, min: u32, max: u32) -> Result<(), VoucherError>`
-
-> Sets the band `set_fee_bps` must keep the protocol fee inside.
->
-> `min` must be no more than `max`, and `max` no more than
-> `MAX_FEE_BPS` (`FeeOutOfBounds` otherwise): the band can only narrow
-> the protocol-wide ceiling, never widen it. Does not itself change the
-> current fee, even if it now falls outside the new band; the next
-> `set_fee_bps` must bring it back inside.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `admin` | `Address` | — |
-| `min` | `u32` | — |
-| `max` | `u32` | — |
-
-#### `set_fee_bps`
-
-`set_fee_bps(admin: Address, fee_bps: u32) -> Result<(), VoucherError>`
-
-> Changes the protocol fee, in basis points.
->
-> Rejected with `FeeOutOfBounds` unless `fee_bps` lies inside the
-> current band from `get_fee_bounds` (or the protocol-wide
-> `MAX_FEE_BPS` ceiling, until the band has been narrowed), and with
-> `InvalidAttesterShare` if it would drop below the attester share.
-> Applies to vouchers funded afterwards; a voucher already funded keeps
-> the fee quoted when it was funded.
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `admin` | `Address` | — |
-| `fee_bps` | `u32` | — |
-
 #### `set_max_escrow_per_provider`
 
 `set_max_escrow_per_provider(admin: Address, max: i128) -> Result<(), VoucherError>`
@@ -2359,6 +3166,22 @@ Union.
 | `admin` | `Address` | — |
 | `max` | `i128` | — |
 
+#### `set_memo`
+
+`set_memo(funder: Address, voucher_id: u64, memo: Option<{"value_type":{"bytes_n":{"n":32}}}>) -> Result<(), VoucherError>`
+
+> Sets or clears the memo on a `Funded` voucher.
+>
+> Only its funder may do so, and only before the clinic has claimed it:
+> after that the voucher's record is what the clinic acted on, and a
+> funder must not be able to rewrite it.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `funder` | `Address` | — |
+| `voucher_id` | `u64` | — |
+| `memo` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | — |
+
 #### `set_presence_threshold`
 
 `set_presence_threshold(admin: Address, threshold: i128) -> Result<(), VoucherError>`
@@ -2373,6 +3196,35 @@ Union.
 | --- | --- | --- |
 | `admin` | `Address` | — |
 | `threshold` | `i128` | — |
+
+#### `set_sanctioned_address`
+
+`set_sanctioned_address(admin: Address, address: Address, sanctioned: bool) -> Result<(), VoucherError>`
+
+> Adds an address to the screening denylist or removes it.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `address` | `Address` | — |
+| `sanctioned` | `bool` | — |
+
+#### `set_settlement_delay`
+
+`set_settlement_delay(admin: Address, delay: u64) -> Result<(), VoucherError>`
+
+> Sets the hold period between the dispute deadline and settlement.
+>
+> `delay` is seconds added after `dispute_deadline`; `0`, the default,
+> restores immediate settlement once the dispute window closes. During the
+> hold `settle` fails with `SettlementDelayActive`, giving the admin time
+> to review. The delay is read when `settle` runs, so a change applies to
+> every attested voucher not yet settled.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `delay` | `u64` | — |
 
 #### `set_transfer_enabled`
 
@@ -2398,6 +3250,47 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `voucher_id` | `u64` | — |
+
+#### `settle_batch`
+
+`settle_batch(voucher_ids: Vec<u64>) -> Result<Vec<u64>, VoucherError>`
+
+> Settles up to `MAX_SETTLE_BATCH` vouchers in one call and returns the
+> ids that were settled.
+>
+> Permissionless, like `settle`, and it uses exactly the same eligibility
+> checks. A voucher that is unknown, already settled or refunded, still
+> inside its dispute window, or otherwise ineligible is skipped rather
+> than reverting the batch, so a keeper can hand it a wallet's worth of
+> ids without filtering them first. The returned vector contains only the
+> ids that settled, in the order given.
+>
+> Each settlement keeps its own care receipt and its own
+> `voucher_settled` event; batching changes how many vouchers one
+> transaction may trigger, not what a settlement records. Transfers are
+> not grouped by clinic: each voucher pays its clinic, attester and fee
+> account separately, so the receipts, events and balance checks stay
+> per voucher.
+>
+> More than `MAX_SETTLE_BATCH` ids fail the whole call with
+> `BatchTooLarge`; the limit is measured against the network's per
+> invocation write and ledger-entry caps, not guessed. See the contract
+> refe
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `voucher_ids` | `Vec<u64>` | — |
+
+#### `status_aggregates`
+
+`status_aggregates() -> Vec<StatusAggregate>`
+
+> Counts and totals of vouchers in each status across all clinics.
+>
+> Returned in `VoucherStatus` order (0 `Funded` through 5 `Refunded`),
+> one row per status including empty buckets. Maintained on every voucher
+> write, so the indexer can reconcile its event-derived projections
+> against these totals without scanning vouchers.
 
 #### `statuses`
 
@@ -2445,14 +3338,13 @@ Union.
 
 #### `upgrade`
 
-`upgrade(upgrade_authority: Address, new_wasm_hash: BytesN<32>) -> Result<(), VoucherError>`
+`upgrade(admin: Address, new_wasm_hash: BytesN<32>) -> Result<(), VoucherError>`
 
-> Upgrades the contract's Wasm byte-code in place. Requires the
-> upgrade authority, not the operational `admin` \xe2\x80\x94 see issue #406.
+> Upgrades the contract's Wasm byte-code in place. Admin only.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `upgrade_authority` | `Address` | — |
+| `admin` | `Address` | — |
 | `new_wasm_hash` | `BytesN<32>` | — |
 
 #### `version`
@@ -2501,6 +3393,33 @@ Union.
 
 ### Events
 
+#### `address_sanction_changed`
+
+Struct `AddressSanctionChanged`; data format `map`.
+
+> The admin added an address to the screening denylist or removed it.
+
+Topics: `address_sanction_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `address` | data | `Address` | — |
+| `sanctioned` | data | `bool` | — |
+
+#### `address_screening_changed`
+
+Struct `AddressScreeningChanged`; data format `map`.
+
+> The admin turned the optional address screening hook on or off.
+
+Topics: `address_screening_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `enabled` | data | `bool` | — |
+
 #### `admin_changed`
 
 Struct `AdminChanged`; data format `map`.
@@ -2538,6 +3457,20 @@ Topics: `attestation_cap_changed`
 | `admin` | topic list | `Address` | — |
 | `cap` | data | `u32` | — |
 
+#### `claim_grace_period_changed`
+
+Struct `ClaimGracePeriodChanged`; data format `map`.
+
+> The admin changed how long a claimed voucher may wait for attestation
+> after expiry before the funder can take the money back.
+
+Topics: `claim_grace_period_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `period` | data | `u64` | — |
+
 #### `claim_released`
 
 Struct `ClaimReleased`; data format `map`.
@@ -2566,6 +3499,38 @@ Topics: `co_funder_refunded`
 | `co_funder` | topic list | `Address` | — |
 | `voucher_id` | data | `u64` | — |
 | `amount` | data | `i128` | — |
+
+#### `config_changed`
+
+Struct `ConfigChanged`; data format `map`.
+
+> A proposed configuration change was activated.
+
+Topics: `config_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `fee_bps` | data | `u32` | — |
+| `dispute_window` | data | `u64` | — |
+| `fee_account` | data | `Address` | — |
+
+#### `config_proposed`
+
+Struct `ConfigProposed`; data format `map`.
+
+> A fee, dispute window and fee account were proposed; they take effect no
+> earlier than `effective_at`.
+
+Topics: `config_proposed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `fee_bps` | data | `u32` | — |
+| `dispute_window` | data | `u64` | — |
+| `fee_account` | data | `Address` | — |
+| `effective_at` | data | `u64` | Earliest ledger time at which `apply_config` may activate it. |
 
 #### `dispute_bond_changed`
 
@@ -2700,33 +3665,6 @@ Topics: `escrow_cap_warning`
 | `cap` | data | `i128` | — |
 | `bps` | data | `u32` | — |
 
-#### `fee_bounds_changed`
-
-Struct `FeeBoundsChanged`; data format `map`.
-
-> The admin changed the band `set_fee_bps` must keep `fee_bps` inside.
-
-Topics: `fee_bounds_changed`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `admin` | topic list | `Address` | — |
-| `min_fee_bps` | data | `u32` | — |
-| `max_fee_bps` | data | `u32` | — |
-
-#### `fee_bps_changed`
-
-Struct `FeeBpsChanged`; data format `map`.
-
-> The admin changed the protocol fee, in basis points.
-
-Topics: `fee_bps_changed`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `admin` | topic list | `Address` | — |
-| `fee_bps` | data | `u32` | — |
-
 #### `initialized`
 
 Struct `Initialized`; data format `map`.
@@ -2764,6 +3702,71 @@ Topics: `presence_threshold_changed`
 | --- | --- | --- | --- |
 | `admin` | topic list | `Address` | — |
 | `threshold` | data | `i128` | — |
+
+#### `recurring_voucher_cancelled`
+
+Struct `RecurringVoucherCancelled`; data format `map`.
+
+> A funder stopped every future instalment of a standing instruction.
+
+Topics: `recurring_voucher_cancelled`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `funder` | topic list | `Address` | — |
+| `template_id` | data | `u64` | — |
+
+#### `recurring_voucher_created`
+
+Struct `RecurringVoucherCreated`; data format `map`.
+
+> A funder set up a standing instruction to fund the same care repeatedly.
+
+Topics: `recurring_voucher_created`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `funder` | topic list | `Address` | — |
+| `template_id` | data | `u64` | — |
+| `provider` | data | `Address` | — |
+| `service_code` | data | `u32` | — |
+| `amount` | data | `i128` | — |
+
+#### `retry_hint`
+
+Struct `RetryHint`; data format `map`.
+
+> Published when a cross-contract call fails for a reason a later retry can
+> fix, such as hitting a host resource limit.
+>
+> `target` is the contract that was called and `function` is the function
+> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
+> the next attempt and `retry_at` is the ledger timestamp to retry at.
+
+Topics: `retry_hint`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `target` | topic list | `Address` | — |
+| `function` | topic list | `Symbol` | — |
+| `attempt` | data | `u32` | — |
+| `delay_secs` | data | `u64` | — |
+| `retry_at` | data | `u64` | — |
+
+#### `settlement_delay_changed`
+
+Struct `SettlementDelayChanged`; data format `map`.
+
+> The admin changed the hold period between attestation and settlement.
+> `delay` is the number of seconds added after `dispute_deadline` before
+> `settle` may release funds; 0 means no extra hold.
+
+Topics: `settlement_delay_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `delay` | data | `u64` | — |
 
 #### `transfer_gate_changed`
 
@@ -2822,6 +3825,20 @@ Topics: `voucher_attested`
 | `remaining_today` | data | `u32` | Appended: attestations this attester has left today (UTC), so a burst from one key is visible to the indexer as it happens. |
 | `outcome_code` | data | `u32` | Appended: bounded clinical outcome code from `attest_with_outcome` (`OUTCOME_UNSPECIFIED` when attested with plain `attest`). |
 
+#### `voucher_cancelled`
+
+Struct `VoucherCancelled`; data format `map`.
+
+> A funded voucher was cancelled by its funder and refunded in full.
+
+Topics: `voucher_cancelled`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `funder` | topic list | `Address` | — |
+| `voucher_id` | data | `u64` | — |
+| `amount` | data | `i128` | — |
+
 #### `voucher_claimed`
 
 Struct `VoucherClaimed`; data format `map`.
@@ -2868,7 +3885,6 @@ Topics: `voucher_created`
 | `amount` | data | `i128` | — |
 | `created_at` | data | `u64` | — |
 | `expires_at` | data | `u64` | — |
-| `purpose_tag` | data | `Option<{"value_type":"string"}>` | Appended: the funder's optional accounting tag (`VoucherOptions.purpose_tag`), or `None` when not set. |
 
 #### `voucher_declined`
 
@@ -2918,6 +3934,34 @@ Topics: `voucher_expiring_soon`
 | `interval_secs` | data | `u64` | The configured interval (seconds before expiry) this warning is for. |
 | `now` | data | `u64` | — |
 
+#### `voucher_extended`
+
+Struct `VoucherExtended`; data format `map`.
+
+> Fired when a funder extends a voucher's expiry.
+
+Topics: `voucher_extended`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `funder` | topic list | `Address` | — |
+| `voucher_id` | data | `u64` | — |
+| `old_expires_at` | data | `u64` | — |
+| `new_expires_at` | data | `u64` | — |
+
+#### `voucher_memo_set`
+
+Struct `VoucherMemoSet`; data format `map`.
+
+> A funder set or cleared the memo on a voucher it funded.
+
+Topics: `voucher_memo_set`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `funder` | topic list | `Address` | — |
+| `voucher_id` | data | `u64` | — |
+
 #### `voucher_reassigned`
 
 Struct `VoucherReassigned`; data format `map`.
@@ -2930,6 +3974,23 @@ Topics: `voucher_reassigned`
 | `voucher_id` | data | `u64` | — |
 | `old_ref` | data | `BytesN<32>` | — |
 | `new_ref` | data | `BytesN<32>` | — |
+
+#### `voucher_redeemed_in_grace`
+
+Struct `VoucherRedeemedInGrace`; data format `map`.
+
+> Fired when a voucher is claimed while its provider is deactivated but
+> still inside the deactivation grace period. The claim succeeds, and this
+> warning tells indexers and funders that the provider is not currently
+> active.
+
+Topics: `voucher_redeemed_in_grace`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `provider` | topic list | `Address` | — |
+| `voucher_id` | data | `u64` | — |
+| `grace_until` | data | `u64` | — |
 
 #### `voucher_redirected`
 
@@ -2973,7 +4034,6 @@ Topics: `voucher_settled`
 | `service_code` | data | `u32` | Appended, after the original fields: the gross amount escrowed, beside the `net` and `fee` that were paid out. |
 | `amount` | data | `i128` | — |
 | `attester_share` | data | `i128` | Appended: the part of `fee` routed to the attester. The fee account received `fee - attester_share`, so `net + fee == amount`. |
-| `purpose_tag` | data | `Option<{"value_type":"string"}>` | Appended: the same accounting tag the voucher was funded with (`VoucherOptions.purpose_tag`), or `None` when not set. Echoed here too so a settlement can be grouped without looking the voucher up. |
 
 #### `voucher_transferred`
 
@@ -3049,8 +4109,32 @@ Topics: `voucher_transferred`
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). |
 | 56 | `TransfersDisabled` | Beneficiary transfers are disabled; the admin has not opted in. |
+| 57 | `Reentrant` | A shared helper refused a re-entrant call (sci-common's guard). |
+| 58 | `NoPendingConfig` | `apply_config` ran with no configuration change proposed. Numbered 58 rather than the 52 it carried when the delayed-config feature landed: `ReceiptMintFailed` took 52 on another branch, and error codes are never renumbered once a client has seen them. |
+| 59 | `ConfigChangeNotReady` | A proposed configuration change has not reached its effective time. |
+| 60 | `BatchTooLarge` | `settle_batch` was given more vouchers than `MAX_SETTLE_BATCH`. |
+| 61 | `MemoNotAllowed` | The memo can only be set or cleared while the voucher is still `Funded`: once the clinic has claimed it, the terms are fixed. |
+| 62 | `AddressSanctioned` | The address is blocked by the optional sanctioned-address hook. Numbered after the codes this branch already used: error numbers are an external interface, so an existing one is never renumbered. The branch this feature came from gave it 48, which `TokenAmountMismatch` and the codes around it already hold here. |
+| 63 | `InvalidClaimGracePeriod` | The configured claim grace period is outside the allowed bounds. |
+| 64 | `InvalidRecurringVoucher` | The recurring template or its remaining instalments are invalid. |
+| 65 | `RecurringVoucherCancelled` | The recurring template is cancelled or no longer has instalments. |
+| 66 | `EmptyBatch` | `resolve_stale_disputes` was called with an empty list of ids. |
+| 67 | `SettlementDelayActive` | `settle` was called during the admin-configured hold period after the dispute window closed, while the admin still has time to review. Numbered after the codes this branch already used; the branch this feature came from gave it 54, which `InvalidExpiryWarningInterval` holds here. |
+| 68 | `ServiceAtCapacity` | The clinic already has as many active vouchers for this service as the per-service capacity it declared in the registry. Numbered after the codes this branch already used; the branch this feature came from gave it 54. |
+| 69 | `InvalidRating` | A provider rating given to `attest_with_rating` is outside 1..=5. |
 
 ### Types
+
+#### `Aggregate`
+
+Struct.
+
+> A count and amount total for one status bucket, as it is stored.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `count` | `u32` | — |
+| `total` | `i128` | — |
 
 #### `Config`
 
@@ -3099,6 +4183,22 @@ Struct.
 | `owner` | `Address` | — |
 | `tag` | `String` | — |
 
+#### `ContractInfo`
+
+Struct.
+
+> The version of one contract build and the bitfield of its enabled features.
+>
+> `version` is packed as `major << 16 | minor << 8 | patch`. `features` has
+> one bit per feature: bit N is set when the feature it names is enabled.
+> Bits are added, never reassigned, so an external tool can remember what a
+> bit meant in an older build.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `features` | `u64` | — |
+| `version` | `u32` | — |
+
 #### `CreateContractHostFnContext`
 
 Struct.
@@ -3141,6 +4241,78 @@ Struct.
 | --- | --- | --- |
 | `value` | `i128` | — |
 | `vouchers` | `u32` | — |
+
+#### `Paused`
+
+Struct.
+
+> Wrapper around a boolean stored in persistent storage, indicating whether
+> the contract is currently paused.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `bool` | — |
+
+#### `PausedChanged`
+
+Struct.
+
+> Event emitted when the pause state changes.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `paused` | `bool` | The new pause state. |
+
+#### `PendingConfig`
+
+Struct.
+
+> A fee, dispute window and fee account proposed by `propose_config` and
+> waiting out `CONFIG_CHANGE_DELAY_SECS` before `apply_config` may activate
+> it.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `dispute_window` | `u64` | — |
+| `effective_at` | `u64` | Earliest ledger time at which `apply_config` may activate this change. |
+| `fee_account` | `Address` | — |
+| `fee_bps` | `u32` | — |
+
+#### `RecurringVoucher`
+
+Struct.
+
+> A funder's standing instruction to fund the same care repeatedly.
+>
+> The template itself escrows nothing: each due instalment is materialised
+> as an ordinary voucher, so a funder who runs out of balance simply fails
+> to materialise the next one rather than having money locked up front.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `amount` | `i128` | — |
+| `beneficiary_ref` | `BytesN<32>` | — |
+| `cancelled` | `bool` | — |
+| `funder` | `Address` | — |
+| `id` | `u64` | — |
+| `interval_secs` | `u64` | — |
+| `next_at` | `u64` | — |
+| `provider` | `Address` | — |
+| `remaining` | `u32` | — |
+| `service_code` | `u32` | — |
+
+#### `StatusAggregate`
+
+Struct.
+
+> One row of the read-only aggregate views: a status with its current count
+> and total escrowed amount.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `count` | `u32` | — |
+| `status` | `VoucherStatus` | — |
+| `total` | `i128` | — |
 
 #### `StatusTotals`
 
@@ -3194,6 +4366,8 @@ Struct.
 | `15` | `u32` | — |
 | `16` | `Option<{"value_type":"address"}>` | — |
 | `17` | `i128` | — |
+| `18` | `u32` | — |
+| `19` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | — |
 
 #### `StoredVoucherV1`
 
@@ -3311,6 +4485,65 @@ Struct.
 | `14` | `u32` | — |
 | `15` | `u32` | — |
 
+#### `StoredVoucherV6`
+
+Struct.
+
+> The eighteen-value layout written before the fee was snapshotted at
+> funding. A voucher decoded from it reports `UNKNOWN_FEE_BPS` and settles
+> at the fee in force at settlement time.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `Address` | — |
+| `1` | `BytesN<32>` | — |
+| `2` | `Address` | — |
+| `3` | `u32` | — |
+| `4` | `i128` | — |
+| `5` | `VoucherStatus` | — |
+| `6` | `u64` | — |
+| `7` | `u64` | — |
+| `8` | `u64` | — |
+| `9` | `u64` | — |
+| `10` | `u64` | — |
+| `11` | `Option<{"value_type":"address"}>` | — |
+| `12` | `u32` | — |
+| `13` | `u64` | — |
+| `14` | `u32` | — |
+| `15` | `u32` | — |
+| `16` | `Option<{"value_type":"address"}>` | — |
+| `17` | `i128` | — |
+
+#### `StoredVoucherV7`
+
+Struct.
+
+> The nineteen-value layout written before the memo field existed. A
+> voucher decoded from it reports no memo, which is what every voucher
+> written then had.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `Address` | — |
+| `1` | `BytesN<32>` | — |
+| `2` | `Address` | — |
+| `3` | `u32` | — |
+| `4` | `i128` | — |
+| `5` | `VoucherStatus` | — |
+| `6` | `u64` | — |
+| `7` | `u64` | — |
+| `8` | `u64` | — |
+| `9` | `u64` | — |
+| `10` | `u64` | — |
+| `11` | `Option<{"value_type":"address"}>` | — |
+| `12` | `u32` | — |
+| `13` | `u64` | — |
+| `14` | `u32` | — |
+| `15` | `u32` | — |
+| `16` | `Option<{"value_type":"address"}>` | — |
+| `17` | `i128` | — |
+| `18` | `u32` | — |
+
 #### `SubContractInvocation`
 
 Struct.
@@ -3346,8 +4579,10 @@ Struct.
 | `dispute_deadline` | `u64` | Earliest ledger time at which `settle` may run. Zero until attested. |
 | `disputed_at` | `u64` | Ledger time when `dispute` moved this voucher to `Disputed`. Zero until disputed. |
 | `expires_at` | `u64` | — |
+| `fee_bps` | `u32` | The protocol fee, in basis points, in force when this voucher was funded. Settlement uses this stored value, not the current global `fee_bps`, so a later configuration change cannot alter the terms a funder was quoted. `quote` still uses the current configuration because it prices new vouchers. A voucher written before this field existed decodes with `UNKNOWN_FEE_BPS` and settles at the fee in force at settlement time, exactly as it did before the snapshot existed. |
 | `funder` | `Address` | — |
 | `id` | `u64` | — |
+| `memo` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | Optional 32-byte memo the funder attached, for example an external payment reference or an invoice id. The contract never reads it; it is there so a funder's own books and the ledger can be reconciled without a side channel. A voucher written before this field existed decodes with `None`. |
 | `outcome_code` | `u32` | Clinical outcome code recorded by the attester alongside attestation; zero (`OUTCOME_UNSPECIFIED`) means `attest` was used instead of `attest_with_outcome`, or no outcome was given. |
 | `provider` | `Address` | — |
 | `response_code` | `u32` | Clinic's response to a dispute; zero means no response was submitted. |
@@ -3366,38 +4601,8 @@ Struct.
 | Field | Type | Description |
 | --- | --- | --- |
 | `dispute_window` | `Option<{"value_type":"u64"}>` | Seconds the funder has to dispute after attestation, in place of the protocol-wide `Config.dispute_window`. Must lie within the dispute window bounds. |
+| `memo` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | Optional 32-byte memo stored on the voucher. See `Voucher::memo`. |
 | `presence_commitment` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | SHA-256 of a secret the funder gives the patient. When set, the clinic can only claim with `claim_with_proof`, revealing the secret, which shows it had the patient in front of it. |
-| `purpose_tag` | `Option<{"value_type":"string"}>` | A funder-set accounting tag, echoed back in `voucher_created` and `voucher_settled` so downstream accounting can group vouchers by program or purpose without an off-chain lookup. Bounded to `MAX_PURPOSE_TAG_LEN` bytes (`PurposeTagTooLong` otherwise). Carries no protocol meaning: the contract never reads it to make a decision. |
-
-#### `RoundingPolicy`
-
-Enum.
-
-> How fractional stroops from basis-point arithmetic are rounded.
->
-> The protocol fee is `amount * fee_bps / 10_000`. When this does not divide
-> evenly, the remainder must go somewhere. The policy decides where.
-
-| Case | Value | Description |
-| --- | --- | --- |
-| `Down` | 0 | Truncate toward zero \xe2\x80\x94 the clinic keeps the fraction. This is the implicit behaviour before the policy was configurable. |
-| `Nearest` | 1 | Round to the nearest stroop; ties go to the protocol. |
-| `Up` | 2 | Round up \xe2\x80\x94 the protocol keeps the fraction. |
-
-#### `NextAction`
-
-Enum.
-
-> The next step the protocol expects for a voucher, as returned by
-> `next_action`. New variants are added, never renumbered.
-
-| Case | Value | Description |
-| --- | --- | --- |
-| `Claim` | 0 | The provider should `claim` it before the deadline, or the funder may `refund` it once that deadline passes. |
-| `Attest` | 1 | A registry attester should `attest` delivery before the deadline, or the funder may `refund` it once that deadline passes. The provider's own `release_claim` is also valid at this stage, with no deadline. |
-| `Settle` | 2 | Anyone may `settle` it from the deadline onward; the funder may `dispute` it before then. |
-| `ResolveDispute` | 3 | The admin should `resolve_dispute` (or `resolve_split`) before the deadline, or the funder may `refund` it once that deadline passes. |
-| `None` | 4 | Terminal: `Settled` or `Refunded`. Nothing more happens. |
 
 #### `VoucherStatus`
 
@@ -3457,6 +4662,19 @@ Union.
 | `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
 | `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
 
+#### `ContractInfoKey`
+
+Union.
+
+> Shared instance-storage key for [`ContractInfo`].
+>
+> Every contract uses the same key, so a tool reading raw instance storage
+> finds the entry in the same place in each contract.
+
+| Case | Payload | Description |
+| --- | --- | --- |
+| `ContractInfo` | `()` | — |
+
 #### `DataKey`
 
 Union.
@@ -3477,12 +4695,19 @@ Union.
 | `Exposure` | `(Address)` | What a clinic currently has in escrow: see `Exposure`. |
 | `EscrowCap` | `()` | Most value one clinic may hold in escrow at once. Unset or 0 means unlimited. |
 | `PresenceThreshold` | `()` | Value above which a voucher must carry a presence commitment. Unset or 0 means no protocol-level requirement. |
+| `ClaimGracePeriod` | `()` | Configurable grace period after expiry for a claimed, unattested voucher. |
+| `AddressScreeningEnabled` | `()` | Whether the optional address screening hook is on. Off when absent. |
+| `SanctionedAddress` | `(Address)` | Addresses blocked by the optional screening hook. |
+| `RecurringVoucher` | `(u64)` | A recurring voucher template. |
+| `NextRecurringId` | `()` | Next recurring template id. |
 | `EscrowCapWarnBps` | `()` | Fraction of `EscrowCap`, in basis points, at which a clinic crossing it fires `EscrowCapWarning`. Unset or 0 disables the warning. |
 | `ExposureWarned` | `(Address)` | Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so the warning fires once per crossing instead of on every funding call while it stays above the threshold. |
-| `StatusTotals` | `(VoucherStatus)` | Running `(count, total amount)` of every voucher currently in this status. One entry per `VoucherStatus` variant, maintained incrementally on every status transition, so an indexer can cross-check its own projection cheaply instead of only trusting a full event replay. |
+| `StatusAggregate` | `(VoucherStatus)` | Count and total amount of vouchers currently in a status, across every clinic. Maintained on every voucher write, so an indexer can cross-check its own projection cheaply instead of only trusting a full event replay. |
+| `ClinicStatusAggregate` | `(Address, VoucherStatus)` | The same count and total, scoped to one clinic. |
+| `ActiveServiceVouchers` | `(Address, u32)` | Vouchers the clinic has claimed for one service and not yet settled or refunded. Checked against the registry's per-service capacity at claim. |
+| `SettlementDelay` | `()` | Seconds between the dispute deadline and when `settle` may release funds. Unset means 0 (no extra hold). |
 | `StorageVersion` | `()` | Contract code / schema version for migrations. |
-| `UpgradeAuthority` | `()` | Address that may call `upgrade`, distinct from `Config.admin`. Set at `initialize` to the initial admin, then moved independently via `propose_upgrade_authority` / `accept_upgrade_authority`. |
-| `PendingUpgradeAuthority` | `()` | Address nominated by `propose_upgrade_authority`, awaiting `accept_upgrade_authority`. |
+| `PendingConfig` | `()` | A proposed fee and dispute-window change awaiting `apply_config`. |
 | `DisputeBondBps` | `()` | Bond a funder posts to dispute, in basis points of the voucher amount. Unset or 0 means disputing is free. |
 | `DisputeBond` | `(u64)` | Bond held for a voucher's open dispute. Absent when none was posted. |
 | `ExpiryWarningIntervals` | `()` | Seconds before a voucher expires at which `check_voucher_expiry` warns. Absent means the default intervals. |
@@ -3521,7 +4746,7 @@ Union.
 
 ## receipt
 
-26 functions, 1 error enum, 7 events, 16 custom types.
+32 functions, 1 error enum, 10 events, 24 custom types.
 
 ### Functions
 
@@ -3562,6 +4787,17 @@ Union.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `voucher_ids` | `Vec<u64>` | — |
+
+#### `contract_info`
+
+`contract_info() -> ContractInfo`
+
+> Numeric contract version and the bitfield of enabled features.
+>
+> Written to instance storage when the receipt book is initialised and
+> refreshed by `migrate`. External tools and the indexer read it to see
+> which build and optional features a deployment runs. No signature is
+> required.
 
 #### `correct_receipt`
 
@@ -3632,6 +4868,45 @@ Union.
 #### `get_receipt`
 
 `get_receipt(voucher_id: u64) -> Result<Receipt, ReceiptError>`
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `voucher_id` | `u64` | — |
+
+#### `get_receipt_chain_head`
+
+`get_receipt_chain_head() -> BytesN<32>`
+
+> Hash of the most recent receipt proof, or 32 zero bytes before the
+> first proof. This is the anchor an offline verifier compares a
+> proof's chain against.
+
+#### `get_receipt_proof`
+
+`get_receipt_proof(voucher_id: u64) -> Result<ReceiptProof, ReceiptError>`
+
+> The downloadable hash-chain proof for one receipt.
+>
+> The proof is self-contained: the receipt, its position in the chain,
+> the previous receipt's hash and its own hash. `receipt_hash` is
+> SHA-256 over this exact byte layout, so a light client can recompute
+> it with no network access:
+>
+> ```text
+> "SCI-RECEIPT-PROOF-V1"          domain separator, ASCII
+> chain_index                     u64 big-endian
+> voucher_id                      u64 big-endian
+> beneficiary_ref                 32 bytes
+> provider length                 u32 big-endian
+> provider                        StrKey bytes (UTF-8)
+> service_code                    u32 big-endian
+> amount, fee, net                i128 big-endian each
+> settled_at                      u64 big-endian
+> previous_hash                   32 bytes
+> ```
+>
+> A receipt minted before proofs existed has no chain position and
+> returns `ProofNotFound` rather than a fabricated proof.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -3898,6 +5173,21 @@ Union.
 | `admin` | `Address` | — |
 | `new_wasm_hash` | `BytesN<32>` | — |
 
+#### `verify_receipt_proof`
+
+`verify_receipt_proof(proof: ReceiptProof) -> bool`
+
+> Whether a proof is internally consistent: its split adds up and its
+> hash recomputes from its fields and previous hash.
+>
+> This is the same check a light client runs offline. It does not by
+> itself prove the receipt was minted here \xe2\x80\x94 that needs the proof's
+> chain to reach a trusted `get_receipt_chain_head`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `proof` | `ReceiptProof` | — |
+
 #### `version`
 
 `version() -> String`
@@ -4018,6 +5308,27 @@ Topics: `receipt_minted`
 | `amount` | data | `i128` | — |
 | `settled_at` | data | `u64` | — |
 
+#### `retry_hint`
+
+Struct `RetryHint`; data format `map`.
+
+> Published when a cross-contract call fails for a reason a later retry can
+> fix, such as hitting a host resource limit.
+>
+> `target` is the contract that was called and `function` is the function
+> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
+> the next attempt and `retry_at` is the ledger timestamp to retry at.
+
+Topics: `retry_hint`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `target` | topic list | `Address` | — |
+| `function` | topic list | `Symbol` | — |
+| `attempt` | data | `u32` | — |
+| `delay_secs` | data | `u64` | — |
+| `retry_at` | data | `u64` | — |
+
 #### `upgraded`
 
 Struct `Upgraded`; data format `map`.
@@ -4046,9 +5357,12 @@ Topics: `upgraded`
 | 8 | `NoPendingMinter` | — |
 | 9 | `MathOverflow` | A global or provider receipt count or total would have overflowed. Wrapping one would understate settled care, so the mint is refused. |
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. A receipt whose split does not add up would tell a clinic's accounts something the voucher never paid, so the mint is refused instead of storing it. |
-| 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. One call is capped so it cannot exceed the host's resource limits; split the ids and retry. |
-| 12 | `AlreadyCorrected` | This receipt has already been superseded by a correction; it cannot be corrected a second time. Correct the receipt that superseded it. |
-| 13 | `InvalidCorrection` | A correction must name a different voucher id than the receipt it corrects; re-using the original id would overwrite the audit trail. |
+| 11 | `BatchTooLarge` | A `bump` batch named more ids than `MAX_RECEIPTS_PER_BUMP`. One call is capped so it cannot exceed the host's resource limits; split the ids and retry. |
+| 12 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. |
+| 13 | `EmptyBatch` | `issue_receipts_batch` was called with an empty item list. |
+| 14 | `AlreadyCorrected` | This receipt has already been superseded by a correction; it cannot be corrected a second time. Correct the receipt that superseded it. |
+| 15 | `InvalidCorrection` | A correction must name a different voucher id than the receipt it corrects; re-using the original id would overwrite the audit trail. |
+| 16 | `ProofNotFound` | The receipt exists but was minted before hash-chain proofs, so it has no proof and none is fabricated for it. |
 
 ### Types
 
@@ -4099,6 +5413,22 @@ Struct.
 | `owner` | `Address` | — |
 | `tag` | `String` | — |
 
+#### `ContractInfo`
+
+Struct.
+
+> The version of one contract build and the bitfield of its enabled features.
+>
+> `version` is packed as `major << 16 | minor << 8 | patch`. `features` has
+> one bit per feature: bit N is set when the feature it names is enabled.
+> Bits are added, never reassigned, so an external tool can remember what a
+> bit meant in an older build.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `features` | `u64` | — |
+| `version` | `u32` | — |
+
 #### `CreateContractHostFnContext`
 
 Struct.
@@ -4125,6 +5455,27 @@ Struct.
 | `constructor_args` | `Vec<Val>` | — |
 | `executable` | `ContractExecutable` | — |
 | `salt` | `BytesN<32>` | — |
+
+#### `Paused`
+
+Struct.
+
+> Wrapper around a boolean stored in persistent storage, indicating whether
+> the contract is currently paused.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `bool` | — |
+
+#### `PausedChanged`
+
+Struct.
+
+> Event emitted when the pause state changes.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `paused` | `bool` | The new pause state. |
 
 #### `ProviderStats`
 
@@ -4155,7 +5506,10 @@ Struct.
 | --- | --- | --- |
 | `amount` | `i128` | The gross amount the voucher was worth when it settled. |
 | `beneficiary_ref` | `BytesN<32>` | — |
+| `correction_reason` | `Option<{"value_type":"string"}>` | Set only on a correction receipt: why the original was wrong. |
+| `corrects` | `Option<{"value_type":"u64"}>` | Set only on a correction receipt: the voucher id of the receipt it supersedes. `None` on an ordinary receipt. |
 | `created_at` | `u64` | Ledger time the voucher was funded, copied from the voucher at settlement. `settled_at - created_at` is the real elapsed time from funding to settlement, which is what a clinic's average settlement time is built from. Zero means the voucher's creation time was not recorded: the receipt was minted by a deployment that predates this field, or by a voucher contract that predates `mint_with_created_at`. Such a receipt is left out of the average rather than counted as settling instantly. |
+| `external_ref` | `Option<{"value_type":"string"}>` | Optional reference to an off-chain electronic health record identifier. Carries no patient health information: it is an opaque pointer supplied by the funder so a receipt can be linked to an external record. `None` when no external reference was supplied at funding time. |
 | `fee` | `i128` | The protocol fee taken from `amount` at settlement, in the same base units. Zero on receipts minted before the fee was recorded, which were written before the protocol recorded the split at all. |
 | `net` | `i128` | `amount - fee`: what the clinic actually received. A clinic's accounts read this rather than having to pair a receipt with a settlement event. On a receipt minted before the fee was recorded it is `amount`, the only amount that receipt knows. Always `net + fee == amount`. |
 | `provider` | `Address` | — |
@@ -4163,6 +5517,28 @@ Struct.
 | `settled_at` | `u64` | — |
 | `superseded_by` | `Option<{"value_type":"u64"}>` | Set once this receipt has been corrected: the voucher id of the receipt that supersedes it. `None` on every receipt not corrected. A superseded receipt is kept, never deleted, so the audit trail is complete; callers that want the current figures follow this link. |
 | `voucher_id` | `u64` | — |
+
+#### `ReceiptProof`
+
+Struct.
+
+> A self-contained proof that a receipt is in this book's hash chain.
+>
+> `receipt_hash` is the SHA-256 of the canonical encoding documented on
+> `get_receipt_proof`; `previous_hash` is the hash of the receipt minted
+> before it (32 zero bytes for the first proof), and `chain_index` is its
+> position in the chain. A light client that trusts a chain head \xe2\x80\x94 read
+> from `get_receipt_chain_head` or anchored elsewhere \xe2\x80\x94 can verify a proof
+> offline and detect any tampering with the receipt fields. A proof on its
+> own, with no trusted head to compare against, only proves internal
+> consistency: anyone can fabricate a self-consistent chain.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `chain_index` | `u64` | — |
+| `previous_hash` | `BytesN<32>` | — |
+| `receipt` | `Receipt` | — |
+| `receipt_hash` | `BytesN<32>` | — |
 
 #### `SettlementDuration`
 
@@ -4205,6 +5581,23 @@ Struct.
 | `6` | `i128` | — |
 | `7` | `u64` | — |
 | `8` | `u64` | — |
+| `9` | `Option<{"value_type":"string"}>` | — |
+| `10` | `Option<{"value_type":"u64"}>` | — |
+| `11` | `Option<{"value_type":"u64"}>` | — |
+| `12` | `Option<{"value_type":"string"}>` | — |
+
+#### `StoredReceiptProof`
+
+Struct.
+
+> How a proof is laid out in storage: `(chain_index, previous_hash,
+> receipt_hash)`. The receipt itself is already stored under its own key.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `u64` | — |
+| `1` | `BytesN<32>` | — |
+| `2` | `BytesN<32>` | — |
 
 #### `StoredReceiptV1`
 
@@ -4250,6 +5643,29 @@ Struct.
 | `6` | `i128` | — |
 | `7` | `u64` | — |
 
+#### `StoredReceiptV3`
+
+Struct.
+
+> The positional layout written before the external reference and the
+> correction fields were recorded.
+>
+> A receipt decoded from it carries no external reference and is neither
+> corrected nor a correction. It is rewritten in the current layout the
+> first time it is read.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `u64` | — |
+| `1` | `BytesN<32>` | — |
+| `2` | `Address` | — |
+| `3` | `u32` | — |
+| `4` | `i128` | — |
+| `5` | `i128` | — |
+| `6` | `i128` | — |
+| `7` | `u64` | — |
+| `8` | `u64` | — |
+
 #### `SubContractInvocation`
 
 Struct.
@@ -4289,6 +5705,19 @@ Union.
 | `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
 | `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
 
+#### `ContractInfoKey`
+
+Union.
+
+> Shared instance-storage key for [`ContractInfo`].
+>
+> Every contract uses the same key, so a tool reading raw instance storage
+> finds the entry in the same place in each contract.
+
+| Case | Payload | Description |
+| --- | --- | --- |
+| `ContractInfo` | `()` | — |
+
 #### `DataKey`
 
 Union.
@@ -4304,8 +5733,11 @@ Union.
 | `ProviderCount` | `(Address)` | Number of receipts minted for a provider: the provider index length. |
 | `ProviderReceipt` | `(Address, u32)` | A provider's receipt ids in mint order: `(provider, index) -> voucher_id`. |
 | `ProviderTotal` | `(Address)` | Running total of the amounts of a provider's receipts: the money side of the clinic's on-chain track record, read by `provider_stats`. |
-| `TotalCount` | `()` | Global number of receipts minted. |
-| `TotalAmount` | `()` | Global total amount paid for settled care. |
+| `TotalCount` | `()` | Running count of all receipts minted. |
+| `TotalAmount` | `()` | Running total of the amounts of all receipts minted. |
+| `ReceiptProof` | `(u64)` | Hash-chain proof for one receipt, keyed by voucher id. |
+| `ChainHead` | `()` | Hash of the most recently minted receipt proof; absent before the first proof, which reads as 32 zero bytes. |
+| `ChainLength` | `()` | Number of proofs in the hash chain; also the next `chain_index`. |
 | `ProviderDuration` | `(Address)` | A provider's settlement-duration sum and count, for `provider_settlement_stats`. |
 | `StorageVersion` | `()` | Contract storage layout version for upgrades. |
 
@@ -4341,7 +5773,7 @@ Union.
 
 ## sponsor
 
-22 functions, 2 error enums, 10 events, 17 custom types.
+45 functions, 2 error enums, 21 events, 31 custom types.
 
 ### Functions
 
@@ -4392,15 +5824,26 @@ Union.
 | `sponsor` | `Address` | — |
 | `commitment_id` | `u64` | — |
 
+#### `cancel_withdraw_request`
+
+`cancel_withdraw_request(sponsor: Address) -> Result<(), SponsorError>`
+
+> Cancels a pending withdrawal request.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
 #### `commitment_ledger`
 
 `commitment_ledger(sponsor: Address, start: u32, limit: u32) -> Result<Vec<CommitmentEntry>, SponsorError>`
 
-> A sponsor's commitment ledger, oldest first, paged by `start` and
+> One sponsor's commitment ledger, oldest first, paged by `start` and
 > `limit`.
 >
-> `limit` is capped at `MAX_LEDGER_PAGE` so one read cannot exceed the
-> host's limits. Page by calling again with `start += returned.len()`.
+> Every reservation, epoch release, cancellation and completion is
+> recorded, so a sponsor can account for its committed budget without
+> trusting an indexer. `limit` is capped at `MAX_LEDGER_PAGE`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4408,16 +5851,35 @@ Union.
 | `start` | `u32` | — |
 | `limit` | `u32` | — |
 
-#### `commitments_of`
+#### `commitment_ledger_count`
 
-`commitments_of(sponsor: Address) -> Result<Vec<u64>, SponsorError>`
+`commitment_ledger_count(sponsor: Address) -> Result<u32, SponsorError>`
 
-> A sponsor's commitment ids, in creation order. Bounded to
-> `MAX_COMMITMENTS_PER_SPONSOR`.
+> How many entries one sponsor's commitment ledger holds.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
+
+#### `commitments_of`
+
+`commitments_of(sponsor: Address) -> Vec<u64>`
+
+> The commitment ids a sponsor holds, oldest first.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
+#### `contract_info`
+
+`contract_info() -> ContractInfo`
+
+> Numeric contract version and the bitfield of enabled features.
+>
+> Written to instance storage when the desk is initialised. External
+> tools and the indexer read it to see which build and optional features
+> a deployment runs. No signature is required.
 
 #### `create_commitment`
 
@@ -4456,11 +5918,9 @@ Union.
 
 #### `current_epoch`
 
-`current_epoch() -> Result<u32, SponsorError>`
+`current_epoch() -> u32`
 
 > The epoch the current ledger time falls in.
->
-> The leaderboard and the recurring commitments both use this index.
 
 #### `deposit`
 
@@ -4481,9 +5941,10 @@ Union.
 
 `epoch_stats(epoch: u32, sponsor: Address) -> Result<EpochStats, SponsorError>`
 
-> One sponsor's leaderboard row for one epoch, without ranking it.
+> One sponsor's matched total and unique beneficiary count for an epoch.
 >
-> A sponsor that matched nothing in the epoch reads as zeros.
+> A sponsor that matched nothing in the epoch reads zero for both, so a
+> caller never has to tell "no stats" from "no matches".
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4492,13 +5953,13 @@ Union.
 
 #### `get_commitment`
 
-`get_commitment(commitment_id: u64) -> Result<Option<{"value_type":{"udt":{"name":"Commitment"}}}>, SponsorError>`
+`get_commitment(id: u64) -> Option<{"value_type":{"udt":{"name":"Commitment"}}}>`
 
-> One commitment, if it exists.
+> One commitment, by id.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `commitment_id` | `u64` | — |
+| `id` | `u64` | — |
 
 #### `get_config`
 
@@ -4509,6 +5970,37 @@ Union.
 `get_eligible_categories(sponsor: Address) -> Result<Vec<u32>, SponsorError>`
 
 > The service categories this sponsor restricts matches to.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
+#### `get_epoch_config`
+
+`get_epoch_config() -> EpochConfig`
+
+> The configured epoch length and the time epoch 0 began.
+
+#### `get_exposure`
+
+`get_exposure(sponsor: Address, provider: Address) -> Result<(i128, i128), SponsorError>`
+
+> The sponsor's committed exposure for a clinic and its country.
+>
+> Returns `(committed_to_provider, committed_to_country)`, the running
+> totals the per-clinic and per-country caps are checked against. The
+> caps themselves are in `get_rules`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+| `provider` | `Address` | — |
+
+#### `get_geo_rules`
+
+`get_geo_rules(sponsor: Address) -> Option<{"value_type":{"udt":{"name":"GeoRules"}}}>`
+
+> A sponsor's geographic targets, if it set any.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4572,6 +6064,22 @@ Union.
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
 
+#### `get_withdraw_notice`
+
+`get_withdraw_notice() -> u64`
+
+> Seconds a sponsor must wait before a requested withdrawal completes.
+
+#### `get_withdraw_request`
+
+`get_withdraw_request(sponsor: Address) -> Option<{"value_type":{"udt":{"name":"WithdrawRequest"}}}>`
+
+> A sponsor's pending withdrawal request, if any.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
 #### `initialize`
 
 `initialize(admin: Address, registry: Address, voucher: Address, token: Address) -> Result<(), SponsorError>`
@@ -4594,15 +6102,13 @@ Union.
 
 `leaderboard(epoch: u32, start: u32, limit: u32) -> Result<Vec<SponsorRank>, SponsorError>`
 
-> The leaderboard for one epoch, best first.
+> The ranked sponsors for one epoch, best first, paged by `start` and
+> `limit`.
 >
-> Ranked by matched amount (descending), then by distinct beneficiaries
-> served (descending). Ties keep the order they first entered the epoch's
-> ranking, which is their first match of the epoch, so the order is
-> deterministic. `limit` is capped at `MAX_LEADERBOARD_PAGE`.
->
-> Only sponsors seen in this epoch appear; a finished epoch keeps its
-> ranking, so last week's leaderboard stays readable.
+> `limit` is capped at `MAX_LEADERBOARD_PAGE` so one read cannot exceed
+> host limits. Only the first `MAX_LEADERBOARD_ENTRIES` sponsors of an
+> epoch are ranked; one that joined after that still reads its own
+> numbers from `epoch_stats`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4720,6 +6226,31 @@ Union.
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
 
+#### `request_withdraw`
+
+`request_withdraw(sponsor: Address, amount: i128) -> Result<(), SponsorError>`
+
+> Starts the notice period for withdrawing `amount` from the sponsor's
+> unused budget. The money is still available for matches until the
+> withdrawal completes; completing it checks the budget again, so a
+> sponsor cannot pull funds out from under a match made during notice.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+| `amount` | `i128` | — |
+
+#### `reserved_budget`
+
+`reserved_budget(sponsor: Address) -> i128`
+
+> Budget a sponsor has reserved for its commitments and not yet
+> released. It can be neither withdrawn nor matched away.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+
 #### `set_eligible_categories`
 
 `set_eligible_categories(sponsor: Address, categories: Vec<u32>) -> Result<(), SponsorError>`
@@ -4735,6 +6266,43 @@ Union.
 | --- | --- | --- |
 | `sponsor` | `Address` | — |
 | `categories` | `Vec<u32>` | — |
+
+#### `set_epoch_config`
+
+`set_epoch_config(admin: Address, epoch_secs: u64, epoch_start: u64) -> Result<(), SponsorError>`
+
+> Sets the length of one sponsorship epoch and when the first began.
+>
+> One definition, used by recurring commitments and by the leaderboard.
+> Changing it does not move money: a commitment records the epoch index
+> it starts at, and `process_commitment` keeps releasing the epochs it
+> has left. Admin only.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `epoch_secs` | `u64` | — |
+| `epoch_start` | `u64` | — |
+
+#### `set_geo_rules`
+
+`set_geo_rules(sponsor: Address, rules: GeoRules) -> Result<(), SponsorError>`
+
+> Sets the places a sponsor will match care in, down to a subdivision.
+>
+> Stored apart from `Rules`, so a sponsor whose rules were written before
+> region targeting existed keeps working: no `GeoRules` means "match by
+> country, as before". An empty list clears the geographic restriction.
+>
+> Each target is an ISO 3166-1 country code and either an ISO 3166-2
+> subdivision code (`"LA"` for `NG-LA`) or an empty string for the whole
+> country. A clinic qualifies when any target matches; a clinic that has
+> not declared a region never matches a region-specific target.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sponsor` | `Address` | — |
+| `rules` | `GeoRules` | — |
 
 #### `set_paused`
 
@@ -4763,6 +6331,18 @@ Union.
 | `sponsor` | `Address` | — |
 | `rules` | `Rules` | — |
 
+#### `set_withdraw_notice`
+
+`set_withdraw_notice(admin: Address, notice_secs: u64) -> Result<(), SponsorError>`
+
+> Sets how long a sponsor must wait between requesting and completing a
+> withdrawal. `0` restores immediate withdrawals. Admin only.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | — |
+| `notice_secs` | `u64` | — |
+
 #### `sponsor_dashboard`
 
 `sponsor_dashboard(sponsor: Address) -> Result<SponsorDashboard, SponsorError>`
@@ -4790,7 +6370,8 @@ Union.
 >
 > Only the unused budget can be withdrawn: money that is escrowed in a
 > matching voucher is not the sponsor's to take back while the care
-> could still be delivered.
+> could still be delivered. When a notice period is configured, the
+> sponsor must call `request_withdraw` first and wait until `unlock_at`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4874,6 +6455,84 @@ Topics: `categories_set`
 | `sponsor` | topic list | `Address` | — |
 | `categories` | data | `Vec<u32>` | — |
 
+#### `commitment_cancelled`
+
+Struct `CommitmentCancelled`; data format `map`.
+
+Topics: `commitment_cancelled`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `released` | data | `i128` | What came back to the sponsor's available budget. |
+
+#### `commitment_completed`
+
+Struct `CommitmentCompleted`; data format `map`.
+
+Topics: `commitment_completed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `epochs` | data | `u32` | How many epochs were released in total. |
+
+#### `commitment_created`
+
+Struct `CommitmentCreated`; data format `map`.
+
+Topics: `commitment_created`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `amount_per_epoch` | data | `i128` | What each epoch releases into the matching budget. |
+| `epochs` | data | `u32` | How many epochs the commitment covers. |
+| `reserved` | data | `i128` | Everything reserved up front, in the same base units. |
+| `start_at` | data | `u64` | — |
+| `end_at` | data | `u64` | — |
+
+#### `commitment_epoch_released`
+
+Struct `CommitmentEpochReleased`; data format `map`.
+
+Topics: `commitment_epoch_released`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `commitment_id` | topic list | `u64` | — |
+| `epoch` | data | `u32` | The epoch whose share was released. |
+| `amount` | data | `i128` | What was released into the matching budget. |
+| `reserved` | data | `i128` | What is still reserved for later epochs. |
+
+#### `epoch_config_set`
+
+Struct `EpochConfigSet`; data format `map`.
+
+Topics: `epoch_config_set`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `epoch_secs` | data | `u64` | Length of one epoch, in seconds. |
+| `epoch_start` | data | `u64` | Ledger time epoch 0 began at. |
+
+#### `geo_rules_set`
+
+Struct `GeoRulesSet`; data format `map`.
+
+Topics: `geo_rules_set`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `targets` | data | `u32` | How many `(country, region)` targets the sponsor now has. |
+| `eligible_regions` | data | `Vec<RegionTarget>` | The targets themselves, so an indexer can answer "who targets Lagos?" without reading storage. |
+
 #### `initialized`
 
 Struct `Initialized`; data format `map`.
@@ -4924,6 +6583,27 @@ Topics: `match_settled`
 | `matched_voucher_id` | data | `u64` | The matching voucher that was settled. |
 | `amount` | data | `i128` | What the sponsor's budget was spent on. |
 
+#### `retry_hint`
+
+Struct `RetryHint`; data format `map`.
+
+> Published when a cross-contract call fails for a reason a later retry can
+> fix, such as hitting a host resource limit.
+>
+> `target` is the contract that was called and `function` is the function
+> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
+> the next attempt and `retry_at` is the ledger timestamp to retry at.
+
+Topics: `retry_hint`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `target` | topic list | `Address` | — |
+| `function` | topic list | `Symbol` | — |
+| `attempt` | data | `u32` | — |
+| `delay_secs` | data | `u64` | — |
+| `retry_at` | data | `u64` | — |
+
 #### `rules_set`
 
 Struct `RulesSet`; data format `map`.
@@ -4939,7 +6619,42 @@ Topics: `rules_set`
 | `min_voucher_age_secs` | data | `u64` | How long a voucher must have been funded before it qualifies. |
 | `starts_at` | data | `u64` | The campaign start time, in ledger seconds since the epoch. |
 | `ends_at` | data | `u64` | The campaign end time, in ledger seconds since the epoch. |
-| `max_match_share_bps` | data | `u32` | The most a match may be, as a share of the matched voucher's own amount, in basis points. `0` means no percentage cap. |
+| `cap_per_provider` | data | `i128` | The most the sponsor will commit to one clinic; `0` means no cap. |
+| `cap_per_country` | data | `i128` | The most the sponsor will commit to one country; `0` means no cap. |
+| `max_match_share_bps` | data | `u32` | The most the sponsor will add as a share of the matched voucher's own amount, in basis points; `0` means no share cap. |
+
+#### `withdraw_notice_changed`
+
+Struct `WithdrawNoticeChanged`; data format `map`.
+
+Topics: `withdraw_notice_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `notice_secs` | data | `u64` | — |
+
+#### `withdraw_request_cancelled`
+
+Struct `WithdrawRequestCancelled`; data format `map`.
+
+Topics: `withdraw_request_cancelled`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+
+#### `withdraw_requested`
+
+Struct `WithdrawRequested`; data format `map`.
+
+Topics: `withdraw_requested`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `sponsor` | topic list | `Address` | — |
+| `amount` | data | `i128` | — |
+| `unlock_at` | data | `u64` | — |
 
 ### Errors
 
@@ -4981,6 +6696,15 @@ Topics: `rules_set`
 | 32 | `InvalidSchedule` | The commitment schedule is invalid: a start in the past, an end before the start, or a span outside the limits. |
 | 33 | `CommitmentNotActive` | The commitment is cancelled or finished, so it cannot do that. |
 | 34 | `TooManyCommitments` | The sponsor has as many commitments as one account may hold. |
+| 35 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. Numbered 35 rather than the 29 it carried on the reentrancy branch: `InvalidGeoRules` took 29 on the geo branch, and error codes are never renumbered once a client has seen them. |
+| 36 | `CampaignNotActive` | The match falls outside the campaign's `starts_at`/`ends_at` window. |
+| 37 | `MatchExceedsShareCap` | The match would exceed `max_match_share_bps` of the matched voucher's own amount. |
+| 38 | `NoWithdrawRequest` | `withdraw` was called during a notice period with no live request, or `cancel_withdraw_request` with nothing to cancel. Numbered 38 rather than the 28 it carried on the withdrawal-notice branch, which `RegionNotEligible` took on the geo branch. |
+| 39 | `WithdrawAmountMismatch` | The amount withdrawn does not match the amount requested. |
+| 40 | `WithdrawNoticeNotElapsed` | The withdrawal's notice period has not elapsed yet. |
+| 41 | `NoExpiryConfigured` | `reclaim_budget` was called on a campaign with no `ends_at`. |
+| 42 | `CampaignNotExpired` | `reclaim_budget` was called before the campaign's `ends_at`. |
+| 43 | `CountryCapExceeded` | The sponsor has exceeded the per-country cap set in rules. |
 
 #### `VoucherError`
 
@@ -5088,6 +6812,22 @@ Struct.
 | `owner` | `Address` | — |
 | `tag` | `String` | — |
 
+#### `ContractInfo`
+
+Struct.
+
+> The version of one contract build and the bitfield of its enabled features.
+>
+> `version` is packed as `major << 16 | minor << 8 | patch`. `features` has
+> one bit per feature: bit N is set when the feature it names is enabled.
+> Bits are added, never reassigned, so an external tool can remember what a
+> bit meant in an older build.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `features` | `u64` | — |
+| `version` | `u32` | — |
+
 #### `CreateContractHostFnContext`
 
 Struct.
@@ -5170,6 +6910,41 @@ Struct.
 | `service_code` | `u32` | The service the care is for. |
 | `sponsor` | `Address` | The sponsor whose budget paid for it. |
 
+#### `OldRules`
+
+Struct.
+
+> `Rules` before `eligible_providers` was appended, kept so an account
+> written by an older deployment still decodes. It migrates to the current
+> layout on the next write, with no provider restriction.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `cap_per_provider` | `i128` | — |
+| `cap_per_voucher` | `i128` | — |
+| `eligible_countries` | `Vec<String>` | — |
+| `eligible_service_codes` | `Vec<u32>` | — |
+| `ends_at` | `u64` | — |
+| `match_bps` | `u32` | — |
+| `min_voucher_age_secs` | `u64` | — |
+| `min_voucher_amount` | `i128` | — |
+| `starts_at` | `u64` | — |
+
+#### `OldSponsorAccount`
+
+Struct.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `committed` | `i128` | — |
+| `committed_per_provider` | `Vec<(Address, i128)>` | — |
+| `deposited` | `i128` | — |
+| `open_matches` | `Vec<OpenMatch>` | — |
+| `refunded` | `i128` | — |
+| `rules` | `OldRules` | — |
+| `sponsor` | `Address` | — |
+| `withdrawn` | `i128` | — |
+
 #### `OpenMatch`
 
 Struct.
@@ -5183,6 +6958,27 @@ Struct.
 | --- | --- | --- |
 | `amount` | `i128` | What the match cost the sponsor. |
 | `matched_voucher_id` | `u64` | The id of the matching voucher this contract funded. |
+
+#### `Paused`
+
+Struct.
+
+> Wrapper around a boolean stored in persistent storage, indicating whether
+> the contract is currently paused.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `bool` | — |
+
+#### `PausedChanged`
+
+Struct.
+
+> Event emitted when the pause state changes.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `paused` | `bool` | The new pause state. |
 
 #### `RegionTarget`
 
@@ -5212,14 +7008,15 @@ Struct.
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `cap_per_country` | `i128` | The maximum total the sponsor will commit to matches for one country, as an ISO 3166-1 alpha-2 code. `0` means no cap. The cap is reduced when a matched voucher is refunded. |
 | `cap_per_provider` | `i128` | The maximum total the sponsor will commit to matches for one clinic. `0` means no cap. When non-zero, the desk tracks the sponsor's committed value per clinic and refuses matches that would exceed it. The cap is reduced when a matched voucher is refunded. |
 | `cap_per_voucher` | `i128` | The most the sponsor will add for any one voucher, whatever the ratio works out to. |
 | `eligible_countries` | `Vec<String>` | The countries a matched clinic may be registered in, as ISO 3166-1 alpha-2 codes. Empty means any country qualifies. |
-| `eligible_providers` | `Vec<Address>` | The providers (clinic addresses) that qualify. Empty means any provider qualifies. Bounded to a reasonable length; duplicated entries are allowed but have no extra effect. |
+| `eligible_providers` | `Vec<Address>` | The clinics that qualify. Empty means any clinic qualifies. |
 | `eligible_service_codes` | `Vec<u32>` | The service codes that qualify. Empty means any service qualifies. |
 | `ends_at` | `u64` | The campaign end time, in ledger seconds since the epoch. `0` means unbounded in the future; matches after this time are rejected. |
 | `match_bps` | `u32` | The match as a share of the matched voucher's amount, in basis points. `10_000` is one-for-one: the sponsor adds as much as the funder put in. `20_000` is two-for-one. |
-| `max_match_share_bps` | `u32` | The most a match may be, as a share of the *matched voucher's own amount*, in basis points. `10_000` means the match can never exceed the voucher's own amount, so the original funder always keeps at least half the total funding (skin in the game). `0` means no percentage cap: only `match_bps` and `cap_per_voucher` apply. This is distinct from `cap_per_voucher`, which is a fixed amount: a percentage cap scales with each voucher, a fixed cap does not. Exceeding it is refused with `MatchExceedsShareCap`, not clamped. |
+| `max_match_share_bps` | `u32` | The most the sponsor will add as a share of the matched voucher's own amount, in basis points. `0` means no share cap. Unlike `cap_per_voucher`, which is a fixed amount, this scales with the voucher, so the original funder always keeps at least the rest of the total funding. A match above the cap is refused, not clamped. |
 | `min_voucher_age_secs` | `u64` | How long a voucher must have been funded before it qualifies, in seconds. Zero means a voucher can be matched as soon as it exists. This is the anti-farming wait: a voucher that appeared a second ago and is about to be claimed by the clinic that funded it cannot be matched in the same breath. |
 | `min_voucher_amount` | `i128` | The least a voucher may be worth to qualify. Zero means no minimum. |
 | `starts_at` | `u64` | The campaign start time, in ledger seconds since the epoch. `0` means unbounded in the past; matches before this time are rejected. |
@@ -5233,6 +7030,7 @@ Struct.
 | Field | Type | Description |
 | --- | --- | --- |
 | `committed` | `i128` | Everything the sponsor has ever committed to a match. A refunded match stays counted here; the refund is counted in `refunded`. |
+| `committed_per_country` | `Vec<(String, i128)>` | Committed value per country, for `cap_per_country` enforcement. |
 | `committed_per_provider` | `Vec<(Address, i128)>` | Committed value per provider, for `cap_per_provider` enforcement. Zero or absent means no per-provider cap. |
 | `deposited` | `i128` | Everything the sponsor has ever deposited. |
 | `open_matches` | `Vec<OpenMatch>` | Matches whose matching voucher is still open. |
@@ -5254,6 +7052,19 @@ Struct.
 | `eligible_categories` | `Vec<u32>` | Service category restrictions, empty when any category qualifies. |
 | `remaining_budget` | `i128` | Budget the sponsor can still match with or withdraw. |
 | `total_matched` | `i128` | Cumulative amount this sponsor has committed to matches. |
+
+#### `SponsorRank`
+
+Struct.
+
+> One row of the leaderboard.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `beneficiaries` | `u32` | — |
+| `matched` | `i128` | — |
+| `rank` | `u32` | Position, starting at 1. |
+| `sponsor` | `Address` | — |
 
 #### `SubContractInvocation`
 
@@ -5281,6 +7092,21 @@ Struct.
 | `deposited` | `i128` | — |
 | `refunded` | `i128` | — |
 | `withdrawn` | `i128` | — |
+
+#### `WithdrawRequest`
+
+Struct.
+
+> A sponsor's pending withdrawal request.
+>
+> Recorded by `request_withdraw` and consumed by `withdraw`. The amount is
+> held so a sponsor cannot request a small withdrawal, wait out the notice
+> period and then take a larger one.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `amount` | `i128` | The amount the sponsor asked to withdraw. |
+| `unlock_at` | `u64` | The ledger time from which the withdrawal may be completed. |
 
 #### `Context`
 
@@ -5310,6 +7136,19 @@ Union.
 | `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
 | `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
 
+#### `ContractInfoKey`
+
+Union.
+
+> Shared instance-storage key for [`ContractInfo`].
+>
+> Every contract uses the same key, so a tool reading raw instance storage
+> finds the entry in the same place in each contract.
+
+| Case | Payload | Description |
+| --- | --- | --- |
+| `ContractInfo` | `()` | — |
+
 #### `DataKey`
 
 Union.
@@ -5325,6 +7164,20 @@ Union.
 | `TotalMatched` | `(Address)` | Cumulative amount a sponsor has committed to matches. |
 | `Beneficiaries` | `(Address)` | Unique beneficiary references a sponsor has matched. |
 | `EligibleCategories` | `(Address)` | Service category codes a sponsor restricts matches to. |
+| `WithdrawNotice` | `()` | Seconds a sponsor must wait between requesting and completing a withdrawal. Absent means no notice period. |
+| `WithdrawRequest` | `(Address)` | A sponsor's pending withdrawal request, if any. |
+| `GeoRules` | `(Address)` | A sponsor's geographic targets. |
+| `EpochConfig` | `()` | Length of one sponsorship epoch and the time the first one started. |
+| `CommitmentCount` | `()` | Number of commitments ever created, which is also the next id. |
+| `Commitment` | `(u64)` | One commitment, by id. |
+| `SponsorCommitments` | `(Address)` | The commitment ids one sponsor holds. |
+| `Reserved` | `(Address)` | Budget a sponsor has reserved for its commitments but not yet released, so it cannot be withdrawn or matched away. |
+| `ReservedTotal` | `()` | `Reserved` summed across every sponsor. |
+| `CommitmentLedgerCount` | `(Address)` | Number of entries in one sponsor's commitment ledger. |
+| `CommitmentLedger` | `(Address, u32)` | One entry in a sponsor's commitment ledger, by index. |
+| `EpochStats` | `(u32, Address)` | One sponsor's stats for one epoch. |
+| `EpochBeneficiary` | `(u32, Address, BytesN<32>)` | Whether a sponsor has already matched a given beneficiary in an epoch, so the unique-beneficiary count never double-counts. |
+| `EpochRanking` | `(u32)` | The ranked sponsors for one epoch, best first. |
 
 #### `Executable`
 
@@ -5358,9 +7211,19 @@ Union.
 
 ## faucet
 
-10 functions, 1 error enum, 3 events, 11 custom types.
+11 functions, 1 error enum, 6 events, 15 custom types.
 
 ### Functions
+
+#### `contract_info`
+
+`contract_info() -> ContractInfo`
+
+> Numeric contract version and the bitfield of enabled features.
+>
+> Written to instance storage when the faucet is initialised. External
+> tools and the indexer read it to see which build and optional features
+> a deployment runs. No signature is required.
 
 #### `drip`
 
@@ -5490,6 +7353,32 @@ Union.
 
 ### Events
 
+#### `admin_changed`
+
+Struct `AdminChanged`; data format `map`.
+
+> Emitted when the nominee accepts and becomes the new admin.
+
+Topics: `admin_changed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `new_admin` | data | `Address` | — |
+
+#### `admin_proposed`
+
+Struct `AdminProposed`; data format `map`.
+
+> Emitted when an admin nominates a successor. The nominee must call
+> `accept_admin` to complete the handover.
+
+Topics: `admin_proposed`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `admin` | topic list | `Address` | — |
+| `pending_admin` | data | `Address` | — |
+
 #### `daily_cap_exemption_changed`
 
 Struct `DailyCapExemptionChanged`; data format `map`.
@@ -5525,6 +7414,27 @@ Topics: `dripped`
 | `to` | topic list | `Address` | — |
 | `amount` | data | `i128` | — |
 
+#### `retry_hint`
+
+Struct `RetryHint`; data format `map`.
+
+> Published when a cross-contract call fails for a reason a later retry can
+> fix, such as hitting a host resource limit.
+>
+> `target` is the contract that was called and `function` is the function
+> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
+> the next attempt and `retry_at` is the ledger timestamp to retry at.
+
+Topics: `retry_hint`
+
+| Field | Location | Type | Description |
+| --- | --- | --- | --- |
+| `target` | topic list | `Address` | — |
+| `function` | topic list | `Symbol` | — |
+| `attempt` | data | `u32` | — |
+| `delay_secs` | data | `u64` | — |
+| `retry_at` | data | `u64` | — |
+
 ### Errors
 
 #### `FaucetError`
@@ -5539,6 +7449,7 @@ Topics: `dripped`
 | 6 | `DailyCapReached` | The daily minting cap across all addresses has been reached. |
 | 7 | `Paused` | The faucet is paused; `drip` is rejected until the admin unpauses. |
 | 8 | `LifetimeCapReached` | This address has received its lifetime allowance. |
+| 9 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. |
 
 ### Types
 
@@ -5570,6 +7481,22 @@ Struct.
 | --- | --- | --- |
 | `owner` | `Address` | — |
 | `tag` | `String` | — |
+
+#### `ContractInfo`
+
+Struct.
+
+> The version of one contract build and the bitfield of its enabled features.
+>
+> `version` is packed as `major << 16 | minor << 8 | patch`. `features` has
+> one bit per feature: bit N is set when the feature it names is enabled.
+> Bits are added, never reassigned, so an external tool can remember what a
+> bit meant in an older build.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `features` | `u64` | — |
+| `version` | `u32` | — |
 
 #### `CreateContractHostFnContext`
 
@@ -5612,6 +7539,27 @@ Struct.
 | `paused` | `bool` | While true, `drip` is rejected for everyone. Toggled with `set_paused`; pausing does not give up the token admin role. |
 | `token` | `Address` | Stellar Asset Contract of the demo token. This faucet must be its admin. |
 
+#### `Paused`
+
+Struct.
+
+> Wrapper around a boolean stored in persistent storage, indicating whether
+> the contract is currently paused.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `bool` | — |
+
+#### `PausedChanged`
+
+Struct.
+
+> Event emitted when the pause state changes.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `paused` | `bool` | The new pause state. |
+
 #### `SubContractInvocation`
 
 Struct.
@@ -5650,6 +7598,19 @@ Union.
 | --- | --- | --- |
 | `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
 | `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
+
+#### `ContractInfoKey`
+
+Union.
+
+> Shared instance-storage key for [`ContractInfo`].
+>
+> Every contract uses the same key, so a tool reading raw instance storage
+> finds the entry in the same place in each contract.
+
+| Case | Payload | Description |
+| --- | --- | --- |
+| `ContractInfo` | `()` | — |
 
 #### `DataKey`
 
