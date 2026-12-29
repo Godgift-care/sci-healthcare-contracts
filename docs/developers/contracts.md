@@ -287,7 +287,6 @@ Every public function, with the exact signer it demands — no signature that is
 | `update_provider_category` | `provider_addr` |
 | `set_provider_status` | `caller` |
 | `set_verification_evidence` | `admin` |
-| `update_provider_category` | `provider_addr` |
 | `set_provider_region` | `provider_addr` |
 | `retire` | `owner` |
 | `propose_owner` | `owner` |
@@ -310,6 +309,8 @@ Every public function, with the exact signer it demands — no signature that is
 | `providers_in` | none (view) |
 | `get_provider_tags` | none (view) |
 | `providers_by_tag` | none (view) |
+| `set_provider_tags` | `provider_addr` |
+| `deactivation_grace_until` | none (view) |
 | `get_admin` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_provider` | none (view) |
@@ -334,11 +335,6 @@ Every public function, with the exact signer it demands — no signature that is
 | `list_attesters` | none (view) |
 | `get_capacity` | none (view) |
 | `get_service_capacity` | none (view) |
-| `add_category` | `admin` |
-| `deprecate_category` | `admin` |
-| `set_category_gate` | `admin` |
-| `get_category` | none (view) |
-| `is_category_active` | none (view) |
 | `add_verifier` | `admin` |
 | `remove_verifier` | `admin` |
 | `is_verifier` | none (view) |
@@ -403,7 +399,7 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `verification_expiry_set` | `provider` | `expires_at` |
 | `verification_expiring_soon` | `provider` | `expires_at`, `now` |
 | `provider_tier_changed` | `provider`, `caller` | `outcome`, `attestation_count`, `dispute_count`, `tier` |
-| `service_upserted` | `provider`, `code` | `label`, `price` |
+| `service_upserted` | `provider`, `code` | `label`, `price`, `metadata_uri` |
 | `service_removed` | `provider` | `code` |
 | `service_price_scheduled` | `provider`, `code` | `price`, `effective_at` |
 | `service_availability_changed` | `provider`, `code` | `available` |
@@ -419,6 +415,10 @@ A signer is not the same as a role: `admin` must be the stored admin **and** sig
 | `verifier_removed` | `verifier` | — |
 | `operator_delegated` | `provider` | `operator` |
 | `operator_revoked` | `provider` | — |
+| `region_changed` | `provider` | `region` |
+| `owner_proposed` | `owner` | `new_owner` |
+| `owner_changed` | `owner` | `new_owner` |
+| `provider_tags_updated` | `provider` | `tags` |
 
 `admin_proposed` and `admin_changed` are defined once in `sci-common` and emitted by every contract that uses the two-step admin handover. See the [shared events](#shared-events-sci-common) table below.
 
@@ -602,74 +602,94 @@ Every public function, with the exact signer it demands. `AUTH_MATRIX` in `contr
 | --- | --- |
 | `initialize` | none (one-shot) |
 | `create_voucher` | `funder` |
-| `create_voucher_with_options` | `funder` |
+| `create_voucher_with_memo` | `funder` |
+| `set_memo` | `funder` |
 | `create_voucher_at_price` | `funder` |
-| `reduce_amount` | `funder` |
+| `create_voucher_with_options` | `funder` |
+| `add_co_funder` | `co_funder` |
 | `redirect` | `funder` |
 | `reassign` | `funder` |
+| `transfer_voucher` | `funder` |
+| `transfer_beneficiary` | `funder` |
+| `reduce_amount` | `funder` |
 | `claim` | `provider` |
 | `claim_with_proof` | `provider` |
-| `release_claim` | `provider` |
 | `decline` | `provider` |
+| `release_claim` | `provider` |
+| `set_presence_threshold` | `admin` |
+| `set_claim_grace_period` | `admin` |
+| `get_claim_grace_period` | none (view) |
+| `set_address_screening` | `admin` |
+| `set_sanctioned_address` | `admin` |
+| `is_address_sanctioned` | none (view) |
+| `is_address_screening_enabled` | none (view) |
+| `create_recurring_voucher` | `funder` |
+| `create_recurring_template` | `funder` |
+| `cancel_recurring_voucher` | `funder` |
+| `materialize_recurring_voucher` | `funder` |
+| `get_recurring_voucher` | none (view) |
 | `attest` | `attester` |
+| `attest_with_outcome` | `attester` |
 | `attest_with_rating` | `attester` |
 | `dispute` | `funder` |
 | `respond_to_dispute` | `provider` |
 | `settle` | none (permissionless) |
-| `settle_batch` | none (permissionless) |
 | `refund` | none (permissionless) |
-| `cancel` | `funder` |
 | `resolve_dispute` | `admin` |
 | `resolve_split` | `admin` |
 | `resolve_stale_disputes` | `admin` |
-| `set_attestation_cap` | `admin` |
-| `set_dispute_window_bounds` | `admin` |
-| `set_max_escrow_per_provider` | `admin` |
-| `set_dispute_bond_bps` | `admin` |
 | `set_settlement_delay` | `admin` |
-| `set_presence_threshold` | `admin` |
-| `set_escrow_cap_warn_bps` | `admin` |
-| `set_fee_bounds` | `admin` |
-| `set_fee_bps` | `admin` |
-| `schedule_max_amount` | `admin` |
-| `activate_max_amount` | none (permissionless) |
-| `propose_config` | `admin` |
-| `apply_config` | `admin` |
-| `propose_admin` | `admin` |
-| `accept_admin` | `new_admin` |
-| `get_dispute_window_bounds` | none (view) |
-| `get_voucher_options` | none (view) |
-| `get_max_escrow_per_provider` | none (view) |
-| `get_escrow_cap_warn_bps` | none (view) |
-| `get_fee_bounds` | none (view) |
-| `get_presence_threshold` | none (view) |
-| `get_rounding_policy` | none (view) |
-| `get_dispute_bond_bps` | none (view) |
-| `get_dispute_bond` | none (view) |
 | `get_settlement_delay` | none (view) |
 | `dispute_priority` | none (view) |
 | `status_aggregates` | none (view) |
 | `clinic_aggregates` | none (view) |
+| `propose_admin` | `admin` |
+| `accept_admin` | `new_admin` |
+| `set_attestation_cap` | `admin` |
+| `set_dispute_window_bounds` | `admin` |
+| `set_expiry_warning_intervals` | `admin` |
+| `get_expiry_warning_intervals` | none (view) |
+| `check_voucher_expiry` | none (permissionless) |
+| `set_max_escrow_per_provider` | `admin` |
+| `set_escrow_cap_warn_bps` | `admin` |
+| `set_dispute_bond_bps` | `admin` |
+| `set_transfer_enabled` | `admin` |
+| `schedule_max_amount` | `admin` |
+| `activate_max_amount` | none (permissionless) |
+| `get_dispute_window_bounds` | none (view) |
+| `get_voucher_options` | none (view) |
+| `get_max_escrow_per_provider` | none (view) |
+| `get_escrow_cap_warn_bps` | none (view) |
+| `get_presence_threshold` | none (view) |
+| `extend_expiry` | `funder` |
+| `get_fee_bounds` | none (view) |
+| `get_dispute_bond_bps` | none (view) |
+| `get_dispute_bond` | none (view) |
+| `get_transfer_enabled` | none (view) |
 | `get_exposure` | none (view) |
 | `voucher_totals_by_status` | none (view) |
 | `get_attestation_cap` | none (view) |
 | `attestations_left` | none (view) |
 | `get_pending_admin` | none (view) |
 | `get_pending_max_amount` | none (view) |
-| `get_pending_config` | none (view) |
 | `refundable_at` | none (view) |
 | `get_voucher` | none (view) |
 | `statuses` | none (view) |
+| `voucher_summary` | none (view) |
 | `get_config` | none (view) |
 | `next_voucher_id` | none (view) |
 | `quote` | none (view) |
 | `escrow_summary` | none (view) |
-| `voucher_summary` | none (view) |
 | `get_storage_version` | none (view) |
 | `upgrade` | `admin` |
 | `migrate` | `admin` |
 | `version` | none (view) |
 | `contract_info` | none (view) |
+| `settle_batch` | none (permissionless) |
+| `cancel` | `funder` |
+| `propose_config` | `admin` |
+| `apply_config` | `admin` |
+| `get_pending_config` | none (view) |
 
 `settle` and `refund` are the two permissionless rows, and that is the point:
 anyone may trigger them, so a provider is never dependent on the funder or an

@@ -93,7 +93,7 @@
     []
   ],
   "ledger": {
-    "protocol_version": 29,
+    "protocol_version": 30,
     "sequence_number": 0,
     "timestamp": 1,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -261,14 +261,6 @@
                     },
                     "val": {
                       "u64": "604801"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
-                    },
-                    "val": {
-                      "u64": "0"
                     }
                   }
                 ]

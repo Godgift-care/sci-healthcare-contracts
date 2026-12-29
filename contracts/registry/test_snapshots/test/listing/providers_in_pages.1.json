@@ -405,7 +405,7 @@
     []
   ],
   "ledger": {
-    "protocol_version": 29,
+    "protocol_version": 30,
     "sequence_number": 0,
     "timestamp": 0,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -754,14 +754,6 @@
                     "val": {
                       "u64": "0"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
                   }
                 ]
               }
@@ -870,14 +862,6 @@
                   {
                     "key": {
                       "symbol": "verification_warned_for"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
                     },
                     "val": {
                       "u64": "0"
@@ -994,14 +978,6 @@
                     "val": {
                       "u64": "0"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
                   }
                 ]
               }
@@ -1110,14 +1086,6 @@
                   {
                     "key": {
                       "symbol": "verification_warned_for"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
                     },
                     "val": {
                       "u64": "0"
@@ -1234,14 +1202,6 @@
                     "val": {
                       "u64": "0"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
                   }
                 ]
               }
@@ -1354,14 +1314,6 @@
                     "val": {
                       "u64": "0"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
                   }
                 ]
               }
@@ -1470,14 +1422,6 @@
                   {
                     "key": {
                       "symbol": "verification_warned_for"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
                     },
                     "val": {
                       "u64": "0"

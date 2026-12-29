@@ -29,14 +29,16 @@ pub use events::{
     AdminChanged, AdminProposed, AttestationRecorded, AttesterAdded, AttesterRemoved,
     CapacityChanged, DeactivationGraceStarted, DisputeUpheldRecorded, Initialized,
     OperatorDelegated, OperatorRevoked, OwnerChanged, OwnerProposed, ProviderCategoryChanged,
-    ProviderRegionSet, ProviderRegistered, ProviderStatusChanged, ProviderUpdated, RatingRecorded,
-    RegionChanged, ServiceAvailabilityChanged, ServiceCapacityChanged, ServicePriceScheduled,
-    ServiceRemoved, ServiceUpserted, Upgraded, VerificationEvidenceSet, VerificationExpiringSoon,
+    ProviderRegionSet, ProviderRegistered, ProviderStatusChanged, ProviderTagsUpdated,
+    ProviderTierChanged, ProviderUpdated, RatingRecorded, RegionChanged,
+    ServiceAvailabilityChanged, ServiceCapacityChanged, ServicePriceScheduled, ServiceRemoved,
+    ServiceUpserted, Upgraded, VerificationEvidenceSet, VerificationExpiringSoon,
     VerificationExpirySet, VerifierAdded, VerifierRemoved, VoucherContractSet,
 };
 pub use types::{
-    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderRating,
-    ProviderStatus, RegistrationDepositConfig, RegistryError, ServiceItem,
+    AttesterStats, Category, CategoryKey, DataKey, Provider, ProviderCategory, ProviderOutcome,
+    ProviderRating, ProviderRegistration, ProviderStatus, ProviderVerificationStats,
+    ProviderVerificationTier, RegistrationDepositConfig, RegistryError, ServiceItem,
 };
 
 use storage::{
@@ -91,6 +93,12 @@ pub use storage::MAX_PROVIDERS_PER_TAG;
 /// price to call a change off, never needs the flag.
 pub const MAX_PRICE_JUMP: u32 = 5;
 
+/// Most providers one `register_providers_batch` call may register.
+///
+/// Caps the work of a single transaction so an oversized batch cannot run
+/// out of the host's resource budget halfway through.
+pub const MAX_PROVIDERS_PER_BATCH: u32 = 50;
+
 /// Default window before `verification_expires_at` in which
 /// `check_verification_expiry` warns, until the admin sets another with
 /// `set_expiry_warning_window`. Seven days.
@@ -99,6 +107,48 @@ pub const DEFAULT_EXPIRY_WARNING_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
 /// How long a deactivated provider's existing vouchers may still be claimed
 /// and settled. Seven days.
 pub const DEACTIVATION_GRACE_SECS: u64 = 7 * 24 * 60 * 60;
+/// Lowest provider quality score an attester may submit.
+pub const MIN_PROVIDER_RATING: u32 = 1;
+/// Highest provider quality score an attester may submit.
+pub const MAX_PROVIDER_RATING: u32 = 5;
+
+/// Attestations needed for the Silver verification tier.
+pub const SILVER_MIN_ATTESTATIONS: u32 = 10;
+/// Attestations needed for the Gold verification tier.
+pub const GOLD_MIN_ATTESTATIONS: u32 = 50;
+/// Largest dispute share, in basis points of all recorded outcomes, that
+/// still earns Silver: 10%.
+pub const SILVER_MAX_DISPUTE_BPS: u32 = 1_000;
+/// Largest dispute share, in basis points of all recorded outcomes, that
+/// still earns Gold: 5%.
+pub const GOLD_MAX_DISPUTE_BPS: u32 = 500;
+
+/// Feature bit: shared service-category catalogue and gate.
+pub const FEATURE_SERVICE_CATEGORIES: u64 = 1 << 1;
+/// Feature bit: refundable provider registration deposits.
+pub const FEATURE_REGISTRATION_DEPOSIT: u64 = 1 << 2;
+/// Feature bit: admin batch registration (`register_providers_batch`).
+pub const FEATURE_BATCH_REGISTRATION: u64 = 1 << 3;
+/// Feature bit: on-chain attester track record (`attester_stats`).
+pub const FEATURE_ATTESTER_STATS: u64 = 1 << 4;
+/// Feature bit: clinic voucher capacity (`set_capacity`, `get_capacity`).
+pub const FEATURE_PROVIDER_CAPACITY: u64 = 1 << 5;
+/// Feature bit: verifier role (`add_verifier`, `is_verifier`).
+pub const FEATURE_VERIFIER_ROLE: u64 = 1 << 6;
+/// Feature bit: verification expiry and warning window.
+pub const FEATURE_VERIFICATION_EXPIRY: u64 = 1 << 7;
+/// Feature bit: paged provider discovery (`list_providers`, `providers_in`).
+pub const FEATURE_PAGED_DISCOVERY: u64 = 1 << 8;
+/// Features enabled in this build, stored in instance storage as a bitfield.
+pub const FEATURES: u64 = common::FEATURE_UPGRADE
+    | FEATURE_SERVICE_CATEGORIES
+    | FEATURE_REGISTRATION_DEPOSIT
+    | FEATURE_BATCH_REGISTRATION
+    | FEATURE_ATTESTER_STATS
+    | FEATURE_PROVIDER_CAPACITY
+    | FEATURE_VERIFIER_ROLE
+    | FEATURE_VERIFICATION_EXPIRY
+    | FEATURE_PAGED_DISCOVERY;
 
 #[contract]
 pub struct Registry;
@@ -112,6 +162,7 @@ impl Registry {
         }
         write_admin(&env, &admin);
         extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Initialized { admin }.publish(&env);
         Ok(())
     }
@@ -166,7 +217,57 @@ impl Registry {
     ) -> Result<(), RegistryError> {
         let _guard = common::enter(&env)?;
         owner.require_auth();
+        Self::create_pending_provider(&env, owner, name, country, category, true)
+    }
 
+    /// Admin registers several providers in one transaction.
+    ///
+    /// Each entry is validated and written exactly as `register_provider`
+    /// does: the provider starts `Pending`, is appended to the registration
+    /// index, increments the pending count and emits `ProviderRegistered`.
+    /// The admin signs once for the whole batch; the owners do not sign.
+    ///
+    /// Because the owners do not sign, the batch does not collect the
+    /// optional registration deposit. Use `register_provider` when a deposit
+    /// is configured and the provider is paying it.
+    ///
+    /// The whole call reverts if any entry is invalid or already registered.
+    /// A batch larger than `MAX_PROVIDERS_PER_BATCH` is refused with
+    /// `BatchTooLarge`. Returns the number of providers registered.
+    pub fn register_providers_batch(
+        env: Env,
+        admin: Address,
+        providers: Vec<ProviderRegistration>,
+    ) -> Result<u32, RegistryError> {
+        let _guard = common::enter(&env)?;
+        Self::require_admin(&env, &admin)?;
+        let count = providers.len();
+        if count > MAX_PROVIDERS_PER_BATCH {
+            return Err(RegistryError::BatchTooLarge);
+        }
+        for entry in providers.iter() {
+            Self::create_pending_provider(
+                &env,
+                entry.owner.clone(),
+                entry.name.clone(),
+                entry.country.clone(),
+                entry.category,
+                false,
+            )?;
+        }
+        Ok(count)
+    }
+
+    /// Validates and stores one pending provider. Shared by
+    /// `register_provider` and `register_providers_batch`.
+    fn create_pending_provider(
+        env: &Env,
+        owner: Address,
+        name: String,
+        country: String,
+        category: ProviderCategory,
+        collect_deposit: bool,
+    ) -> Result<(), RegistryError> {
         if name.is_empty() {
             return Err(RegistryError::EmptyName);
         }
@@ -183,7 +284,9 @@ impl Registry {
         if country_bytes.len() != 2 || !country_bytes.iter().all(|byte| byte.is_ascii_uppercase()) {
             return Err(RegistryError::InvalidCountry);
         }
-        if has_provider(&env, &owner) {
+        // An address that handed its clinic to a new owner keeps an alias to
+        // it, so it cannot register a second clinic under the old identity.
+        if has_provider(env, &owner) || has_provider_alias(env, &owner) {
             return Err(RegistryError::ProviderExists);
         }
 
@@ -208,8 +311,10 @@ impl Registry {
             .instance()
             .get(&DataKey::RegistrationDepositConfig);
         if let Some(config) = deposit_config.as_ref().filter(|config| config.amount > 0) {
-            Self::receive_registration_deposit(&env, config, &owner)?;
-            write_registration_deposit(&env, &owner, config);
+            if collect_deposit {
+                Self::receive_registration_deposit(env, config, &owner)?;
+                write_registration_deposit(env, &owner, config);
+            }
         }
 
         let provider = Provider {
@@ -224,17 +329,16 @@ impl Registry {
             region: None,
             verification_expires_at: 0,
             verification_warned_for: 0,
-            cooldown_until: 0,
         };
-        write_provider(&env, &owner, &provider);
-        extend_instance(&env);
+        write_provider(env, &owner, &provider);
+        extend_instance(env);
 
         // Append to the registration index so any app can enumerate clinics
         // without an indexer, in registration order.
-        let count = storage::read_provider_count(&env);
-        storage::write_provider_at(&env, count, &owner);
-        storage::write_provider_count(&env, &(count + 1));
-        storage::increment_status_count(&env, ProviderStatus::Pending);
+        let count = storage::read_provider_count(env);
+        storage::write_provider_at(env, count, &owner);
+        storage::write_provider_count(env, &(count + 1));
+        storage::increment_status_count(env, ProviderStatus::Pending);
 
         // `CountryCount` for this country is left unset; `read_country_count`
         // returns 0 when absent, so `providers_in` works even if the provider
@@ -248,8 +352,21 @@ impl Registry {
             registered_at,
             category,
         }
-        .publish(&env);
+        .publish(env);
         Ok(())
+    }
+
+    /// Updates a clinic's name and/or country. Callable by provider owner only.
+    ///
+    /// An active provider that changes country moves between the per-country
+    /// discovery indexes in the same call.
+    pub fn update_provider(
+        env: Env,
+        owner: Address,
+        name: String,
+        country: String,
+    ) -> Result<(), RegistryError> {
+        Self::update_self_profile(env, owner, name, country)
     }
 
     /// Provider self-service profile updates (#491) with rate-limiting.
@@ -267,7 +384,10 @@ impl Registry {
         if name.len() > MAX_NAME_LEN {
             return Err(RegistryError::ValueTooLong);
         }
-        if country.len() != 2 {
+        // Same shape rule as `register_provider`: two ASCII uppercase
+        // letters, so a rename cannot split one country into two entries.
+        let country_bytes = country.to_bytes();
+        if country_bytes.len() != 2 || !country_bytes.iter().all(|byte| byte.is_ascii_uppercase()) {
             return Err(RegistryError::InvalidCountry);
         }
 
@@ -369,6 +489,62 @@ impl Registry {
         ProviderCategoryChanged {
             provider: provider_addr,
             category,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets up to `MAX_TAGS_PER_PROVIDER` (5) searchable specialisation tags
+    /// for an active provider, replacing any previous tag list.
+    ///
+    /// Tags are ASCII-lowercased and restricted to `[a-z0-9_-]` with length
+    /// `1..=MAX_TAG_LEN` (32 bytes). Duplicates (after normalization) are
+    /// rejected with `DuplicateTag`. The reverse search index (`providers_by_tag`)
+    /// is updated atomically: removed tags drop the provider via O(1) swap-and-pop,
+    /// and newly added tags append it up to `MAX_PROVIDERS_PER_TAG`.
+    pub fn set_provider_tags(
+        env: Env,
+        provider_addr: Address,
+        tags: Vec<String>,
+    ) -> Result<(), RegistryError> {
+        provider_addr.require_auth();
+
+        if tags.len() > MAX_TAGS_PER_PROVIDER {
+            return Err(RegistryError::TooManyTags);
+        }
+
+        let provider = read_provider(&env, &provider_addr)?;
+        if provider.status != ProviderStatus::Active {
+            return Err(RegistryError::ProviderNotActive);
+        }
+
+        let mut normalized = Vec::new(&env);
+        for raw in tags.iter() {
+            let tag = Self::normalize_tag(&env, &raw)?;
+            if normalized.contains(&tag) {
+                return Err(RegistryError::DuplicateTag);
+            }
+            normalized.push_back(tag);
+        }
+
+        let old_tags = storage::read_provider_tags(&env, &provider_addr);
+        for old_tag in old_tags.iter() {
+            if !normalized.contains(&old_tag) {
+                storage::remove_provider_from_tag(&env, &old_tag, &provider_addr);
+            }
+        }
+        for new_tag in normalized.iter() {
+            if !old_tags.contains(&new_tag) {
+                storage::add_provider_to_tag(&env, &new_tag, &provider_addr)?;
+            }
+        }
+
+        storage::write_provider_tags(&env, &provider_addr, &normalized);
+        extend_instance(&env);
+
+        ProviderTagsUpdated {
+            provider: provider_addr,
+            tags: normalized,
         }
         .publish(&env);
         Ok(())
@@ -801,6 +977,12 @@ impl Registry {
         if provider.status == ProviderStatus::Retired {
             return Err(RegistryError::InvalidTransition);
         }
+        // A retired clinic has nothing left to transfer, so any outstanding
+        // ownership nomination is cleared rather than left to fail later.
+        if let Some(pending) = storage::read_pending_owner(&env, &owner) {
+            storage::remove_pending_owner_of(&env, &pending);
+            storage::remove_pending_owner(&env, &owner);
+        }
         let prev_status = provider.status;
         if prev_status == ProviderStatus::Pending {
             Self::release_registration_deposit(&env, &owner, false)?;
@@ -812,6 +994,20 @@ impl Registry {
 
         storage::decrement_status_count(&env, prev_status);
         storage::increment_status_count(&env, ProviderStatus::Retired);
+
+        // Retiring an active provider starts the same deactivation grace as
+        // a suspension; a provider already suspended keeps its original
+        // grace window.
+        if prev_status == ProviderStatus::Active {
+            let now = env.ledger().timestamp();
+            write_deactivated_at(&env, &owner, now);
+            DeactivationGraceStarted {
+                provider: owner.clone(),
+                deactivated_at: now,
+                grace_until: now.saturating_add(DEACTIVATION_GRACE_SECS),
+            }
+            .publish(&env);
+        }
 
         ProviderStatusChanged {
             provider: owner,
@@ -1144,6 +1340,9 @@ impl Registry {
         if label.is_empty() {
             return Err(RegistryError::EmptyName);
         }
+        if label.len() > MAX_LABEL_LEN {
+            return Err(RegistryError::ValueTooLong);
+        }
         let key = CategoryKey::Item(code);
         if env.storage().instance().has(&key) {
             return Err(RegistryError::CategoryExists);
@@ -1169,6 +1368,9 @@ impl Registry {
             .instance()
             .get(&key)
             .ok_or(RegistryError::UnknownCategory)?;
+        if !cat.active {
+            return Err(RegistryError::CategoryDeprecated);
+        }
         cat.active = false;
         env.storage().instance().set(&key, &cat);
         extend_instance(&env);
@@ -1339,6 +1541,65 @@ impl Registry {
         Ok(())
     }
 
+    /// Records one attestation or dispute outcome for a provider and
+    /// recomputes its verification tier. Admin or verifier only.
+    ///
+    /// Tiers are earned from history, not granted directly:
+    ///
+    /// - `Bronze`: every registered provider starts here.
+    /// - `Silver`: at least `SILVER_MIN_ATTESTATIONS` attestations and
+    ///   disputes at most `SILVER_MAX_DISPUTE_BPS` of all recorded outcomes.
+    /// - `Gold`: at least `GOLD_MIN_ATTESTATIONS` attestations and disputes
+    ///   at most `GOLD_MAX_DISPUTE_BPS` of all recorded outcomes.
+    ///
+    /// A dispute can therefore demote a provider, and further attestations
+    /// can earn the tier back. The registry cannot observe voucher
+    /// attestations or disputes by itself — it holds no voucher address — so
+    /// the admin/verifier records each outcome here; that recording step is
+    /// the seam a future voucher-to-registry call would replace. Counts are
+    /// checked: an overflowing counter fails with `MathOverflow` and records
+    /// nothing.
+    pub fn record_provider_outcome(
+        env: Env,
+        caller: Address,
+        provider_addr: Address,
+        outcome: ProviderOutcome,
+    ) -> Result<ProviderVerificationStats, RegistryError> {
+        Self::require_admin_or_verifier(&env, &caller)?;
+        read_provider(&env, &provider_addr)?;
+
+        let mut stats = storage::read_verification_stats(&env, &provider_addr);
+        match outcome {
+            ProviderOutcome::Attested => {
+                stats.attestation_count = stats
+                    .attestation_count
+                    .checked_add(1)
+                    .ok_or(RegistryError::MathOverflow)?;
+            }
+            ProviderOutcome::Disputed => {
+                stats.dispute_count = stats
+                    .dispute_count
+                    .checked_add(1)
+                    .ok_or(RegistryError::MathOverflow)?;
+            }
+        }
+        stats.tier = Self::verification_tier(stats.attestation_count, stats.dispute_count);
+        stats.updated_at = env.ledger().timestamp();
+        storage::write_verification_stats(&env, &provider_addr, &stats);
+        extend_instance(&env);
+
+        ProviderTierChanged {
+            provider: provider_addr,
+            caller,
+            outcome,
+            attestation_count: stats.attestation_count,
+            dispute_count: stats.dispute_count,
+            tier: stats.tier,
+        }
+        .publish(&env);
+        Ok(stats)
+    }
+
     // ----- views -----
 
     pub fn get_admin(env: Env) -> Result<Address, RegistryError> {
@@ -1486,6 +1747,46 @@ impl Registry {
         storage::read_attester_stats(&env, &attester)
     }
 
+    /// Records a 1..=5 quality score from an attester for the provider of a
+    /// voucher. Only the voucher contract, from `attest_with_rating`.
+    ///
+    /// Scores accumulate in `ProviderRating { total, count }`; the average is
+    /// `total / count`.
+    pub fn record_rating(
+        env: Env,
+        voucher: Address,
+        attester: Address,
+        provider_addr: Address,
+        voucher_id: u64,
+        rating: u32,
+    ) -> Result<(), RegistryError> {
+        Self::require_voucher_contract(&env, &voucher)?;
+        if !(MIN_PROVIDER_RATING..=MAX_PROVIDER_RATING).contains(&rating) {
+            return Err(RegistryError::InvalidRating);
+        }
+        storage::read_provider(&env, &provider_addr)?;
+        let mut aggregate = storage::read_provider_rating(&env, &provider_addr);
+        aggregate.total = aggregate.total.saturating_add(u64::from(rating));
+        aggregate.count = aggregate.count.saturating_add(1);
+        storage::write_provider_rating(&env, &provider_addr, &aggregate);
+        extend_instance(&env);
+        RatingRecorded {
+            provider: provider_addr,
+            attester,
+            voucher_id,
+            rating,
+            total: aggregate.total,
+            count: aggregate.count,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// A provider's aggregated rating: `total / count`, all zero until rated.
+    pub fn provider_rating(env: Env, provider_addr: Address) -> ProviderRating {
+        storage::read_provider_rating(&env, &provider_addr)
+    }
+
     /// The voucher contract allowed to record attester outcomes, if set.
     pub fn get_voucher_contract(env: Env) -> Option<Address> {
         storage::read_voucher_contract(&env)
@@ -1535,6 +1836,105 @@ impl Registry {
         list_providers_by_country(&env, &country, start, limit)
     }
 
+    /// Returns the normalized specialisation tags set by `provider_addr`.
+    pub fn get_provider_tags(env: Env, provider_addr: Address) -> Vec<String> {
+        storage::read_provider_tags(&env, &provider_addr)
+    }
+
+    /// Returns `Active` providers matching `tag` (case-insensitive ASCII),
+    /// paged by `start` and `limit` (capped at `MAX_PROVIDERS_PAGE`).
+    ///
+    /// Invalid or unknown tags return an empty list.
+    pub fn providers_by_tag(env: Env, tag: String, start: u32, limit: u32) -> Vec<Provider> {
+        let Ok(norm) = Self::normalize_tag(&env, &tag) else {
+            return Vec::new(&env);
+        };
+        storage::list_providers_by_tag(&env, &norm, start, limit)
+    }
+
+    /// A provider's attestation/dispute history and verification tier.
+    ///
+    /// A registered provider with no recorded outcomes returns zero counts
+    /// and `Bronze`; an unregistered address is `ProviderNotFound`, never a
+    /// misleading Bronze.
+    pub fn get_provider_verification_stats(
+        env: Env,
+        provider_addr: Address,
+    ) -> Result<ProviderVerificationStats, RegistryError> {
+        read_provider(&env, &provider_addr)?;
+        Ok(storage::read_verification_stats(&env, &provider_addr))
+    }
+
+    /// A provider's verification tier: `Bronze`, `Silver` or `Gold`.
+    pub fn get_provider_verification_tier(
+        env: Env,
+        provider_addr: Address,
+    ) -> Result<ProviderVerificationTier, RegistryError> {
+        Ok(Self::get_provider_verification_stats(env, provider_addr)?.tier)
+    }
+
+    /// Sets, or clears with `None`, a provider's coarse region.
+    ///
+    /// Callable by the provider's own owner only. A `Some` region must be
+    /// 1–`MAX_REGION_LEN` characters from the geohash base32 alphabet
+    /// (`InvalidRegion` otherwise); the shape is checked here, the off-chain
+    /// app is responsible for the region being a real geohash prefix of
+    /// wherever the clinic actually is.
+    pub fn set_region(
+        env: Env,
+        owner: Address,
+        region: Option<String>,
+    ) -> Result<(), RegistryError> {
+        owner.require_auth();
+
+        if let Some(r) = &region {
+            if !is_valid_geohash_region(r) {
+                return Err(RegistryError::InvalidRegion);
+            }
+        }
+
+        let mut provider = read_provider(&env, &owner)?;
+        provider.region = region.clone();
+        write_provider(&env, &owner, &provider);
+        extend_instance(&env);
+
+        RegionChanged {
+            provider: owner,
+            region: region.unwrap_or_else(|| String::from_str(&env, "")),
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// A provider's region, or `None` if it never set one.
+    pub fn get_region(env: Env, provider_addr: Address) -> Option<String> {
+        read_provider(&env, &provider_addr).ok()?.region
+    }
+
+    /// The subset of `Active` providers in a country whose region starts
+    /// with `region_prefix`, paged by `start` and `limit` over the same
+    /// per-country index `providers_in` uses — so this costs the same as
+    /// `providers_in` plus an in-memory filter, not a second on-chain index.
+    /// A provider that never set a region never matches a non-empty prefix.
+    pub fn providers_in_region(
+        env: Env,
+        country: String,
+        region_prefix: String,
+        start: u32,
+        limit: u32,
+    ) -> Vec<Provider> {
+        let page = list_providers_by_country(&env, &country, start, limit);
+        let mut out = Vec::new(&env);
+        for provider in page.iter() {
+            if let Some(region) = &provider.region {
+                if region_has_prefix(region, &region_prefix) {
+                    out.push_back(provider);
+                }
+            }
+        }
+        out
+    }
+
     pub fn is_verifier(env: Env, addr: Address) -> bool {
         read_verifier(&env, &addr)
     }
@@ -1571,6 +1971,7 @@ impl Registry {
             .instance()
             .set(&DataKey::StorageVersion, &new_version);
         extend_instance(&env);
+        common::write_contract_info(&env, FEATURES);
         Ok(())
     }
 
@@ -1592,7 +1993,57 @@ impl Registry {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
     }
 
+    /// Numeric contract version and the bitfield of enabled features.
+    ///
+    /// Written to instance storage when the registry is initialised and
+    /// refreshed by `migrate`. External tools and the indexer read it to see
+    /// which build and optional features a deployment runs. No signature is
+    /// required.
+    pub fn contract_info(env: Env) -> common::ContractInfo {
+        common::read_contract_info(&env, FEATURES)
+    }
+
     // ----- internal -----
+    /// The tier earned by an attestation/dispute history.
+    ///
+    /// The dispute share is disputes over all recorded outcomes, compared in
+    /// basis points with `u64` arithmetic so `u32::MAX` counts cannot
+    /// overflow the comparison.
+    fn verification_tier(attestations: u32, disputes: u32) -> ProviderVerificationTier {
+        let total = u64::from(attestations) + u64::from(disputes);
+        let dispute_share_within =
+            |max_bps: u32| total > 0 && u64::from(disputes) * 10_000 <= total * u64::from(max_bps);
+        if attestations >= GOLD_MIN_ATTESTATIONS && dispute_share_within(GOLD_MAX_DISPUTE_BPS) {
+            ProviderVerificationTier::Gold
+        } else if attestations >= SILVER_MIN_ATTESTATIONS
+            && dispute_share_within(SILVER_MAX_DISPUTE_BPS)
+        {
+            ProviderVerificationTier::Silver
+        } else {
+            ProviderVerificationTier::Bronze
+        }
+    }
+
+    fn normalize_tag(env: &Env, raw: &String) -> Result<String, RegistryError> {
+        const MAX_LEN: usize = MAX_TAG_LEN as usize;
+        let bytes = raw.to_bytes();
+        let len = bytes.len() as usize;
+        if len == 0 || len > MAX_LEN {
+            return Err(RegistryError::InvalidTag);
+        }
+        let mut buf = [0u8; MAX_LEN];
+        for (idx, byte) in bytes.iter().enumerate() {
+            let normalized = match byte {
+                b'A'..=b'Z' => byte.to_ascii_lowercase(),
+                b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => byte,
+                _ => return Err(RegistryError::InvalidTag),
+            };
+            buf[idx] = normalized;
+        }
+        let text = core::str::from_utf8(&buf[..len]).map_err(|_| RegistryError::InvalidTag)?;
+        Ok(String::from_str(env, text))
+    }
+
     fn check_category(env: &Env, code: u32) -> Result<(), RegistryError> {
         let gate: bool = env
             .storage()
@@ -1731,4 +2182,36 @@ pub(crate) fn is_valid_region(region: &String) -> bool {
     let first = bytes.get_unchecked(0);
     let last = bytes.get_unchecked(len - 1);
     first != b'-' && last != b'-'
+}
+
+/// The geohash base32 alphabet (lowercase, excludes `a`, `i`, `l`, `o` to
+/// avoid confusion with `0`/`1`). A region outside this alphabet is
+/// rejected: it would not be a valid geohash prefix at all.
+const GEOHASH_ALPHABET: &[u8] = b"0123456789bcdefghjkmnpqrstuvwxyz";
+
+/// Whether `region` is a non-empty geohash-alphabet string of at most
+/// `MAX_REGION_LEN` characters. This is the coarse location `set_region`
+/// stores on the provider; the ISO 3166-2 subdivision `set_provider_region`
+/// stores separately is checked by `is_valid_region`.
+fn is_valid_geohash_region(region: &String) -> bool {
+    let bytes = region.to_bytes();
+    let len = bytes.len();
+    if len == 0 || len > MAX_REGION_LEN {
+        return false;
+    }
+    bytes.iter().all(|byte| GEOHASH_ALPHABET.contains(&byte))
+}
+
+/// Whether `region` starts with `prefix`, byte for byte. A `prefix` longer
+/// than `region` never matches.
+fn region_has_prefix(region: &String, prefix: &String) -> bool {
+    let region_bytes = region.to_bytes();
+    let prefix_bytes = prefix.to_bytes();
+    if prefix_bytes.len() > region_bytes.len() {
+        return false;
+    }
+    region_bytes
+        .iter()
+        .zip(prefix_bytes.iter())
+        .all(|(r, p)| r == p)
 }
