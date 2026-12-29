@@ -918,8 +918,11 @@ Reference version: `0.2.0`.
 > tell a fraud suspension from a paperwork one. Code `0` is reserved for
 > "no status change yet" (written by registration) and is refused with
 > `MissingReasonCode`, so every change \xe2\x80\x94 reinstating a suspended clinic
-> included \xe2\x80\x94 records a real reason. Only the stored admin, signing, can
-> call this; the chec
+> included \xe2\x80\x94 records a real reason.
+>
+> When a provider becomes `Active`, they are added to …
+>
+> *(Truncated by the contract spec; see the source for the rest.)*
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -2883,7 +2886,9 @@ Union.
 > - `AmountNotReduced` \xe2\x80\x94 `new_amount` is not below the escrowed amount.
 > - `ServiceNotOffered` \xe2\x80\x94 the service is no longer listed, so there is
 > no price to reduce towards.
-> - `AmountBelowPrice` \xe2\x80\x94 `new_
+> - `AmountBelowPrice` \xe2\x80\x94 …
+>
+> *(Truncated by the contract spec; see the source for the rest.)*
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -3274,8 +3279,9 @@ Union.
 >
 > More than `MAX_SETTLE_BATCH` ids fail the whole call with
 > `BatchTooLarge`; the limit is measured against the network's per
-> invocation write and ledger-entry caps, not guessed. See the contract
-> refe
+> invocation write and ledger-entry caps, not guessed. See the contract …
+>
+> *(Truncated by the contract spec; see the source for the rest.)*
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -4823,7 +4829,9 @@ Union.
 > counting the episode. The settled-episode counts are unchanged: this
 > is the same episode, not a new one.
 >
-> Fails w
+> Fails …
+>
+> *(Truncated by the contract spec; see the source for the rest.)*
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -6142,7 +6150,9 @@ Union.
 > this contract did.
 > - `CountryNotEligible`, `ServiceNotEligible` \xe2\x80\x94 the clinic or the
 > service is outside the sponsor's rules.
-> - `VoucherTooNew`, `VoucherTooSmall` \xe2\x80\x94 the voucher is outside t
+> - `VoucherTooNew`, `VoucherTooSmall` \xe2\x80\x94 the voucher is outside …
+>
+> *(Truncated by the contract spec; see the source for the rest.)*
 
 | Parameter | Type | Description |
 | --- | --- | --- |

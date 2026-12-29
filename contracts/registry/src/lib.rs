@@ -566,8 +566,7 @@ impl Registry {
     /// tell a fraud suspension from a paperwork one. Code `0` is reserved for
     /// "no status change yet" (written by registration) and is refused with
     /// `MissingReasonCode`, so every change — reinstating a suspended clinic
-    /// included — records a real reason. Only the stored admin, signing, can
-    /// call this; the check runs before anything else is read.
+    /// included — records a real reason.
     ///
     /// When a provider becomes `Active`, they are added to the per-country
     /// index so `providers_in` can find them. When they become non-`Active`
