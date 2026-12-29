@@ -302,7 +302,7 @@
     []
   ],
   "ledger": {
-    "protocol_version": 29,
+    "protocol_version": 30,
     "sequence_number": 1036800,
     "timestamp": 1705184000,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -1272,7 +1272,8 @@
                   },
                   {
                     "u32": 100
-                  }
+                  },
+                  "void"
                 ]
               }
             }
@@ -1353,7 +1354,8 @@
                   },
                   {
                     "u32": 100
-                  }
+                  },
+                  "void"
                 ]
               }
             }
@@ -1513,50 +1515,6 @@
                       },
                       "val": {
                         "i128": "60000000"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "StatusTotals"
-                          },
-                          {
-                            "u32": 0
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "count"
-                            },
-                            "val": {
-                              "u32": 2
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "value"
-                            },
-                            "val": {
-                              "i128": "60000000"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "UpgradeAuthority"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]

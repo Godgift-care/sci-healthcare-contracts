@@ -4,7 +4,8 @@ use soroban_sdk::{contracttype, Address, BytesN, Env, TryFromVal, Val, Vec};
 use crate::{DEFAULT_DISPUTE_WINDOW_BOUNDS, DEFAULT_MAX_ATTESTATIONS_PER_DAY};
 
 use crate::types::{
-    Config, DataKey, Exposure, StatusTotals, Voucher, VoucherError, VoucherOptions, VoucherStatus,
+    Aggregate, Config, DataKey, Exposure, PendingConfig, RecurringVoucher, StatusTotals, Voucher,
+    VoucherError, VoucherOptions, VoucherStatus, UNKNOWN_FEE_BPS,
 };
 
 /// How a voucher is laid out in storage.
@@ -23,6 +24,34 @@ use crate::types::{
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucher(
+    Address,            // 0  funder
+    BytesN<32>,         // 1  beneficiary_ref
+    Address,            // 2  provider
+    u32,                // 3  service_code
+    i128,               // 4  amount
+    VoucherStatus,      // 5  status
+    u64,                // 6  created_at
+    u64,                // 7  expires_at
+    u64,                // 8  claimed_at
+    u64,                // 9  attested_at
+    u64,                // 10 dispute_deadline
+    Option<Address>,    // 11 attester
+    u32,                // 12 updated_ledger
+    u64,                // 13 disputed_at
+    u32,                // 14 response_code
+    u32,                // 15 outcome_code
+    Option<Address>,    // 16 co_funder
+    i128,               // 17 co_funder_share
+    u32,                // 18 fee_bps
+    Option<BytesN<32>>, // 19 memo
+);
+
+/// The nineteen-value layout written before the memo field existed. A
+/// voucher decoded from it reports no memo, which is what every voucher
+/// written then had.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredVoucherV7(
     Address,         // 0  funder
     BytesN<32>,      // 1  beneficiary_ref
     Address,         // 2  provider
@@ -41,6 +70,61 @@ pub(crate) struct StoredVoucher(
     u32,             // 15 outcome_code
     Option<Address>, // 16 co_funder
     i128,            // 17 co_funder_share
+    u32,             // 18 fee_bps
+);
+
+impl StoredVoucherV7 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            disputed_at: self.13,
+            response_code: self.14,
+            outcome_code: self.15,
+            co_funder: self.16,
+            co_funder_share: self.17,
+            fee_bps: self.18,
+            memo: None,
+        }
+    }
+}
+
+/// The eighteen-value layout written before the fee was snapshotted at
+/// funding. A voucher decoded from it reports `UNKNOWN_FEE_BPS` and settles
+/// at the fee in force at settlement time.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredVoucherV6(
+    pub(crate) Address,         // 0  funder
+    pub(crate) BytesN<32>,      // 1  beneficiary_ref
+    pub(crate) Address,         // 2  provider
+    pub(crate) u32,             // 3  service_code
+    pub(crate) i128,            // 4  amount
+    pub(crate) VoucherStatus,   // 5  status
+    pub(crate) u64,             // 6  created_at
+    pub(crate) u64,             // 7  expires_at
+    pub(crate) u64,             // 8  claimed_at
+    pub(crate) u64,             // 9  attested_at
+    pub(crate) u64,             // 10 dispute_deadline
+    pub(crate) Option<Address>, // 11 attester
+    pub(crate) u32,             // 12 updated_ledger
+    pub(crate) u64,             // 13 disputed_at
+    pub(crate) u32,             // 14 response_code
+    pub(crate) u32,             // 15 outcome_code
+    pub(crate) Option<Address>, // 16 co_funder
+    pub(crate) i128,            // 17 co_funder_share
 );
 
 /// Older positional layouts, kept only so a voucher written by an earlier
@@ -169,6 +253,8 @@ impl StoredVoucher {
             v.outcome_code,
             v.co_funder.clone(),
             v.co_funder_share,
+            v.fee_bps,
+            v.memo.clone(),
         )
     }
 
@@ -193,6 +279,36 @@ impl StoredVoucher {
             outcome_code: self.15,
             co_funder: self.16,
             co_funder_share: self.17,
+            fee_bps: self.18,
+            memo: self.19,
+        }
+    }
+}
+
+impl StoredVoucherV6 {
+    pub(crate) fn into_voucher(self, id: u64) -> Voucher {
+        Voucher {
+            id,
+            funder: self.0,
+            beneficiary_ref: self.1,
+            provider: self.2,
+            service_code: self.3,
+            amount: self.4,
+            status: self.5,
+            created_at: self.6,
+            expires_at: self.7,
+            claimed_at: self.8,
+            attested_at: self.9,
+            dispute_deadline: self.10,
+            attester: self.11,
+            updated_ledger: self.12,
+            disputed_at: self.13,
+            response_code: self.14,
+            outcome_code: self.15,
+            co_funder: self.16,
+            co_funder_share: self.17,
+            fee_bps: UNKNOWN_FEE_BPS,
+            memo: None,
         }
     }
 }
@@ -219,6 +335,8 @@ impl StoredVoucherV5 {
             outcome_code: self.15,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
+            memo: None,
         }
     }
 }
@@ -245,6 +363,8 @@ impl StoredVoucherV1 {
             outcome_code: 0,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
+            memo: None,
         }
     }
 }
@@ -271,6 +391,8 @@ impl StoredVoucherV2 {
             outcome_code: 0,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
+            memo: None,
         }
     }
 }
@@ -297,6 +419,8 @@ impl StoredVoucherV3 {
             outcome_code: 0,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
+            memo: None,
         }
     }
 }
@@ -323,6 +447,8 @@ impl StoredVoucherV4 {
             outcome_code: 0,
             co_funder: None,
             co_funder_share: 0,
+            fee_bps: UNKNOWN_FEE_BPS,
+            memo: None,
         }
     }
 }
@@ -344,6 +470,20 @@ pub(crate) fn read_config(env: &Env) -> Result<Config, VoucherError> {
 
 pub(crate) fn write_config(env: &Env, config: &Config) {
     env.storage().instance().set(&DataKey::Config, config);
+}
+
+pub(crate) fn read_pending_config(env: &Env) -> Option<PendingConfig> {
+    env.storage().instance().get(&DataKey::PendingConfig)
+}
+
+pub(crate) fn write_pending_config(env: &Env, pending: Option<PendingConfig>) {
+    match pending {
+        Some(value) => env
+            .storage()
+            .instance()
+            .set(&DataKey::PendingConfig, &value),
+        None => env.storage().instance().remove(&DataKey::PendingConfig),
+    }
 }
 
 pub(crate) fn read_pending_max_amount(env: &Env) -> Option<(i128, u64)> {
@@ -388,9 +528,19 @@ pub(crate) fn read_voucher_without_extend(env: &Env, id: u64) -> Result<Voucher,
     // into a longer tuple traps inside the host rather than returning a
     // conversion error, and vouchers from older deployments must still decode.
     let fields = Vec::<Val>::try_from_val(env, &raw).map_err(|_| VoucherError::VoucherNotFound)?;
-    if fields.len() as usize == 18 {
+    if fields.len() as usize == 20 {
         return StoredVoucher::try_from_val(env, &raw)
             .map(|stored| stored.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 19 {
+        return StoredVoucherV7::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
+            .map_err(|_| VoucherError::VoucherNotFound);
+    }
+    if fields.len() as usize == 18 {
+        return StoredVoucherV6::try_from_val(env, &raw)
+            .map(|old| old.into_voucher(id))
             .map_err(|_| VoucherError::VoucherNotFound);
     }
     if fields.len() as usize == 16 {
@@ -435,6 +585,7 @@ pub(crate) fn read_voucher(env: &Env, id: u64) -> Result<Voucher, VoucherError> 
 /// ledger sequence onto the voucher, which is why callers pass it mutably.
 pub(crate) fn write_voucher(env: &Env, voucher: &mut Voucher) {
     voucher.updated_ledger = env.ledger().sequence();
+    track_aggregates(env, voucher);
     let key = DataKey::Voucher(voucher.id);
     env.storage()
         .persistent()
@@ -559,34 +710,114 @@ pub(crate) fn write_exposure(env: &Env, provider: &Address, exposure: &Exposure)
 }
 
 /// Current `(count, value)` of every voucher in `status`.
+///
+/// The same numbers the global aggregate view reports, under the older name
+/// `voucher_totals_by_status` publishes. Both read one bucket, so the two
+/// views cannot disagree.
 pub(crate) fn read_status_totals(env: &Env, status: VoucherStatus) -> StatusTotals {
-    let key = DataKey::StatusTotals(status);
-    env.storage().instance().get(&key).unwrap_or_default()
+    let aggregate = read_aggregate(env, &DataKey::StatusAggregate(status));
+    StatusTotals {
+        count: aggregate.count,
+        value: aggregate.total,
+    }
 }
 
-/// Moves one voucher of `amount` from `from`'s bucket to `to`'s bucket. A
-/// freshly created voucher has no `from`; a bucket's count is saturating so a
-/// voucher funded before this tracking existed cannot underflow it.
-pub(crate) fn move_status_totals(
-    env: &Env,
-    from: Option<VoucherStatus>,
-    to: VoucherStatus,
-    amount: i128,
-) {
-    if let Some(from) = from {
-        let mut totals = read_status_totals(env, from);
-        totals.count = totals.count.saturating_sub(1);
-        totals.value = (totals.value - amount).max(0);
-        env.storage()
-            .instance()
-            .set(&DataKey::StatusTotals(from), &totals);
+/// Count and amount total for `key`; zeroed when nothing has been recorded.
+pub(crate) fn read_aggregate(env: &Env, key: &DataKey) -> Aggregate {
+    match env.storage().persistent().get(key) {
+        Some(aggregate) => {
+            common::extend_persistent(env, key);
+            aggregate
+        }
+        None => Aggregate::default(),
     }
-    let mut totals = read_status_totals(env, to);
-    totals.count += 1;
-    totals.value += amount;
+}
+
+fn write_aggregate(env: &Env, key: &DataKey, aggregate: &Aggregate) {
+    env.storage().persistent().set(key, aggregate);
+    common::extend_persistent(env, key);
+}
+
+fn add_to_aggregate(env: &Env, key: &DataKey, amount: i128) {
+    let mut aggregate = read_aggregate(env, key);
+    aggregate.count = aggregate.count.saturating_add(1);
+    aggregate.total = aggregate.total.saturating_add(amount);
+    write_aggregate(env, key, &aggregate);
+}
+
+fn remove_from_aggregate(env: &Env, key: &DataKey, amount: i128) {
+    let mut aggregate = read_aggregate(env, key);
+    aggregate.count = aggregate.count.saturating_sub(1);
+    aggregate.total = aggregate.total.saturating_sub(amount).max(0);
+    write_aggregate(env, key, &aggregate);
+}
+
+/// Keeps the aggregate views in step with a voucher write.
+///
+/// Compares the voucher before and after this write, so every transition --
+/// funding, status changes, amount changes, redirects and refunds -- moves the
+/// global and per-clinic buckets by the same rule. Doing it here rather than
+/// at each call site is what makes the totals impossible to forget: a new
+/// transition cannot be added without going through `write_voucher`.
+fn track_aggregates(env: &Env, voucher: &Voucher) {
+    match read_voucher_without_extend(env, voucher.id) {
+        Ok(previous) => {
+            if previous.status != voucher.status || previous.amount != voucher.amount {
+                remove_from_aggregate(
+                    env,
+                    &DataKey::StatusAggregate(previous.status),
+                    previous.amount,
+                );
+                add_to_aggregate(
+                    env,
+                    &DataKey::StatusAggregate(voucher.status),
+                    voucher.amount,
+                );
+            }
+            if previous.status != voucher.status
+                || previous.provider != voucher.provider
+                || previous.amount != voucher.amount
+            {
+                remove_from_aggregate(
+                    env,
+                    &DataKey::ClinicStatusAggregate(previous.provider.clone(), previous.status),
+                    previous.amount,
+                );
+                add_to_aggregate(
+                    env,
+                    &DataKey::ClinicStatusAggregate(voucher.provider.clone(), voucher.status),
+                    voucher.amount,
+                );
+            }
+        }
+        Err(_) => {
+            add_to_aggregate(
+                env,
+                &DataKey::StatusAggregate(voucher.status),
+                voucher.amount,
+            );
+            add_to_aggregate(
+                env,
+                &DataKey::ClinicStatusAggregate(voucher.provider.clone(), voucher.status),
+                voucher.amount,
+            );
+        }
+    }
+}
+
+/// Seconds added after `dispute_deadline` before `settle` may release funds;
+/// 0 when the admin never set one.
+pub(crate) fn read_settlement_delay(env: &Env) -> u64 {
     env.storage()
         .instance()
-        .set(&DataKey::StatusTotals(to), &totals);
+        .get(&DataKey::SettlementDelay)
+        .unwrap_or(0)
+}
+
+pub(crate) fn write_settlement_delay(env: &Env, delay: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::SettlementDelay, &delay);
 }
 
 /// The per-clinic escrow cap; 0 (unlimited) when never set.
@@ -749,6 +980,12 @@ fn legacy_voucher(raw: &Val, env: &Env, id: u64) -> Option<StoredVoucher> {
         16 => StoredVoucherV5::try_from_val(env, raw)
             .ok()?
             .into_voucher(id),
+        18 => StoredVoucherV6::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
+        19 => StoredVoucherV7::try_from_val(env, raw)
+            .ok()?
+            .into_voucher(id),
         _ => return None,
     };
     Some(StoredVoucher::from_voucher(&voucher))
@@ -757,7 +994,7 @@ fn legacy_voucher(raw: &Val, env: &Env, id: u64) -> Option<StoredVoucher> {
 /// Rewrites every legacy positional voucher entry as the current layout.
 ///
 /// Voucher ids are sequential from `1`, so the instance counter bounds the
-/// scan. Current 18-value entries and unexpected layouts are left untouched,
+/// scan. Current 20-value entries and unexpected layouts are left untouched,
 /// which makes the migration safe to run more than once. `updated_ledger` is
 /// preserved as stored rather than stamped with the migration ledger.
 pub(crate) fn migrate_legacy_vouchers(env: &Env) {
@@ -787,6 +1024,94 @@ pub(crate) fn write_transfer_enabled(env: &Env, enabled: bool) {
         .instance()
         .set(&DataKey::TransferEnabled, &enabled);
     extend_instance(env);
+}
+
+pub(crate) fn read_claim_grace_period(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::ClaimGracePeriod)
+        .unwrap_or(crate::DEFAULT_CLAIM_GRACE_SECS)
+}
+
+pub(crate) fn write_claim_grace_period(env: &Env, period: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::ClaimGracePeriod, &period);
+}
+
+pub(crate) fn read_address_screening_enabled(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::AddressScreeningEnabled)
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_address_screening_enabled(env: &Env, enabled: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::AddressScreeningEnabled, &enabled);
+}
+
+pub(crate) fn read_sanctioned_address(env: &Env, address: &Address) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::SanctionedAddress(address.clone()))
+        .unwrap_or(false)
+}
+
+/// Clearing the flag removes the entry rather than storing `false`, so a
+/// denylist that is emptied again costs nothing to keep alive.
+pub(crate) fn write_sanctioned_address(env: &Env, address: &Address, sanctioned: bool) {
+    let key = DataKey::SanctionedAddress(address.clone());
+    if sanctioned {
+        env.storage().instance().set(&key, &true);
+    } else {
+        env.storage().instance().remove(&key);
+    }
+}
+
+pub(crate) fn read_recurring_voucher(env: &Env, id: u64) -> Result<RecurringVoucher, VoucherError> {
+    env.storage()
+        .instance()
+        .get(&DataKey::RecurringVoucher(id))
+        .ok_or(VoucherError::InvalidRecurringVoucher)
+}
+
+pub(crate) fn write_recurring_voucher(env: &Env, template: &RecurringVoucher) {
+    env.storage()
+        .instance()
+        .set(&DataKey::RecurringVoucher(template.id), template);
+}
+
+pub(crate) fn bump_next_recurring_id(env: &Env) -> u64 {
+    let id = env
+        .storage()
+        .instance()
+        .get(&DataKey::NextRecurringId)
+        .unwrap_or(1u64);
+    env.storage()
+        .instance()
+        .set(&DataKey::NextRecurringId, &(id + 1));
+    id
+}
+
+/// Active (claimed, attested or disputed) vouchers for one provider and
+/// service; 0 when none.
+pub(crate) fn read_active_service_vouchers(env: &Env, provider: &Address, code: u32) -> u32 {
+    let key = DataKey::ActiveServiceVouchers(provider.clone(), code);
+    match env.storage().persistent().get(&key) {
+        Some(count) => {
+            common::extend_persistent(env, &key);
+            count
+        }
+        None => 0,
+    }
+}
+
+pub(crate) fn write_active_service_vouchers(env: &Env, provider: &Address, code: u32, count: u32) {
+    let key = DataKey::ActiveServiceVouchers(provider.clone(), code);
+    env.storage().persistent().set(&key, &count);
+    common::extend_persistent(env, &key);
 }
 
 #[cfg(test)]

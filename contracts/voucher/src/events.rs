@@ -370,3 +370,121 @@ pub struct VoucherExtended {
     pub old_expires_at: u64,
     pub new_expires_at: u64,
 }
+
+/// A funded voucher was cancelled by its funder and refunded in full.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherCancelled {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+    pub amount: i128,
+}
+
+/// A fee, dispute window and fee account were proposed; they take effect no
+/// earlier than `effective_at`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigProposed {
+    #[topic]
+    pub admin: Address,
+    pub fee_bps: u32,
+    pub dispute_window: u64,
+    pub fee_account: Address,
+    /// Earliest ledger time at which `apply_config` may activate it.
+    pub effective_at: u64,
+}
+
+/// A proposed configuration change was activated.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigChanged {
+    #[topic]
+    pub admin: Address,
+    pub fee_bps: u32,
+    pub dispute_window: u64,
+    pub fee_account: Address,
+}
+
+/// A funder set or cleared the memo on a voucher it funded.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherMemoSet {
+    #[topic]
+    pub funder: Address,
+    pub voucher_id: u64,
+}
+
+/// The admin changed how long a claimed voucher may wait for attestation
+/// after expiry before the funder can take the money back.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimGracePeriodChanged {
+    #[topic]
+    pub admin: Address,
+    pub period: u64,
+}
+
+/// The admin turned the optional address screening hook on or off.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AddressScreeningChanged {
+    #[topic]
+    pub admin: Address,
+    pub enabled: bool,
+}
+
+/// The admin added an address to the screening denylist or removed it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AddressSanctionChanged {
+    #[topic]
+    pub admin: Address,
+    pub address: Address,
+    pub sanctioned: bool,
+}
+
+/// A funder set up a standing instruction to fund the same care repeatedly.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringVoucherCreated {
+    #[topic]
+    pub funder: Address,
+    pub template_id: u64,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+}
+
+/// A funder stopped every future instalment of a standing instruction.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringVoucherCancelled {
+    #[topic]
+    pub funder: Address,
+    pub template_id: u64,
+}
+
+/// The admin changed the hold period between attestation and settlement.
+/// `delay` is the number of seconds added after `dispute_deadline` before
+/// `settle` may release funds; 0 means no extra hold.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SettlementDelayChanged {
+    #[topic]
+    pub admin: Address,
+    pub delay: u64,
+}
+
+/// Fired when a voucher is claimed while its provider is deactivated but
+/// still inside the deactivation grace period. The claim succeeds, and this
+/// warning tells indexers and funders that the provider is not currently
+/// active.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherRedeemedInGrace {
+    #[topic]
+    pub provider: Address,
+    pub voucher_id: u64,
+    pub grace_until: u64,
+}
