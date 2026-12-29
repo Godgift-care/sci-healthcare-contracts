@@ -719,7 +719,7 @@
     []
   ],
   "ledger": {
-    "protocol_version": 30,
+    "protocol_version": 29,
     "sequence_number": 14,
     "timestamp": 1702937601,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
