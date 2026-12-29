@@ -26,6 +26,7 @@ mod contract_info;
 mod error_codes;
 mod paging;
 mod pause;
+mod retry;
 mod ttl;
 
 // Golden-file XDR fixtures for emitted events (test support, every contract's
@@ -53,6 +54,10 @@ pub use contract_info::{
 pub use error_codes::{error_machine_string, ErrorCode, ERROR_CODES};
 pub use paging::page_bounds;
 pub use pause::{read_pause, write_pause, Paused, PausedChanged};
+pub use retry::{
+    emit_retry_hint, is_retryable_error, retry_delay_secs, RetryHint, RETRY_BASE_DELAY_SECS,
+    RETRY_MAX_DELAY_SECS,
+};
 pub use ttl::{
     extend_instance, extend_persistent, ATTESTATIONS_TTL, DAY_IN_LEDGERS, INSTANCE_TTL_EXTEND,
     INSTANCE_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND, PERSISTENT_TTL_THRESHOLD,
