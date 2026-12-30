@@ -15,7 +15,7 @@ Reference version: `0.2.0`.
 
 ## registry
 
-84 functions, 1 error enum, 35 events, 27 custom types.
+84 functions, 1 error enum, 34 events, 13 custom types.
 
 ### Functions
 
@@ -1451,27 +1451,6 @@ Topics: `region_changed`
 | `provider` | topic list | `Address` | — |
 | `region` | data | `String` | — |
 
-#### `retry_hint`
-
-Struct `RetryHint`; data format `map`.
-
-> Published when a cross-contract call fails for a reason a later retry can
-> fix, such as hitting a host resource limit.
->
-> `target` is the contract that was called and `function` is the function
-> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
-> the next attempt and `retry_at` is the ledger timestamp to retry at.
-
-Topics: `retry_hint`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `target` | topic list | `Address` | — |
-| `function` | topic list | `Symbol` | — |
-| `attempt` | data | `u32` | — |
-| `delay_secs` | data | `u64` | — |
-| `retry_at` | data | `u64` | — |
-
 #### `service_availability_changed`
 
 Struct `ServiceAvailabilityChanged`; data format `map`.
@@ -1689,35 +1668,6 @@ Struct.
 | `code` | `u32` | — |
 | `label` | `String` | — |
 
-#### `ContractContext`
-
-Struct.
-
-> Authorization context of a single contract call.
->
-> This struct corresponds to a `require_auth_for_args` call for an address
-> from `contract` function with `fn_name` name and `args` arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `args` | `Vec<Val>` | — |
-| `contract` | `Address` | — |
-| `fn_name` | `Symbol` | — |
-
-#### `ContractExecutableRef`
-
-Struct.
-
-> Executable referenced via a persistent storage entry owned by a contract,
-> either this contract or another contract.
->
-> The persistent storage entry owned by the `owner` has the `tag` as its key.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `owner` | `Address` | — |
-| `tag` | `String` | — |
-
 #### `ContractInfo`
 
 Struct.
@@ -1733,54 +1683,6 @@ Struct.
 | --- | --- | --- |
 | `features` | `u64` | — |
 | `version` | `u32` | — |
-
-#### `CreateContractHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
-#### `CreateContractWithConstructorHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-> This is the same as `CreateContractHostFnContext`, but also has
-> contract constructor arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `constructor_args` | `Vec<Val>` | — |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
-#### `Paused`
-
-Struct.
-
-> Wrapper around a boolean stored in persistent storage, indicating whether
-> the contract is currently paused.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `bool` | — |
-
-#### `PausedChanged`
-
-Struct.
-
-> Event emitted when the pause state changes.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `paused` | `bool` | The new pause state. |
 
 #### `Provider`
 
@@ -1885,17 +1787,6 @@ Struct.
 | `pending_price` | `i128` | Price scheduled by `schedule_service_price`, or 0 if none. Replaces `price` once the ledger reaches `effective_at`. |
 | `price` | `i128` | Price in the smallest unit of the settlement token. |
 
-#### `SubContractInvocation`
-
-Struct.
-
-> Value of contract node in InvokerContractAuthEntry tree.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `context` | `ContractContext` | — |
-| `sub_invocations` | `Vec<InvokerContractAuthEntry>` | — |
-
 #### `ProviderCategory`
 
 Enum.
@@ -1962,138 +1853,11 @@ Enum.
 | `Silver` | 1 | — |
 | `Gold` | 2 | — |
 
-#### `CategoryKey`
-
-Union.
-
-> Instance-storage keys for the shared service-category catalogue.
->
-> Kept in a dedicated enum (not `DataKey`) so the category feature's keys are
-> grouped and the catalogue can be gated on and off without touching the
-> per-provider registry keys. Stored in the contract instance because the
-> catalogue is small, admin-managed config read on nearly every service call.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Gate` | `()` | Whether category enforcement is switched on. Absent means off. |
-| `Item` | `(u32)` | Catalogue entry for a service category `code`. |
-
-#### `Context`
-
-Union.
-
-> Context of a single authorized call performed by an address.
->
-> Custom account contracts that implement `__check_auth` special function
-> receive a list of `Context` values corresponding to all the calls that
-> need to be authorized.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(ContractContext)` | Contract invocation. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Contract that has a constructor with no arguments is created. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Contract that has a constructor with 1 or more arguments is created. |
-
-#### `ContractExecutable`
-
-Union.
-
-> Contract executable used for creating a new contract and used in
-> `CreateContractHostFnContext`.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
-| `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
-
-#### `ContractInfoKey`
-
-Union.
-
-> Shared instance-storage key for [`ContractInfo`].
->
-> Every contract uses the same key, so a tool reading raw instance storage
-> finds the entry in the same place in each contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `ContractInfo` | `()` | — |
-
-#### `DataKey`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Admin` | `()` | — |
-| `Provider` | `(Address)` | — |
-| `Service` | `(Address, u32)` | — |
-| `Attester` | `(Address)` | — |
-| `AttesterCount` | `()` | Total number of active attesters in the index. |
-| `AttesterAt` | `(u32)` | Attester address at index in addition order (swap-and-pop on removal). |
-| `ProviderCount` | `()` | Total number of registered providers. |
-| `ProviderAt` | `(u32)` | Provider address at a registration index, in registration order. |
-| `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
-| `Capacity` | `(Address)` | Most vouchers a clinic accepts outstanding at once; absent means unlimited. |
-| `ServiceCapacity` | `(Address, u32)` | Most active vouchers a clinic accepts for one service at once; absent means unlimited. |
-| `CountryCount` | `(String)` | Number of active providers in a country, for pagination. |
-| `CountryAt` | `(String, u32)` | Address of the active provider at `index` in a country's list, in insertion order. Uses swap-and-pop on removal so reads stay O(1). |
-| `StatusCount` | `(ProviderStatus)` | Number of providers in a given status. |
-| `RegistrationDepositConfig` | `()` | Admin-configured registration deposit terms. |
-| `RegistrationDeposit` | `(Address)` | Deposit held for a pending provider, with the original terms. |
-| `Verifier` | `(Address)` | Whether an address holds verifier rights. |
-| `Operator` | `(Address)` | Address a provider has delegated to act on its behalf. |
-| `StorageVersion` | `()` | Contract code / schema version for migrations. |
-| `ExpiryWarningWindow` | `()` | Admin-configured window before `verification_expires_at` in which `check_verification_expiry` warns. Absent means `DEFAULT_EXPIRY_WARNING_WINDOW_SECS`. |
-| `PendingOwner` | `(Address)` | The address this provider's current owner nominated in `propose_owner`, keyed by the current owner. |
-| `PendingOwnerOf` | `(Address)` | Reverse of `PendingOwner`: the current owner that nominated this address, keyed by the nominee. `accept_owner(new_owner)` looks up this key because the nominee's signature is the only one it has. |
-| `ProviderAlias` | `(Address)` | Permanent old-address-to-new-address alias written when a provider changes owner. Provider and service reads follow it so a voucher funded to the old address still resolves the clinic that owns it now. |
-| `ServiceCodes` | `(Address)` | The service codes a provider currently lists, kept so `accept_owner` can move every service entry to the new owner without a storage scan. |
-| `VoucherContract` | `()` | The voucher contract allowed to record attester outcomes. |
-| `AttesterStats` | `(Address)` | An attester's `AttesterStats`. |
-| `ProviderRating` | `(Address)` | A provider's aggregated `ProviderRating`. |
-| `RegistrationCooldown` | `(Address)` | Cooldown until which an address may re-register, to resist spam. |
-| `DeactivatedAt` | `(Address)` | Ledger time at which a provider was deactivated, so its outstanding vouchers stay claimable for `DEACTIVATION_GRACE_SECS` afterwards. Absent while the provider is active. |
-| `ProviderRegion` | `(Address)` | Geohash prefix a provider declared, stored outside the `Provider` record so adding one does not rewrite the stored type. |
-| `ProviderTags` | `(Address)` | Normalized specialisation tags for a provider (up to `MAX_TAGS_PER_PROVIDER`). |
-| `TagCount` | `(String)` | Number of providers indexed under a normalized tag. |
-| `TagProviderAt` | `(String, u32)` | Provider address at `index` in a normalized tag's list (swap-and-pop on removal). |
-| `TagProviderIndex` | `(String, Address)` | Index of a provider inside a normalized tag's list for O(1) removal. |
-| `VerificationStats` | `(Address)` | Attestation/dispute history and tier for one provider. |
-
-#### `Executable`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | — |
-| `StellarAsset` | `()` | — |
-| `Account` | `()` | — |
-
-#### `InvokerContractAuthEntry`
-
-Union.
-
-> A node in the tree of authorizations performed on behalf of the current
-> contract as invoker of the contracts deeper in the call stack.
->
-> This is used as an argument of `authorize_as_current_contract` host function.
->
-> This tree corresponds `require_auth[_for_args]` calls on behalf of the
-> current contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(SubContractInvocation)` | Invoke a contract. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Create a contract passing 0 arguments to constructor. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Create a contract passing 0 or more arguments to constructor. |
-
 ---
 
 ## voucher
 
-91 functions, 1 error enum, 45 events, 32 custom types.
+91 functions, 1 error enum, 45 events, 10 custom types.
 
 ### Functions
 
@@ -4131,17 +3895,6 @@ Topics: `voucher_transferred`
 
 ### Types
 
-#### `Aggregate`
-
-Struct.
-
-> A count and amount total for one status bucket, as it is stored.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `count` | `u32` | — |
-| `total` | `i128` | — |
-
 #### `Config`
 
 Struct.
@@ -4160,35 +3913,6 @@ Struct.
 | `registry` | `Address` | — |
 | `token` | `Address` | Settlement token. USDC on Stellar in production. |
 
-#### `ContractContext`
-
-Struct.
-
-> Authorization context of a single contract call.
->
-> This struct corresponds to a `require_auth_for_args` call for an address
-> from `contract` function with `fn_name` name and `args` arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `args` | `Vec<Val>` | — |
-| `contract` | `Address` | — |
-| `fn_name` | `Symbol` | — |
-
-#### `ContractExecutableRef`
-
-Struct.
-
-> Executable referenced via a persistent storage entry owned by a contract,
-> either this contract or another contract.
->
-> The persistent storage entry owned by the `owner` has the `tag` as its key.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `owner` | `Address` | — |
-| `tag` | `String` | — |
-
 #### `ContractInfo`
 
 Struct.
@@ -4205,33 +3929,6 @@ Struct.
 | `features` | `u64` | — |
 | `version` | `u32` | — |
 
-#### `CreateContractHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
-#### `CreateContractWithConstructorHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-> This is the same as `CreateContractHostFnContext`, but also has
-> contract constructor arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `constructor_args` | `Vec<Val>` | — |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
 #### `Exposure`
 
 Struct.
@@ -4247,27 +3944,6 @@ Struct.
 | --- | --- | --- |
 | `value` | `i128` | — |
 | `vouchers` | `u32` | — |
-
-#### `Paused`
-
-Struct.
-
-> Wrapper around a boolean stored in persistent storage, indicating whether
-> the contract is currently paused.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `bool` | — |
-
-#### `PausedChanged`
-
-Struct.
-
-> Event emitted when the pause state changes.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `paused` | `bool` | The new pause state. |
 
 #### `PendingConfig`
 
@@ -4333,233 +4009,6 @@ Struct.
 | --- | --- | --- |
 | `count` | `u32` | — |
 | `value` | `i128` | — |
-
-#### `StoredVoucher`
-
-Struct.
-
-> How a voucher is laid out in storage.
->
-> `Voucher` is a named struct, which the host encodes as an XDR map: every
-> field is stored with its name as a symbol key, so thirteen field names ride
-> along in every voucher entry and are paid for in rent for its whole life.
-> This tuple struct is encoded as an XDR vec \xe2\x80\x94 values only, in order \xe2\x80\x94 and
-> leaves out the id, which is already in the entry's key. The public API
-> still takes and returns `Voucher`; only the bytes at rest change.
->
-> Field order is part of the storage format: never reorder, only append.
->
-> Not in the contract spec: it is `pub(crate)` and never crosses the
-> contract boundary, which is what soroban-sdk 29 keys the spec off.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-| `12` | `u32` | — |
-| `13` | `u64` | — |
-| `14` | `u32` | — |
-| `15` | `u32` | — |
-| `16` | `Option<{"value_type":"address"}>` | — |
-| `17` | `i128` | — |
-| `18` | `u32` | — |
-| `19` | `Option<{"value_type":{"bytes_n":{"n":32}}}>` | — |
-
-#### `StoredVoucherV1`
-
-Struct.
-
-> Older positional layouts, kept only so a voucher written by an earlier
-> deployment still decodes. New writes always use `StoredVoucher`; a read
-> falls back to the longest version whose field count matches and defaults
-> the fields that version predates to `0`.
->
-> The layouts are a strict prefix chain, appended in the order the fields
-> were added to the protocol:
-> V1 (12) \xe2\x86\x92 V2 (13, `+updated_ledger`) \xe2\x86\x92 V3 (14, `+disputed_at`) \xe2\x86\x92
-> V4 (15, `+response_code`) \xe2\x86\x92 V5 (16, `+outcome_code`) \xe2\x86\x92
-> StoredVoucher (18, `+co_funder, +co_funder_share`).
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-
-#### `StoredVoucherV2`
-
-Struct.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-| `12` | `u32` | — |
-
-#### `StoredVoucherV3`
-
-Struct.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-| `12` | `u32` | — |
-| `13` | `u64` | — |
-
-#### `StoredVoucherV4`
-
-Struct.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-| `12` | `u32` | — |
-| `13` | `u64` | — |
-| `14` | `u32` | — |
-
-#### `StoredVoucherV5`
-
-Struct.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-| `12` | `u32` | — |
-| `13` | `u64` | — |
-| `14` | `u32` | — |
-| `15` | `u32` | — |
-
-#### `StoredVoucherV6`
-
-Struct.
-
-> The eighteen-value layout written before the fee was snapshotted at
-> funding. A voucher decoded from it reports `UNKNOWN_FEE_BPS` and settles
-> at the fee in force at settlement time.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-| `12` | `u32` | — |
-| `13` | `u64` | — |
-| `14` | `u32` | — |
-| `15` | `u32` | — |
-| `16` | `Option<{"value_type":"address"}>` | — |
-| `17` | `i128` | — |
-
-#### `StoredVoucherV7`
-
-Struct.
-
-> The nineteen-value layout written before the memo field existed. A
-> voucher decoded from it reports no memo, which is what every voucher
-> written then had.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `Address` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `VoucherStatus` | — |
-| `6` | `u64` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `u64` | — |
-| `10` | `u64` | — |
-| `11` | `Option<{"value_type":"address"}>` | — |
-| `12` | `u32` | — |
-| `13` | `u64` | — |
-| `14` | `u32` | — |
-| `15` | `u32` | — |
-| `16` | `Option<{"value_type":"address"}>` | — |
-| `17` | `i128` | — |
-| `18` | `u32` | — |
-
-#### `SubContractInvocation`
-
-Struct.
-
-> Value of contract node in InvokerContractAuthEntry tree.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `context` | `ContractContext` | — |
-| `sub_invocations` | `Vec<InvokerContractAuthEntry>` | — |
 
 #### `Voucher`
 
@@ -4640,119 +4089,11 @@ Enum.
 | `Disputed` | 4 | — |
 | `Refunded` | 5 | — |
 
-#### `Context`
-
-Union.
-
-> Context of a single authorized call performed by an address.
->
-> Custom account contracts that implement `__check_auth` special function
-> receive a list of `Context` values corresponding to all the calls that
-> need to be authorized.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(ContractContext)` | Contract invocation. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Contract that has a constructor with no arguments is created. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Contract that has a constructor with 1 or more arguments is created. |
-
-#### `ContractExecutable`
-
-Union.
-
-> Contract executable used for creating a new contract and used in
-> `CreateContractHostFnContext`.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
-| `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
-
-#### `ContractInfoKey`
-
-Union.
-
-> Shared instance-storage key for [`ContractInfo`].
->
-> Every contract uses the same key, so a tool reading raw instance storage
-> finds the entry in the same place in each contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `ContractInfo` | `()` | — |
-
-#### `DataKey`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Config` | `()` | — |
-| `NextId` | `()` | — |
-| `FeeBounds` | `()` | The band `set_fee_bps` must keep the protocol fee inside. Absent means `(0, MAX_FEE_BPS)`: the protocol-wide ceiling, unnarrowed. |
-| `Voucher` | `(u64)` | — |
-| `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
-| `PendingMaxAmount` | `()` | The pending voucher amount cap and the earliest time it may be activated. |
-| `AttestationCap` | `()` | Most attestations one attester may make per UTC day. Unset means `DEFAULT_MAX_ATTESTATIONS_PER_DAY`. |
-| `Attestations` | `(Address, u64)` | Attestations made by an attester on a UTC day (`timestamp / 86400`). Temporary storage: it only has to outlive the day it counts. |
-| `Options` | `(u64)` | A voucher's `VoucherOptions`. Written only for vouchers that set one, so a plain voucher pays for no extra storage. |
-| `DisputeWindowBounds` | `()` | Shortest and longest per-voucher dispute window a funder may choose. Unset means `DEFAULT_DISPUTE_WINDOW_BOUNDS`. |
-| `OpenEscrow` | `()` | Total amount held in escrow by vouchers that are not yet settled or refunded. Kept in instance storage and updated on every movement of funds, so `escrow_summary` can report it without scanning vouchers. |
-| `Exposure` | `(Address)` | What a clinic currently has in escrow: see `Exposure`. |
-| `EscrowCap` | `()` | Most value one clinic may hold in escrow at once. Unset or 0 means unlimited. |
-| `PresenceThreshold` | `()` | Value above which a voucher must carry a presence commitment. Unset or 0 means no protocol-level requirement. |
-| `ClaimGracePeriod` | `()` | Configurable grace period after expiry for a claimed, unattested voucher. |
-| `AddressScreeningEnabled` | `()` | Whether the optional address screening hook is on. Off when absent. |
-| `SanctionedAddress` | `(Address)` | Addresses blocked by the optional screening hook. |
-| `RecurringVoucher` | `(u64)` | A recurring voucher template. |
-| `NextRecurringId` | `()` | Next recurring template id. |
-| `EscrowCapWarnBps` | `()` | Fraction of `EscrowCap`, in basis points, at which a clinic crossing it fires `EscrowCapWarning`. Unset or 0 disables the warning. |
-| `ExposureWarned` | `(Address)` | Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so the warning fires once per crossing instead of on every funding call while it stays above the threshold. |
-| `StatusAggregate` | `(VoucherStatus)` | Count and total amount of vouchers currently in a status, across every clinic. Maintained on every voucher write, so an indexer can cross-check its own projection cheaply instead of only trusting a full event replay. |
-| `ClinicStatusAggregate` | `(Address, VoucherStatus)` | The same count and total, scoped to one clinic. |
-| `ActiveServiceVouchers` | `(Address, u32)` | Vouchers the clinic has claimed for one service and not yet settled or refunded. Checked against the registry's per-service capacity at claim. |
-| `SettlementDelay` | `()` | Seconds between the dispute deadline and when `settle` may release funds. Unset means 0 (no extra hold). |
-| `StorageVersion` | `()` | Contract code / schema version for migrations. |
-| `PendingConfig` | `()` | A proposed fee and dispute-window change awaiting `apply_config`. |
-| `DisputeBondBps` | `()` | Bond a funder posts to dispute, in basis points of the voucher amount. Unset or 0 means disputing is free. |
-| `DisputeBond` | `(u64)` | Bond held for a voucher's open dispute. Absent when none was posted. |
-| `ExpiryWarningIntervals` | `()` | Seconds before a voucher expires at which `check_voucher_expiry` warns. Absent means the default intervals. |
-| `ExpiryWarned` | `(u64)` | Intervals already warned for a voucher. Written only after a warning fires, so an un-warned voucher pays for no extra entry. |
-| `TransferEnabled` | `()` | Whether funded vouchers may be transferred to another beneficiary. Unset means disabled (admin opt-in). |
-
-#### `Executable`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | — |
-| `StellarAsset` | `()` | — |
-| `Account` | `()` | — |
-
-#### `InvokerContractAuthEntry`
-
-Union.
-
-> A node in the tree of authorizations performed on behalf of the current
-> contract as invoker of the contracts deeper in the call stack.
->
-> This is used as an argument of `authorize_as_current_contract` host function.
->
-> This tree corresponds `require_auth[_for_args]` calls on behalf of the
-> current contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(SubContractInvocation)` | Invoke a contract. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Create a contract passing 0 arguments to constructor. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Create a contract passing 0 or more arguments to constructor. |
-
 ---
 
 ## receipt
 
-32 functions, 1 error enum, 10 events, 24 custom types.
+32 functions, 1 error enum, 9 events, 5 custom types.
 
 ### Functions
 
@@ -5316,27 +4657,6 @@ Topics: `receipt_minted`
 | `amount` | data | `i128` | — |
 | `settled_at` | data | `u64` | — |
 
-#### `retry_hint`
-
-Struct `RetryHint`; data format `map`.
-
-> Published when a cross-contract call fails for a reason a later retry can
-> fix, such as hitting a host resource limit.
->
-> `target` is the contract that was called and `function` is the function
-> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
-> the next attempt and `retry_at` is the ledger timestamp to retry at.
-
-Topics: `retry_hint`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `target` | topic list | `Address` | — |
-| `function` | topic list | `Symbol` | — |
-| `attempt` | data | `u32` | — |
-| `delay_secs` | data | `u64` | — |
-| `retry_at` | data | `u64` | — |
-
 #### `upgraded`
 
 Struct `Upgraded`; data format `map`.
@@ -5392,35 +4712,6 @@ Struct.
 | `net` | `i128` | — |
 | `voucher_id` | `u64` | — |
 
-#### `ContractContext`
-
-Struct.
-
-> Authorization context of a single contract call.
->
-> This struct corresponds to a `require_auth_for_args` call for an address
-> from `contract` function with `fn_name` name and `args` arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `args` | `Vec<Val>` | — |
-| `contract` | `Address` | — |
-| `fn_name` | `Symbol` | — |
-
-#### `ContractExecutableRef`
-
-Struct.
-
-> Executable referenced via a persistent storage entry owned by a contract,
-> either this contract or another contract.
->
-> The persistent storage entry owned by the `owner` has the `tag` as its key.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `owner` | `Address` | — |
-| `tag` | `String` | — |
-
 #### `ContractInfo`
 
 Struct.
@@ -5436,54 +4727,6 @@ Struct.
 | --- | --- | --- |
 | `features` | `u64` | — |
 | `version` | `u32` | — |
-
-#### `CreateContractHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
-#### `CreateContractWithConstructorHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-> This is the same as `CreateContractHostFnContext`, but also has
-> contract constructor arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `constructor_args` | `Vec<Val>` | — |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
-#### `Paused`
-
-Struct.
-
-> Wrapper around a boolean stored in persistent storage, indicating whether
-> the contract is currently paused.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `bool` | — |
-
-#### `PausedChanged`
-
-Struct.
-
-> Event emitted when the pause state changes.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `paused` | `bool` | The new pause state. |
 
 #### `ProviderStats`
 
@@ -5548,240 +4791,11 @@ Struct.
 | `receipt` | `Receipt` | — |
 | `receipt_hash` | `BytesN<32>` | — |
 
-#### `SettlementDuration`
-
-Struct.
-
-> A provider's settlement-duration accumulator.
->
-> Stored as a sum and a count rather than a running average, so integer
-> division happens once, on read, and no rounding error accumulates.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `counted` | `u32` | How many receipts that sum covers. |
-| `total_secs` | `i128` | Sum of `settled_at - created_at` over receipts whose creation time is known, in seconds. |
-
-#### `StoredReceipt`
-
-Struct.
-
-> How a receipt is laid out in storage.
->
-> `Receipt` is a named struct, which the host encodes as an XDR map: every
-> field is stored with its name as a symbol key, so nine field names ride
-> along in every receipt entry and are paid for in rent for its whole life.
-> This tuple struct is encoded as an XDR vec \xe2\x80\x94 values only, in order.
->
-> Field order is part of the storage format: never reorder, only append.
->
-> Not in the contract spec: it is `pub(crate)` and never crosses the
-> contract boundary, which is what soroban-sdk 29 keys the spec off.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `u64` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `i128` | — |
-| `6` | `i128` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-| `9` | `Option<{"value_type":"string"}>` | — |
-| `10` | `Option<{"value_type":"u64"}>` | — |
-| `11` | `Option<{"value_type":"u64"}>` | — |
-| `12` | `Option<{"value_type":"string"}>` | — |
-
-#### `StoredReceiptProof`
-
-Struct.
-
-> How a proof is laid out in storage: `(chain_index, previous_hash,
-> receipt_hash)`. The receipt itself is already stored under its own key.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `u64` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `BytesN<32>` | — |
-
-#### `StoredReceiptV1`
-
-Struct.
-
-> The named layout every receipt minted before `fee` and `net` were recorded
-> was written with.
->
-> Kept only so a receipt written by an older deployment still decodes. New
-> writes always use `StoredReceipt`; a read falls back to this and reports
-> `fee = 0` and `net = amount`, meaning the split was never recorded on that
-> receipt. The invariant `net + fee == amount` still holds for it.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `amount` | `i128` | — |
-| `beneficiary_ref` | `BytesN<32>` | — |
-| `provider` | `Address` | — |
-| `service_code` | `u32` | — |
-| `settled_at` | `u64` | — |
-| `voucher_id` | `u64` | — |
-
-#### `StoredReceiptV2`
-
-Struct.
-
-> The positional layout written before the voucher's creation time was
-> recorded.
->
-> A receipt decoded from this layout reports `created_at = 0`, which means
-> "the settlement duration is unknown". It is left out of the average
-> rather than counted as zero, and is rewritten in the current layout the
-> first time it is read.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `u64` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `i128` | — |
-| `6` | `i128` | — |
-| `7` | `u64` | — |
-
-#### `StoredReceiptV3`
-
-Struct.
-
-> The positional layout written before the external reference and the
-> correction fields were recorded.
->
-> A receipt decoded from it carries no external reference and is neither
-> corrected nor a correction. It is rewritten in the current layout the
-> first time it is read.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `u64` | — |
-| `1` | `BytesN<32>` | — |
-| `2` | `Address` | — |
-| `3` | `u32` | — |
-| `4` | `i128` | — |
-| `5` | `i128` | — |
-| `6` | `i128` | — |
-| `7` | `u64` | — |
-| `8` | `u64` | — |
-
-#### `SubContractInvocation`
-
-Struct.
-
-> Value of contract node in InvokerContractAuthEntry tree.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `context` | `ContractContext` | — |
-| `sub_invocations` | `Vec<InvokerContractAuthEntry>` | — |
-
-#### `Context`
-
-Union.
-
-> Context of a single authorized call performed by an address.
->
-> Custom account contracts that implement `__check_auth` special function
-> receive a list of `Context` values corresponding to all the calls that
-> need to be authorized.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(ContractContext)` | Contract invocation. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Contract that has a constructor with no arguments is created. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Contract that has a constructor with 1 or more arguments is created. |
-
-#### `ContractExecutable`
-
-Union.
-
-> Contract executable used for creating a new contract and used in
-> `CreateContractHostFnContext`.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
-| `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
-
-#### `ContractInfoKey`
-
-Union.
-
-> Shared instance-storage key for [`ContractInfo`].
->
-> Every contract uses the same key, so a tool reading raw instance storage
-> finds the entry in the same place in each contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `ContractInfo` | `()` | — |
-
-#### `DataKey`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Admin` | `()` | — |
-| `Minter` | `()` | The voucher contract, the only address permitted to mint. |
-| `Receipt` | `(u64)` | — |
-| `Count` | `(BytesN<32>)` | Running count of settled episodes per beneficiary reference. |
-| `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
-| `PendingMinter` | `()` | Address nominated by `propose_minter`, awaiting `accept_minter`. |
-| `ProviderCount` | `(Address)` | Number of receipts minted for a provider: the provider index length. |
-| `ProviderReceipt` | `(Address, u32)` | A provider's receipt ids in mint order: `(provider, index) -> voucher_id`. |
-| `ProviderTotal` | `(Address)` | Running total of the amounts of a provider's receipts: the money side of the clinic's on-chain track record, read by `provider_stats`. |
-| `TotalCount` | `()` | Running count of all receipts minted. |
-| `TotalAmount` | `()` | Running total of the amounts of all receipts minted. |
-| `ReceiptProof` | `(u64)` | Hash-chain proof for one receipt, keyed by voucher id. |
-| `ChainHead` | `()` | Hash of the most recently minted receipt proof; absent before the first proof, which reads as 32 zero bytes. |
-| `ChainLength` | `()` | Number of proofs in the hash chain; also the next `chain_index`. |
-| `ProviderDuration` | `(Address)` | A provider's settlement-duration sum and count, for `provider_settlement_stats`. |
-| `StorageVersion` | `()` | Contract storage layout version for upgrades. |
-
-#### `Executable`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | — |
-| `StellarAsset` | `()` | — |
-| `Account` | `()` | — |
-
-#### `InvokerContractAuthEntry`
-
-Union.
-
-> A node in the tree of authorizations performed on behalf of the current
-> contract as invoker of the contracts deeper in the call stack.
->
-> This is used as an argument of `authorize_as_current_contract` host function.
->
-> This tree corresponds `require_auth[_for_args]` calls on behalf of the
-> current contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(SubContractInvocation)` | Invoke a contract. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Create a contract passing 0 arguments to constructor. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Create a contract passing 0 or more arguments to constructor. |
-
 ---
 
 ## sponsor
 
-45 functions, 2 error enums, 21 events, 31 custom types.
+45 functions, 1 error enum, 20 events, 15 custom types.
 
 ### Functions
 
@@ -6593,27 +5607,6 @@ Topics: `match_settled`
 | `matched_voucher_id` | data | `u64` | The matching voucher that was settled. |
 | `amount` | data | `i128` | What the sponsor's budget was spent on. |
 
-#### `retry_hint`
-
-Struct `RetryHint`; data format `map`.
-
-> Published when a cross-contract call fails for a reason a later retry can
-> fix, such as hitting a host resource limit.
->
-> `target` is the contract that was called and `function` is the function
-> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
-> the next attempt and `retry_at` is the ledger timestamp to retry at.
-
-Topics: `retry_hint`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `target` | topic list | `Address` | — |
-| `function` | topic list | `Symbol` | — |
-| `attempt` | data | `u32` | — |
-| `delay_secs` | data | `u64` | — |
-| `retry_at` | data | `u64` | — |
-
 #### `rules_set`
 
 Struct `RulesSet`; data format `map`.
@@ -6716,22 +5709,6 @@ Topics: `withdraw_requested`
 | 42 | `CampaignNotExpired` | `reclaim_budget` was called before the campaign's `ends_at`. |
 | 43 | `CountryCapExceeded` | The sponsor has exceeded the per-country cap set in rules. |
 
-#### `VoucherError`
-
-> The voucher contract's error codes, mirrored so this contract can read
-> the result of a cross-contract call without sharing types with it.
->
-> The voucher contract is a separate deployment with its own numbering.
-> Only the codes a sponsorship can run into are listed; anything else comes
-> back as `VoucherCallFailed`.
-
-| Code | Error | Description |
-| --- | --- | --- |
-| 5 | `ProviderNotActive` | `ProviderNotActive` in the voucher contract. |
-| 6 | `ServiceNotOffered` | `ServiceNotOffered` in the voucher contract. |
-| 7 | `AmountBelowPrice` | `AmountBelowPrice` in the voucher contract. |
-| 18 | `ServiceUnavailable` | `ServiceUnavailable` in the voucher contract. |
-
 ### Types
 
 #### `Commitment`
@@ -6793,35 +5770,6 @@ Struct.
 | `token` | `Address` | The settlement token both contracts move. |
 | `voucher` | `Address` | The voucher contract that escrows the money and runs the care lifecycle. A matching voucher is an ordinary voucher, funded by this contract. |
 
-#### `ContractContext`
-
-Struct.
-
-> Authorization context of a single contract call.
->
-> This struct corresponds to a `require_auth_for_args` call for an address
-> from `contract` function with `fn_name` name and `args` arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `args` | `Vec<Val>` | — |
-| `contract` | `Address` | — |
-| `fn_name` | `Symbol` | — |
-
-#### `ContractExecutableRef`
-
-Struct.
-
-> Executable referenced via a persistent storage entry owned by a contract,
-> either this contract or another contract.
->
-> The persistent storage entry owned by the `owner` has the `tag` as its key.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `owner` | `Address` | — |
-| `tag` | `String` | — |
-
 #### `ContractInfo`
 
 Struct.
@@ -6837,33 +5785,6 @@ Struct.
 | --- | --- | --- |
 | `features` | `u64` | — |
 | `version` | `u32` | — |
-
-#### `CreateContractHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
-#### `CreateContractWithConstructorHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-> This is the same as `CreateContractHostFnContext`, but also has
-> contract constructor arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `constructor_args` | `Vec<Val>` | — |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
 
 #### `EpochConfig`
 
@@ -6920,41 +5841,6 @@ Struct.
 | `service_code` | `u32` | The service the care is for. |
 | `sponsor` | `Address` | The sponsor whose budget paid for it. |
 
-#### `OldRules`
-
-Struct.
-
-> `Rules` before `eligible_providers` was appended, kept so an account
-> written by an older deployment still decodes. It migrates to the current
-> layout on the next write, with no provider restriction.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `cap_per_provider` | `i128` | — |
-| `cap_per_voucher` | `i128` | — |
-| `eligible_countries` | `Vec<String>` | — |
-| `eligible_service_codes` | `Vec<u32>` | — |
-| `ends_at` | `u64` | — |
-| `match_bps` | `u32` | — |
-| `min_voucher_age_secs` | `u64` | — |
-| `min_voucher_amount` | `i128` | — |
-| `starts_at` | `u64` | — |
-
-#### `OldSponsorAccount`
-
-Struct.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `committed` | `i128` | — |
-| `committed_per_provider` | `Vec<(Address, i128)>` | — |
-| `deposited` | `i128` | — |
-| `open_matches` | `Vec<OpenMatch>` | — |
-| `refunded` | `i128` | — |
-| `rules` | `OldRules` | — |
-| `sponsor` | `Address` | — |
-| `withdrawn` | `i128` | — |
-
 #### `OpenMatch`
 
 Struct.
@@ -6968,27 +5854,6 @@ Struct.
 | --- | --- | --- |
 | `amount` | `i128` | What the match cost the sponsor. |
 | `matched_voucher_id` | `u64` | The id of the matching voucher this contract funded. |
-
-#### `Paused`
-
-Struct.
-
-> Wrapper around a boolean stored in persistent storage, indicating whether
-> the contract is currently paused.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `bool` | — |
-
-#### `PausedChanged`
-
-Struct.
-
-> Event emitted when the pause state changes.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `paused` | `bool` | The new pause state. |
 
 #### `RegionTarget`
 
@@ -7076,33 +5941,6 @@ Struct.
 | `rank` | `u32` | Position, starting at 1. |
 | `sponsor` | `Address` | — |
 
-#### `SubContractInvocation`
-
-Struct.
-
-> Value of contract node in InvokerContractAuthEntry tree.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `context` | `ContractContext` | — |
-| `sub_invocations` | `Vec<InvokerContractAuthEntry>` | — |
-
-#### `Totals`
-
-Struct.
-
-> The desk's totals across every sponsor.
->
-> Kept next to the per-sponsor accounts so the solvency view does not have
-> to walk every sponsor.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `committed` | `i128` | — |
-| `deposited` | `i128` | — |
-| `refunded` | `i128` | — |
-| `withdrawn` | `i128` | — |
-
 #### `WithdrawRequest`
 
 Struct.
@@ -7118,110 +5956,11 @@ Struct.
 | `amount` | `i128` | The amount the sponsor asked to withdraw. |
 | `unlock_at` | `u64` | The ledger time from which the withdrawal may be completed. |
 
-#### `Context`
-
-Union.
-
-> Context of a single authorized call performed by an address.
->
-> Custom account contracts that implement `__check_auth` special function
-> receive a list of `Context` values corresponding to all the calls that
-> need to be authorized.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(ContractContext)` | Contract invocation. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Contract that has a constructor with no arguments is created. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Contract that has a constructor with 1 or more arguments is created. |
-
-#### `ContractExecutable`
-
-Union.
-
-> Contract executable used for creating a new contract and used in
-> `CreateContractHostFnContext`.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
-| `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
-
-#### `ContractInfoKey`
-
-Union.
-
-> Shared instance-storage key for [`ContractInfo`].
->
-> Every contract uses the same key, so a tool reading raw instance storage
-> finds the entry in the same place in each contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `ContractInfo` | `()` | — |
-
-#### `DataKey`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Config` | `()` | Addresses and switches. |
-| `PendingAdmin` | `()` | Address nominated by `propose_admin`, awaiting `accept_admin`. |
-| `Sponsor` | `(Address)` | One sponsor's budget and rules. |
-| `Match` | `(u64)` | The match a voucher received, keyed by the original voucher id. |
-| `OriginalOf` | `(u64)` | The original voucher id a matching voucher belongs to, keyed by the matching voucher id. |
-| `Totals` | `()` | Totals across every sponsor. |
-| `TotalMatched` | `(Address)` | Cumulative amount a sponsor has committed to matches. |
-| `Beneficiaries` | `(Address)` | Unique beneficiary references a sponsor has matched. |
-| `EligibleCategories` | `(Address)` | Service category codes a sponsor restricts matches to. |
-| `WithdrawNotice` | `()` | Seconds a sponsor must wait between requesting and completing a withdrawal. Absent means no notice period. |
-| `WithdrawRequest` | `(Address)` | A sponsor's pending withdrawal request, if any. |
-| `GeoRules` | `(Address)` | A sponsor's geographic targets. |
-| `EpochConfig` | `()` | Length of one sponsorship epoch and the time the first one started. |
-| `CommitmentCount` | `()` | Number of commitments ever created, which is also the next id. |
-| `Commitment` | `(u64)` | One commitment, by id. |
-| `SponsorCommitments` | `(Address)` | The commitment ids one sponsor holds. |
-| `Reserved` | `(Address)` | Budget a sponsor has reserved for its commitments but not yet released, so it cannot be withdrawn or matched away. |
-| `ReservedTotal` | `()` | `Reserved` summed across every sponsor. |
-| `CommitmentLedgerCount` | `(Address)` | Number of entries in one sponsor's commitment ledger. |
-| `CommitmentLedger` | `(Address, u32)` | One entry in a sponsor's commitment ledger, by index. |
-| `EpochStats` | `(u32, Address)` | One sponsor's stats for one epoch. |
-| `EpochBeneficiary` | `(u32, Address, BytesN<32>)` | Whether a sponsor has already matched a given beneficiary in an epoch, so the unique-beneficiary count never double-counts. |
-| `EpochRanking` | `(u32)` | The ranked sponsors for one epoch, best first. |
-
-#### `Executable`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | — |
-| `StellarAsset` | `()` | — |
-| `Account` | `()` | — |
-
-#### `InvokerContractAuthEntry`
-
-Union.
-
-> A node in the tree of authorizations performed on behalf of the current
-> contract as invoker of the contracts deeper in the call stack.
->
-> This is used as an argument of `authorize_as_current_contract` host function.
->
-> This tree corresponds `require_auth[_for_args]` calls on behalf of the
-> current contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(SubContractInvocation)` | Invoke a contract. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Create a contract passing 0 arguments to constructor. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Create a contract passing 0 or more arguments to constructor. |
-
 ---
 
 ## faucet
 
-11 functions, 1 error enum, 6 events, 15 custom types.
+11 functions, 1 error enum, 3 events, 2 custom types.
 
 ### Functions
 
@@ -7363,32 +6102,6 @@ Union.
 
 ### Events
 
-#### `admin_changed`
-
-Struct `AdminChanged`; data format `map`.
-
-> Emitted when the nominee accepts and becomes the new admin.
-
-Topics: `admin_changed`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `new_admin` | data | `Address` | — |
-
-#### `admin_proposed`
-
-Struct `AdminProposed`; data format `map`.
-
-> Emitted when an admin nominates a successor. The nominee must call
-> `accept_admin` to complete the handover.
-
-Topics: `admin_proposed`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `admin` | topic list | `Address` | — |
-| `pending_admin` | data | `Address` | — |
-
 #### `daily_cap_exemption_changed`
 
 Struct `DailyCapExemptionChanged`; data format `map`.
@@ -7424,27 +6137,6 @@ Topics: `dripped`
 | `to` | topic list | `Address` | — |
 | `amount` | data | `i128` | — |
 
-#### `retry_hint`
-
-Struct `RetryHint`; data format `map`.
-
-> Published when a cross-contract call fails for a reason a later retry can
-> fix, such as hitting a host resource limit.
->
-> `target` is the contract that was called and `function` is the function
-> name. `attempt` counts from 1; `delay_secs` is the suggested wait before
-> the next attempt and `retry_at` is the ledger timestamp to retry at.
-
-Topics: `retry_hint`
-
-| Field | Location | Type | Description |
-| --- | --- | --- | --- |
-| `target` | topic list | `Address` | — |
-| `function` | topic list | `Symbol` | — |
-| `attempt` | data | `u32` | — |
-| `delay_secs` | data | `u64` | — |
-| `retry_at` | data | `u64` | — |
-
 ### Errors
 
 #### `FaucetError`
@@ -7463,35 +6155,6 @@ Topics: `retry_hint`
 
 ### Types
 
-#### `ContractContext`
-
-Struct.
-
-> Authorization context of a single contract call.
->
-> This struct corresponds to a `require_auth_for_args` call for an address
-> from `contract` function with `fn_name` name and `args` arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `args` | `Vec<Val>` | — |
-| `contract` | `Address` | — |
-| `fn_name` | `Symbol` | — |
-
-#### `ContractExecutableRef`
-
-Struct.
-
-> Executable referenced via a persistent storage entry owned by a contract,
-> either this contract or another contract.
->
-> The persistent storage entry owned by the `owner` has the `tag` as its key.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `owner` | `Address` | — |
-| `tag` | `String` | — |
-
 #### `ContractInfo`
 
 Struct.
@@ -7508,33 +6171,6 @@ Struct.
 | `features` | `u64` | — |
 | `version` | `u32` | — |
 
-#### `CreateContractHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
-#### `CreateContractWithConstructorHostFnContext`
-
-Struct.
-
-> Authorization context for `create_contract` host function that creates a
-> new contract on behalf of authorizer address.
-> This is the same as `CreateContractHostFnContext`, but also has
-> contract constructor arguments.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `constructor_args` | `Vec<Val>` | — |
-| `executable` | `ContractExecutable` | — |
-| `salt` | `BytesN<32>` | — |
-
 #### `FaucetConfig`
 
 Struct.
@@ -7548,116 +6184,3 @@ Struct.
 | `lifetime_cap` | `i128` | Base units one address may ever receive from the faucet. Zero means unlimited; any other value is a hard lifetime cap. |
 | `paused` | `bool` | While true, `drip` is rejected for everyone. Toggled with `set_paused`; pausing does not give up the token admin role. |
 | `token` | `Address` | Stellar Asset Contract of the demo token. This faucet must be its admin. |
-
-#### `Paused`
-
-Struct.
-
-> Wrapper around a boolean stored in persistent storage, indicating whether
-> the contract is currently paused.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `0` | `bool` | — |
-
-#### `PausedChanged`
-
-Struct.
-
-> Event emitted when the pause state changes.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `paused` | `bool` | The new pause state. |
-
-#### `SubContractInvocation`
-
-Struct.
-
-> Value of contract node in InvokerContractAuthEntry tree.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `context` | `ContractContext` | — |
-| `sub_invocations` | `Vec<InvokerContractAuthEntry>` | — |
-
-#### `Context`
-
-Union.
-
-> Context of a single authorized call performed by an address.
->
-> Custom account contracts that implement `__check_auth` special function
-> receive a list of `Context` values corresponding to all the calls that
-> need to be authorized.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(ContractContext)` | Contract invocation. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Contract that has a constructor with no arguments is created. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Contract that has a constructor with 1 or more arguments is created. |
-
-#### `ContractExecutable`
-
-Union.
-
-> Contract executable used for creating a new contract and used in
-> `CreateContractHostFnContext`.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | Executable specified by the contract instance as a specific Wasm contract code entry identified by its Wasm sha256 hash. |
-| `ExternalRef` | `(ContractExecutableRef)` | Executable reference via a persistent storage entry owned by this contract or another contract. |
-
-#### `ContractInfoKey`
-
-Union.
-
-> Shared instance-storage key for [`ContractInfo`].
->
-> Every contract uses the same key, so a tool reading raw instance storage
-> finds the entry in the same place in each contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `ContractInfo` | `()` | — |
-
-#### `DataKey`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Config` | `()` | — |
-| `LastDrip` | `(Address)` | Ledger time of an address's last drip. |
-| `DailyCap` | `()` | (`day`, `minted`) running total for the current UTC day, shared by every address. Reset when the day changes. |
-| `LifetimeDripped` | `(Address)` | Total base units an address has ever received; never reset. |
-| `DailyCapExempt` | `(Address)` | Whether an address is exempt from the shared daily cap. Only present for exempt addresses, so the list costs storage in proportion to its size rather than growing a single unbounded value. |
-
-#### `Executable`
-
-Union.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Wasm` | `(BytesN<32>)` | — |
-| `StellarAsset` | `()` | — |
-| `Account` | `()` | — |
-
-#### `InvokerContractAuthEntry`
-
-Union.
-
-> A node in the tree of authorizations performed on behalf of the current
-> contract as invoker of the contracts deeper in the call stack.
->
-> This is used as an argument of `authorize_as_current_contract` host function.
->
-> This tree corresponds `require_auth[_for_args]` calls on behalf of the
-> current contract.
-
-| Case | Payload | Description |
-| --- | --- | --- |
-| `Contract` | `(SubContractInvocation)` | Invoke a contract. |
-| `CreateContractHostFn` | `(CreateContractHostFnContext)` | Create a contract passing 0 arguments to constructor. |
-| `CreateContractWithCtorHostFn` | `(CreateContractWithConstructorHostFnContext)` | Create a contract passing 0 or more arguments to constructor. |

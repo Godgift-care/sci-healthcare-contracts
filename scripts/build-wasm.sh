@@ -9,16 +9,21 @@
 #
 # Reproducibility rules, in the order they matter:
 #
-#   1. The whole workspace is built in one cargo invocation. Cargo unifies
-#      features per package, so building a single contract on its own links
-#      a different soroban-sdk and produces different bytes.
+#   1. Each contract is built on its own as a cdylib only, the way
+#      `stellar contract build` does it (`cargo rustc --crate-type=cdylib`).
+#      The crates also declare `rlib` so they can be imported by tests;
+#      building both crate types at once defeats the release profile's LTO
+#      and made sci_voucher.wasm a third larger. Building per package also
+#      means each contract gets only the soroban-sdk features it asks for.
 #   2. The toolchain is pinned in rust-toolchain.toml (1.96.0) and the
 #      release profile is fixed in the workspace Cargo.toml.
 #   3. The cargo registry path is remapped out of the artefact. The Soroban
 #      SDK embeds the absolute path of its own source in panic messages, so
 #      without this the wasm carries the builder's home directory and two
 #      machines never agree on the hash.
-#   4. The result is optimised with wasm-opt -Oz, the same way the Stellar
+#   4. Unused spec entries are shaken out by tools/spec-shake, the step
+#      stellar-cli performs after `contract build`.
+#   5. The result is optimised with wasm-opt -Oz, the same way the Stellar
 #      toolchain optimises contracts. The binaryen version is pinned in
 #      .github/workflows/release.yml.
 #
@@ -99,13 +104,36 @@ say "Building contracts ($TARGET, release profile)"
   # declares it does its own spec shaking; stellar-cli 25.2+ sets this. We
   # build with plain cargo and wasm-opt, so set it here: the release, the
   # deployment and CI all go through this script and get the same bytes.
-  SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1 RUSTFLAGS="${RUSTFLAGS:-}$REMAP" cargo build --target "$TARGET" --release --locked
+  for manifest in contracts/*/Cargo.toml; do
+    grep -q '"cdylib"' "$manifest" || continue
+    pkg="$(awk -F'"' '/^name = / {print $2; exit}' "$manifest")"
+    SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1 RUSTFLAGS="${RUSTFLAGS:-}$REMAP" \
+      cargo rustc --package "$pkg" --crate-type=cdylib --target "$TARGET" --release --locked
+  done
 )
+
+# The promise above has to be kept: drop the spec entries for types and
+# events the contract never uses, as stellar-cli does after a build.
+# Without it sci_voucher.wasm is over the 131,072-byte deploy limit.
+say "Shaking contract specs"
+SHAKE_TARGET="$ROOT/target/spec-shake"
+(
+  cd "$ROOT/tools/spec-shake"
+  CARGO_TARGET_DIR="$SHAKE_TARGET" cargo build --release --locked --quiet
+)
+SHAKE="$SHAKE_TARGET/release/spec-shake"
+SHAKEN="$ROOT/target/$TARGET/shaken"
+mkdir -p "$SHAKEN"
+rm -f "$SHAKEN"/*.wasm
+for wasm in "$ROOT/target/$TARGET/release/"*.wasm; do
+  [ -f "$wasm" ] || continue
+  "$SHAKE" "$wasm" "$SHAKEN/$(basename "$wasm")" | sed 's|^.*/||; s|^|  |'
+done
 
 say "Optimising"
 mkdir -p "$OUT"
 rm -f "$OUT"/*.wasm "$OUT/SHA256SUMS"
-for wasm in "$ROOT/target/$TARGET/release/"*.wasm; do
+for wasm in "$SHAKEN/"*.wasm; do
   [ -f "$wasm" ] || continue
   name="$(basename "$wasm")"
   wasm-opt -Oz "$wasm" -o "$OUT/$name"
