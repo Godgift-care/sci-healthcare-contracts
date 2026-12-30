@@ -17,3 +17,6 @@ scripts/docs-site/Gemfile.lock
 # Python bytecode from scripts/interface-reference.py
 __pycache__/
 *.py[cod]
+
+# Output of scripts/demo.sh (one directory per run).
+demo-out/
