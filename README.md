@@ -25,9 +25,66 @@ Soroban contracts for prepaid, purpose-bound care vouchers on Stellar.
 
 
 
-Someone funds a voucher for a specific clinic and a specific service. The money sits in escrow and is released only once an independent attester confirms the care was delivered. If it never happens, the funder gets it back. The funder does not have to be the patient  a relative sending money from abroad uses exactly the same path, which is the point: a remittance that can only be spent on the care it was sent for.
+Someone funds a voucher for a specific clinic and a specific service. The money sits in escrow and is released only once an independent attester confirms the care was delivered. If it never happens, the funder gets it back. The funder does not have to be the patient: a relative sending money from abroad uses exactly the same path, which is the point: a remittance that can only be spent on the care it was sent for.
 
 **No patient health information ever touches the ledger.** Vouchers carry a coarse service category and an opaque beneficiary reference, never a diagnosis, a result, or a name.
+
+## For Stellar Hacks: Full Orbit judges
+
+**What it is.** Care vouchers on Stellar: money sent for one service at one verified clinic, held in a Soroban escrow and released only after an independent attester confirms the care happened. If the care never happens, or the funder wins a dispute, the money goes back to the funder. The fee is split exactly between the attester and the protocol.
+
+**Who it is for.** People abroad who send money home to pay for a relative's care, and want it spent on that care and nothing else. The demo uses a fictional clinic in Lagos, Nigeria, where most health spending is paid out of pocket. Also clinics that want to be paid upfront in USDC, and NGOs or sponsors who want to match care spending without handling cash.
+
+**How to run it.** With Rust, the Stellar CLI (27+) and wasm-opt installed ([prerequisites](AGENTS.md#prerequisites)):
+
+```bash
+git clone https://github.com/Godgift-care/sci-healthcare-contracts && cd sci-healthcare-contracts
+./scripts/demo.sh
+```
+
+No environment variables, no secrets, no hosted services. In about seven minutes it:
+
+1. creates five testnet accounts with Friendbot (admin, USDC issuer, clinic, attester, funder),
+2. builds this commit's five contracts and deploys them to testnet (`deploy.sh`), all under the 131,072-byte limit,
+3. registers and verifies a clinic, lists two services and authorises an attester,
+4. **story 1:** the funder escrows 3 USDC; the clinic claims; the attester confirms. A settle inside the dispute window is **refused by the contract**. After the window it settles: clinic 2.97, attester 0.015, protocol 0.015, and the receipt book mints a care receipt,
+5. **story 2:** a second voucher is claimed and attested, the funder disputes, and the resolution returns the full 1 USDC to the funder,
+6. checks that `escrow_summary` is back to zero, prints a stellar.expert link for every transaction, and writes `demo-out/<run>/receipt.json`. It fails loudly if any amount is off.
+
+**On-chain evidence from a reference run** (commit `a90f86ca`, 2026-12-30; full record in [docs/demo/reference-run.json](docs/demo/reference-run.json)):
+
+| What | On testnet |
+| --- | --- |
+| registry contract | [`CADYZPBUTLL3CHMZN2PBXD5L6DAV3GSU6JB7RZNZC4TSMLJWUZYMYRPE`](https://stellar.expert/explorer/testnet/contract/CADYZPBUTLL3CHMZN2PBXD5L6DAV3GSU6JB7RZNZC4TSMLJWUZYMYRPE) |
+| voucher contract | [`CBDDBO4TZQ4ZY6PYJIF7BZ4HO45IWNJPNFSKYHSTTLJGHALHG72XYFUV`](https://stellar.expert/explorer/testnet/contract/CBDDBO4TZQ4ZY6PYJIF7BZ4HO45IWNJPNFSKYHSTTLJGHALHG72XYFUV) |
+| receipt contract | [`CCEHONV2VS6DNEWI5SH4BSE4QKP3ZE6XLYAM7D4S2WZ7O3LQOUOL4PBG`](https://stellar.expert/explorer/testnet/contract/CCEHONV2VS6DNEWI5SH4BSE4QKP3ZE6XLYAM7D4S2WZ7O3LQOUOL4PBG) |
+| sponsor contract | [`CAT2DXRX6W7MQT3DTXEQ6JXJYDQQ7BUIO6KEY254TTSAHF2HPOOYAXIE`](https://stellar.expert/explorer/testnet/contract/CAT2DXRX6W7MQT3DTXEQ6JXJYDQQ7BUIO6KEY254TTSAHF2HPOOYAXIE) |
+| usdc contract | [`CD3NBW4AYBTA3EJXO63EFCKRVU3COILXWC4Q4AXINFXWIH5D5I6RQYFU`](https://stellar.expert/explorer/testnet/contract/CD3NBW4AYBTA3EJXO63EFCKRVU3COILXWC4Q4AXINFXWIH5D5I6RQYFU) |
+| issuer mints 10 USDC to the funder | [`164bbeff945c86cc…`](https://stellar.expert/explorer/testnet/tx/164bbeff945c86cc6a69de971cb19cbc06ef3564a14edc9a300fb55a88253f93) |
+| clinic registers (pending) | [`3e87f2565cc27c01…`](https://stellar.expert/explorer/testnet/tx/3e87f2565cc27c01f9fc1805c8a4d2290f75db47fc497a55d2e048cf26bf62a2) |
+| admin verifies the clinic (active) | [`a7d6f6f297b3391a…`](https://stellar.expert/explorer/testnet/tx/a7d6f6f297b3391a6289ec9fd1bb65e6582d38c021bb1106c7310fad50f6030f) |
+| clinic lists service 101 at 3 USDC | [`108fe40557f2ed29…`](https://stellar.expert/explorer/testnet/tx/108fe40557f2ed29c0ec61153b05c66a85c7b567f62ae35ef933bc2a3486744a) |
+| clinic lists service 202 at 1 USDC | [`e54ba352d1a633f6…`](https://stellar.expert/explorer/testnet/tx/e54ba352d1a633f62e22cf18592e6e81e87afcf31d9e7b2e3fc47d734b7c9345) |
+| admin authorises an independent attester | [`7f049b05fa9592d6…`](https://stellar.expert/explorer/testnet/tx/7f049b05fa9592d649a41ae3c16c4b128cb0f1b489a426d398278f2fc40d9827) |
+| funder escrows 3 USDC for service 101 | [`3f16c86bb882241d…`](https://stellar.expert/explorer/testnet/tx/3f16c86bb882241d3d5c4f8b63b71e309529c81363ec83ebe65db87fdd3c24ee) |
+| clinic claims voucher #1 | [`1299f71c53720000…`](https://stellar.expert/explorer/testnet/tx/1299f71c53720000686716d8992ee3959334382da1953183f972b0385827a5f2) |
+| attester confirms the consult happened | [`23a503a641f370e4…`](https://stellar.expert/explorer/testnet/tx/23a503a641f370e451d8743ef4d33f7f9f4d444cc0667b5c48dd49bae0d9d80d) |
+| anyone settles voucher #1 | [`6595331c8c8f3068…`](https://stellar.expert/explorer/testnet/tx/6595331c8c8f3068bc91b116e3c1dc041b4ab61034c002e77f6db2d02089b0f7) |
+| funder escrows 1 USDC for service 202 | [`8309fce96d0e9955…`](https://stellar.expert/explorer/testnet/tx/8309fce96d0e99550d35b4c3c3c5e50734f2874cb3efb4c1252e6e24900cb0cb) |
+| clinic claims voucher #2 | [`4164d14780da7dc6…`](https://stellar.expert/explorer/testnet/tx/4164d14780da7dc695ccca20725b278f0d306694c3f75dafd2bc242a4b9272c6) |
+| attester attests voucher #2 | [`405b432c742e1fab…`](https://stellar.expert/explorer/testnet/tx/405b432c742e1fab40c6fd2af275de2cf983b972a756ae69f517dd473c60ba04) |
+| funder disputes inside the window | [`aef97f8146cc9693…`](https://stellar.expert/explorer/testnet/tx/aef97f8146cc96931e7a822794bfda4531d65dd25f7a1d2ae57a16a8422ea851) |
+| admin upholds it: escrow back to funder | [`3a38177f2444931e…`](https://stellar.expert/explorer/testnet/tx/3a38177f2444931e8c92119f929cf7a6615328e274d09a35e20be4802e6938c2) |
+
+**Checks.** `cargo test --workspace` runs ~900 tests (unit, property-based lifecycle, a randomized solvency invariant, migration and auth-matrix tests); region coverage is 95.75%. CI also checks fmt, clippy, reproducible wasm builds, wasm size, interface drift, typos and scripts. See [What CI checks](#what-ci-checks).
+
+**What is real, and what is not yet.**
+
+- Real: all escrow, payout, dispute and receipt logic runs in the Soroban contracts above. Nothing is simulated off-chain in the demo.
+- Test money: USDC here is a test asset issued by the demo's own issuer account (or, in the hosted app, by the faucet contract).
+- Trusted roles, stated plainly: the registry admin verifies clinics and authorises attesters, and resolves disputes. The admin can only send escrowed money to the funder or the clinic, never anywhere else (see [Trust model](#trust-model-stated-plainly)).
+- The long-lived deployment the hosted app uses ([below](#deployed-on-stellar-testnet)) runs an older build of these contracts. `demo.sh` deploys the current code fresh so you can verify exactly what is in this repository.
+- The hosted API ([sci-healthcare-backend](https://github.com/Godgift-care/sci-healthcare-backend)) runs on Render's free tier and may be asleep or unavailable. The demo does not use it. For the UI without a backend, run the [frontend](https://github.com/Godgift-care/sci-healthcare-frontend) with `npm run dev:mock`, which uses mock data, not the chain.
 
 ## Try it in five minutes
 
@@ -122,7 +179,7 @@ flowchart LR
     funder -. "drip" .-> faucet
 
     voucher == "is_active_provider, get_service_price,<br/>is_service_available, get_capacity,<br/>is_attester" ==> registry
-    voucher == "mint" ==> receipt
+    voucher == "mint_with_created_at" ==> receipt
     voucher == "transfer, balance" ==> token
     sponsor == "create_voucher,<br/>voucher_summary" ==> voucher
     sponsor == "get_provider_country" ==> registry
