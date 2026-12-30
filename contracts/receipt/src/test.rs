@@ -2651,6 +2651,62 @@ fn stored_type_fixtures_decode_against_current_code() {
 }
 
 #[test]
+fn nine_field_receipt_reads_and_is_rewritten_in_the_current_layout() {
+    // A receipt minted before the external reference and the correction
+    // fields existed reads back with them empty, and the first read rewrites
+    // it in the current thirteen-field layout.
+    let f = setup();
+    let provider = Address::generate(&f.env);
+    let id = 43u64;
+    let old = crate::storage::StoredReceiptV3(
+        id,
+        bref(&f.env, 7),
+        provider.clone(),
+        101,
+        30_000_000,
+        300_000,
+        29_700_000,
+        1_700_000_000,
+        1_699_000_000,
+    );
+    let contract = f.client.address.clone();
+    f.env.as_contract(&contract, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Receipt(id), &old);
+    });
+
+    let r = f.client.get_receipt(&id);
+    assert_eq!(r.provider, provider);
+    assert_eq!((r.amount, r.fee, r.net), (30_000_000, 300_000, 29_700_000));
+    assert_eq!(r.settled_at, 1_700_000_000);
+    assert_eq!(r.created_at, 1_699_000_000);
+    assert_eq!(r.external_ref, None);
+    assert_eq!(r.superseded_by, None);
+    assert_eq!(r.corrects, None);
+    assert_eq!(r.correction_reason, None);
+
+    f.env.as_contract(&contract, || {
+        let raw: soroban_sdk::Val = f
+            .env
+            .storage()
+            .persistent()
+            .get(&DataKey::Receipt(id))
+            .unwrap();
+        let fields =
+            <Vec<soroban_sdk::Val> as soroban_sdk::TryFromVal<_, _>>::try_from_val(&f.env, &raw)
+                .unwrap();
+        assert_eq!(fields.len(), 13, "migrated on first read");
+    });
+    assert_eq!(
+        f.client.get_receipt(&id),
+        r,
+        "and reads the same afterwards"
+    );
+}
+
+#[test]
 fn receipt_with_an_unexpected_layout_is_not_found() {
     // A stored value that is neither a current nor a legacy receipt must not
     // be decoded into one: report it missing, exactly like an absent entry.

@@ -5943,6 +5943,52 @@ fn v6_voucher_layout_still_decodes() {
 }
 
 #[test]
+fn v7_voucher_layout_still_decodes() {
+    // The nineteen-value layout written before the memo was added keeps its
+    // fee snapshot and every lifecycle field, and reads with no memo.
+    let f = setup();
+    let id = 83u64;
+    let co_funder = Address::generate(&f.env);
+    let old = crate::storage::StoredVoucherV7(
+        f.funder.clone(),
+        patient(&f.env),
+        f.provider.clone(),
+        CONSULT,
+        CONSULT_PRICE,
+        VoucherStatus::Attested,
+        START_TIME,
+        START_TIME + 30 * 24 * 60 * 60,
+        START_TIME + 10,
+        START_TIME + 20,
+        START_TIME + 20 + DISPUTE_WINDOW,
+        Some(f.attester.clone()),
+        43,
+        START_TIME + 25,
+        7,
+        crate::types::OUTCOME_TREATED,
+        Some(co_funder.clone()),
+        250,
+        125,
+    );
+    f.env.as_contract(&f.voucher.address, || {
+        f.env
+            .storage()
+            .persistent()
+            .set(&crate::DataKey::Voucher(id), &old);
+    });
+
+    let v = f.voucher.get_voucher(&id);
+    assert_eq!(v.funder, f.funder);
+    assert_eq!(v.status, VoucherStatus::Attested);
+    assert_eq!(v.attester, Some(f.attester.clone()));
+    assert_eq!(v.updated_ledger, 43);
+    assert_eq!(v.co_funder, Some(co_funder));
+    assert_eq!(v.co_funder_share, 250);
+    assert_eq!(v.fee_bps, 125, "the fee snapshot survives");
+    assert_eq!(v.memo, None);
+}
+
+#[test]
 fn voucher_with_an_unexpected_layout_is_not_found() {
     let f = setup();
     let id = 1u64;

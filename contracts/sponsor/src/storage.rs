@@ -882,3 +882,80 @@ mod per_provider_cap_coverage {
         assert_eq!(account.committed, 10);
     }
 }
+
+#[cfg(test)]
+mod legacy_account_layout {
+    use super::*;
+    use crate::SponsorDesk;
+    use soroban_sdk::testutils::Address as _;
+
+    #[test]
+    fn an_account_written_before_the_provider_and_country_caps_still_reads() {
+        let env = Env::default();
+        let id = env.register(SponsorDesk, ());
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let old = OldSponsorAccount {
+            sponsor: sponsor.clone(),
+            deposited: 1_000,
+            committed: 300,
+            refunded: 50,
+            withdrawn: 25,
+            rules: OldRules {
+                match_bps: 5_000,
+                cap_per_voucher: 200,
+                min_voucher_amount: 10,
+                min_voucher_age_secs: 60,
+                eligible_countries: Vec::from_array(&env, [String::from_str(&env, "NG")]),
+                eligible_service_codes: Vec::from_array(&env, [101u32]),
+                starts_at: 1,
+                ends_at: 2,
+                cap_per_provider: 400,
+            },
+            open_matches: Vec::new(&env),
+            committed_per_provider: Vec::from_array(&env, [(provider.clone(), 300i128)]),
+        };
+
+        env.as_contract(&id, || {
+            env.storage()
+                .persistent()
+                .set(&DataKey::Sponsor(sponsor.clone()), &old);
+            let account = read_account(&env, &sponsor);
+
+            assert_eq!(account.sponsor, sponsor);
+            assert_eq!(
+                (
+                    account.deposited,
+                    account.committed,
+                    account.refunded,
+                    account.withdrawn
+                ),
+                (1_000, 300, 50, 25)
+            );
+            assert_eq!(account.rules.match_bps, 5_000);
+            assert_eq!(account.rules.cap_per_voucher, 200);
+            assert_eq!(account.rules.cap_per_provider, 400);
+            assert_eq!(account.rules.eligible_service_codes.len(), 1);
+            assert_eq!(account.rules.eligible_countries.len(), 1);
+            // Caps that did not exist when it was written migrate as off.
+            assert_eq!(account.rules.cap_per_country, 0);
+            assert_eq!(account.rules.max_match_share_bps, 0);
+            assert_eq!(account.rules.eligible_providers.len(), 0);
+            assert_eq!(account.committed_per_provider.len(), 1);
+            assert_eq!(account.committed_per_country.len(), 0);
+        });
+    }
+
+    #[test]
+    fn an_unknown_sponsor_reads_as_an_empty_account() {
+        let env = Env::default();
+        let id = env.register(SponsorDesk, ());
+        let sponsor = Address::generate(&env);
+        env.as_contract(&id, || {
+            let account = read_account(&env, &sponsor);
+            assert_eq!(account.sponsor, sponsor);
+            assert_eq!(account.deposited, 0);
+            assert_eq!(account.open_matches.len(), 0);
+        });
+    }
+}

@@ -897,3 +897,28 @@ pub fn error_machine_string(contract: &str, code: u32) -> Option<&'static str> {
         .find(|e| e.contract == contract && e.code == code)
         .map(|e| e.machine)
 }
+
+#[cfg(test)]
+mod machine_string_tests {
+    use super::*;
+
+    #[test]
+    fn known_codes_resolve_to_their_machine_string() {
+        assert_eq!(
+            error_machine_string("registry", 1),
+            Some("already_initialized")
+        );
+        for row in ERROR_CODES {
+            assert_eq!(
+                error_machine_string(row.contract, row.code),
+                Some(row.machine)
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_contract_or_code_is_none() {
+        assert_eq!(error_machine_string("registry", u32::MAX), None);
+        assert_eq!(error_machine_string("no-such-contract", 1), None);
+    }
+}

@@ -62,7 +62,51 @@ pub fn read_pause(env: &Env, key: &str) -> Paused {
 /// After calling this, the caller must call `common::extend_pause_ttl` to
 /// prevent the entry from being archived.
 pub fn write_pause(env: &Env, key: &str, paused: bool) {
+    // Stored as the bare bool `read_pause` decodes. Storing the `Paused`
+    // wrapper (a one-field tuple, so a vector on chain) made every read
+    // after a write fail to decode and trap.
     env.storage()
         .persistent()
-        .set(&SorobanString::from_str(env, key), &Paused(paused));
+        .set(&SorobanString::from_str(env, key), &paused);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::{contract, Env};
+
+    #[contract]
+    struct PauseProbe;
+
+    #[test]
+    fn unpaused_until_written() {
+        let env = Env::default();
+        let id = env.register(PauseProbe, ());
+        env.as_contract(&id, || {
+            assert_eq!(read_pause(&env, "paused"), Paused(false));
+        });
+    }
+
+    #[test]
+    fn a_written_state_reads_back() {
+        let env = Env::default();
+        let id = env.register(PauseProbe, ());
+        env.as_contract(&id, || {
+            write_pause(&env, "paused", true);
+            assert_eq!(read_pause(&env, "paused"), Paused(true));
+            write_pause(&env, "paused", false);
+            assert_eq!(read_pause(&env, "paused"), Paused(false));
+        });
+    }
+
+    #[test]
+    fn keys_are_independent() {
+        let env = Env::default();
+        let id = env.register(PauseProbe, ());
+        env.as_contract(&id, || {
+            write_pause(&env, "registry_paused", true);
+            assert_eq!(read_pause(&env, "registry_paused"), Paused(true));
+            assert_eq!(read_pause(&env, "voucher_paused"), Paused(false));
+        });
+    }
 }

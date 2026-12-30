@@ -4228,3 +4228,64 @@ fn verifier_lifecycle() {
     f.client.remove_verifier(&f.admin, &verifier);
     assert!(!f.client.is_verifier(&verifier));
 }
+
+#[test]
+fn verification_until_sets_and_clears_the_expiry() {
+    // Both setters write the same field: a provider stays active until the
+    // stored time, and zero means "no expiry".
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let now = f.env.ledger().timestamp();
+
+    f.client
+        .set_provider_verification_until(&f.admin, &provider, &(now + 100));
+    assert_eq!(
+        f.client.get_provider(&provider).verification_expires_at,
+        now + 100
+    );
+    assert!(f.client.is_active_provider(&provider));
+
+    f.env.ledger().with_mut(|li| li.timestamp = now + 101);
+    assert!(
+        !f.client.is_active_provider(&provider),
+        "a lapsed verification is not active"
+    );
+
+    f.client
+        .renew_verification(&f.admin, &provider, &(now + 1_000));
+    assert_eq!(
+        f.client.get_provider(&provider).verification_expires_at,
+        now + 1_000
+    );
+    assert!(
+        f.client.is_active_provider(&provider),
+        "renewal restores it"
+    );
+
+    f.client
+        .set_provider_verification_until(&f.admin, &provider, &0);
+    assert_eq!(f.client.get_provider(&provider).verification_expires_at, 0);
+    f.env.ledger().with_mut(|li| li.timestamp = now + 1_000_000);
+    assert!(f.client.is_active_provider(&provider), "zero never lapses");
+}
+
+#[test]
+fn only_admin_or_verifier_sets_verification_expiry() {
+    let f = setup();
+    let provider = register_active_provider(&f);
+    let stranger = Address::generate(&f.env);
+
+    let err = f
+        .client
+        .try_set_provider_verification_until(&stranger, &provider, &1)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+    let err = f
+        .client
+        .try_renew_verification(&stranger, &provider, &1)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, RegistryError::NotAuthorized);
+    assert_eq!(f.client.get_provider(&provider).verification_expires_at, 0);
+}

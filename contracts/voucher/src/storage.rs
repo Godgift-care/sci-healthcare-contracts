@@ -52,25 +52,25 @@ pub(crate) struct StoredVoucher(
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredVoucherV7(
-    Address,         // 0  funder
-    BytesN<32>,      // 1  beneficiary_ref
-    Address,         // 2  provider
-    u32,             // 3  service_code
-    i128,            // 4  amount
-    VoucherStatus,   // 5  status
-    u64,             // 6  created_at
-    u64,             // 7  expires_at
-    u64,             // 8  claimed_at
-    u64,             // 9  attested_at
-    u64,             // 10 dispute_deadline
-    Option<Address>, // 11 attester
-    u32,             // 12 updated_ledger
-    u64,             // 13 disputed_at
-    u32,             // 14 response_code
-    u32,             // 15 outcome_code
-    Option<Address>, // 16 co_funder
-    i128,            // 17 co_funder_share
-    u32,             // 18 fee_bps
+    pub(crate) Address,         // 0  funder
+    pub(crate) BytesN<32>,      // 1  beneficiary_ref
+    pub(crate) Address,         // 2  provider
+    pub(crate) u32,             // 3  service_code
+    pub(crate) i128,            // 4  amount
+    pub(crate) VoucherStatus,   // 5  status
+    pub(crate) u64,             // 6  created_at
+    pub(crate) u64,             // 7  expires_at
+    pub(crate) u64,             // 8  claimed_at
+    pub(crate) u64,             // 9  attested_at
+    pub(crate) u64,             // 10 dispute_deadline
+    pub(crate) Option<Address>, // 11 attester
+    pub(crate) u32,             // 12 updated_ledger
+    pub(crate) u64,             // 13 disputed_at
+    pub(crate) u32,             // 14 response_code
+    pub(crate) u32,             // 15 outcome_code
+    pub(crate) Option<Address>, // 16 co_funder
+    pub(crate) i128,            // 17 co_funder_share
+    pub(crate) u32,             // 18 fee_bps
 );
 
 impl StoredVoucherV7 {
