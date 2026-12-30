@@ -1,6 +1,11 @@
 # typos configuration for sci-healthcare-contracts.
 # https://github.com/crate-ci/typos
 
+[default]
+# Stellar addresses and contract ids (56 base32 chars) and transaction
+# hashes (hex) quoted in prose, e.g. the README's reference testnet run.
+extend-ignore-re = ["\\b[GC][A-Z2-7]{55}\\b", "\\b[0-9a-f]{16,64}\\b"]
+
 [default.extend-words]
 # Domain-specific identifiers that typos would otherwise flag.
 # Keep this list short: add an entry only when typos produces a false positive,
@@ -32,4 +37,5 @@ extend-exclude = [
   # random substrings of them ("ND", ...) read as English typos.
   "contracts/*/test_snapshots/**",
   "deployments/**",
+  "docs/demo/**",
 ]
