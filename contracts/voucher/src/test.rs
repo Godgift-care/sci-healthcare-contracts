@@ -594,6 +594,29 @@ fn care_delivered_before_retirement_still_settles() {
 }
 
 #[test]
+fn receipt_records_when_the_voucher_was_funded() {
+    // The receipt carries the funding time, so the receipt book can report
+    // how long a clinic's money really waited between funding and payout.
+    let f = setup();
+    let funded_at = f.env.ledger().timestamp();
+    let id = claimed(&f);
+    f.voucher.attest(&f.attester, &id);
+    advance(&f.env, DISPUTE_WINDOW + 1);
+    f.voucher.settle(&id);
+
+    let receipt = f.receipts.get_receipt(&id);
+    assert_eq!(receipt.created_at, funded_at);
+    assert_eq!(receipt.created_at, f.voucher.get_voucher(&id).created_at);
+    let stats = f.receipts.provider_settlement_stats(&f.provider);
+    assert_eq!(stats.timed_receipts, 1);
+    assert_eq!(
+        stats.average_settlement_secs,
+        receipt.settled_at - funded_at
+    );
+    assert!(stats.average_settlement_secs > DISPUTE_WINDOW);
+}
+
+#[test]
 fn cannot_fund_unoffered_service() {
     let f = setup();
     let err = f

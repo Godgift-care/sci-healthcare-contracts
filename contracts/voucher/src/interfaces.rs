@@ -54,4 +54,18 @@ pub trait ReceiptInterface {
         // voucher contract has none to pass, so it always sends `None`.
         external_ref: Option<String>,
     );
+    /// Records a settled episode with the time its voucher was funded, so the
+    /// receipt book can report a real average settlement time.
+    fn mint_with_created_at(
+        env: Env,
+        minter: Address,
+        voucher_id: u64,
+        beneficiary_ref: BytesN<32>,
+        provider: Address,
+        service_code: u32,
+        amount: i128,
+        fee: i128,
+        net: i128,
+        created_at: u64,
+    );
 }

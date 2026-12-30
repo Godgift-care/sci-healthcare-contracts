@@ -241154,6 +241154,50 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "ProviderDuration"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "counted"
+                    },
+                    "val": {
+                      "u32": 1
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "total_secs"
+                    },
+                    "val": {
+                      "i128": "12433303"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "ProviderReceipt"
                   },
                   {
@@ -241246,7 +241290,7 @@
                     "u64": "1712876699"
                   },
                   {
-                    "u64": "0"
+                    "u64": "1700443396"
                   },
                   "void",
                   "void",

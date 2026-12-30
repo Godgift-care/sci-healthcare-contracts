@@ -3150,7 +3150,10 @@ impl VoucherEscrow {
         amount: i128,
     ) -> Result<(), VoucherError> {
         let fee = Self::fee_for(amount, Self::effective_fee_bps(voucher, config))?;
-        match ReceiptClient::new(env, &config.receipt_book).try_mint(
+        // The funding time goes with the receipt so `settled_at - created_at`
+        // is the real time the money waited, which the receipt book averages
+        // per clinic in `provider_settlement_stats`.
+        match ReceiptClient::new(env, &config.receipt_book).try_mint_with_created_at(
             &env.current_contract_address(),
             &voucher.id,
             &voucher.beneficiary_ref,
@@ -3159,7 +3162,7 @@ impl VoucherEscrow {
             &amount,
             &fee,
             &(amount - fee),
-            &None,
+            &voucher.created_at,
         ) {
             Ok(Ok(())) => Ok(()),
             _ => Err(VoucherError::ReceiptMintFailed),
