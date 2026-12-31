@@ -158,7 +158,7 @@ fund() { # <address>
     fi
     sleep 1
   done
-  printf 'error: friendbot at %s did not fund %s within %ss.\n' "$FRIENDBOT_URL" "$1" >&2
+  printf 'error: friendbot at %s did not fund %s within %ss.\n' "$FRIENDBOT_URL" "$1" "$WAIT_SECS" >&2
   return 1
 }
 for id in sci-admin sci-issuer sci-clinic sci-attester sci-funder; do
