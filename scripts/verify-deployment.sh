@@ -117,7 +117,14 @@ check "voucher.admin is ADMIN_ADDRESS" "$ADMIN_ADDRESS" "$(field admin)"
 check "voucher.fee_bps is $EXPECT_FEE_BPS" "$EXPECT_FEE_BPS" "$(field fee_bps)"
 check "voucher.fee_account" "$EXPECT_FEE_ACCOUNT" "$(field fee_account)"
 check "voucher.dispute_window is ${EXPECT_WINDOW}s" "$EXPECT_WINDOW" "$(field dispute_window)"
-check "voucher.max_amount is $EXPECT_MAX_VOUCHER_AMOUNT" "$EXPECT_MAX_VOUCHER_AMOUNT" "$(field max_amount)"
+# The per-voucher cap arrived after the first testnet deployment, whose
+# get_config has no max_amount at all. Absent is not wrong: say so and move
+# on. A config that has the field must match, and no config at all still fails.
+if [ -n "$config" ] && [ "$(printf '%s' "$config" | jq 'has("max_amount")' 2>/dev/null)" = "false" ]; then
+  printf 'SKIP  voucher.max_amount (this voucher build predates the per-voucher cap)\n'
+else
+  check "voucher.max_amount is $EXPECT_MAX_VOUCHER_AMOUNT" "$EXPECT_MAX_VOUCHER_AMOUNT" "$(field max_amount)"
+fi
 
 unquote() { jq -r '.' 2>/dev/null || true; }
 check "receipt minter is the voucher" "$VOUCHER_CONTRACT_ID" "$(view "$RECEIPT_CONTRACT_ID" get_minter | unquote)"

@@ -203,6 +203,15 @@ jobs:
           # still sees main's sizes; when no artifact is available yet the
           # script still enforces the deployment limit.
           rm -rf baseline-dist /tmp/wasm-size-baseline.txt
+          # Growth is a review gate for pull requests. A push to main is a
+          # change that has already been reviewed, and its sizes become the
+          # baseline: comparing it to the previous green main would keep main
+          # red forever after any accepted growth (the limit still applies).
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "Push to ${{ github.ref_name }}: checking the deployment limit only; this build is the new baseline."
+            ./scripts/check-wasm-size.sh dist
+            exit 0
+          fi
           if run_id="$(gh run list --workflow=ci.yml --branch=main --status=success --limit=1 --json databaseId --jq '.[0].databaseId')" \
             && [ -n "$run_id" ] \
             && gh run download "$run_id" --name contracts-wasm --dir baseline-dist; then
