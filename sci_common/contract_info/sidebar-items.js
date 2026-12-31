@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CONTRACT_VERSION","FEATURE_UPGRADE"],"enum":["ContractInfoKey"],"fn":["pack_version","parse_version","read_contract_info","write_contract_info"],"struct":["ContractInfo"]};

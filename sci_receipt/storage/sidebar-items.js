@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["read_receipt","write_receipt"],"struct":["StoredReceipt","StoredReceiptV1"]};
+window.SIDEBAR_ITEMS = {"fn":["read_receipt","read_settlement_duration","write_receipt","write_settlement_duration"],"struct":["StoredReceipt","StoredReceiptV1","StoredReceiptV2","StoredReceiptV3"]};

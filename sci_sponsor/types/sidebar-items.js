@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["DataKey","SponsorError"],"struct":["Config","MatchRecord","OpenMatch","Rules","SponsorAccount","Totals"]};
+window.SIDEBAR_ITEMS = {"constant":["COMMITMENT_ENTRY_CANCELLED","COMMITMENT_ENTRY_COMPLETED","COMMITMENT_ENTRY_CREATED","COMMITMENT_ENTRY_EPOCH"],"enum":["DataKey","SponsorError"],"struct":["Commitment","CommitmentEntry","Config","EpochConfig","EpochStats","GeoRules","MatchRecord","OpenMatch","RegionTarget","Rules","SponsorAccount","SponsorDashboard","SponsorRank","Totals","WithdrawRequest"]};
