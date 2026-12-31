@@ -12,7 +12,8 @@
 #   NETWORK            network name to register with the CLI (default: local)
 #   RPC_URL            overrides the positional rpc-url
 #   NETWORK_PASSPHRASE passphrase of the node (default: the standalone network)
-#   WAIT_SECS          how long to wait for the node (default: 120)
+#   WAIT_SECS          how long to wait for the node and friendbot (default: 120)
+#   FRIENDBOT_URL      friendbot endpoint (default: the RPC URL's host + /friendbot)
 #
 # Expects a node already running in local mode, for example:
 #
@@ -41,7 +42,7 @@ Options:
   --rpc-url <url>     Soroban RPC endpoint. Positional form also accepted.
 
 Environment:
-  NETWORK, RPC_URL, NETWORK_PASSPHRASE, WAIT_SECS
+  NETWORK, RPC_URL, NETWORK_PASSPHRASE, WAIT_SECS, FRIENDBOT_URL
 EOF
 }
 
@@ -141,8 +142,28 @@ stellar network add "$NETWORK" \
 step "Creating and funding identities"
 # The same names deploy.sh and seed.sh expect, so the two scripts need no
 # other configuration.
+# Quickstart starts friendbot after the RPC reports healthy, so `keys generate
+# --fund` right after the health check fails with "Unable to fund account" and
+# deploy.sh then dies with "Account not found". Fund through friendbot directly
+# and retry until it answers.
+FRIENDBOT_URL="${FRIENDBOT_URL:-${RPC_URL%/soroban/rpc}/friendbot}"
+fund() { # <address>
+  local body
+  for _ in $(seq 1 "$WAIT_SECS"); do
+    if body="$(curl -s -w '\n%{http_code}' "$FRIENDBOT_URL?addr=$1")"; then
+      case "$body" in
+      *$'\n'200) return 0 ;;
+      *createAccountAlreadyExist*) return 0 ;;
+      esac
+    fi
+    sleep 1
+  done
+  printf 'error: friendbot at %s did not fund %s within %ss.\n' "$FRIENDBOT_URL" "$1" "$WAIT_SECS" >&2
+  return 1
+}
 for id in sci-admin sci-issuer sci-clinic sci-attester sci-funder; do
-  stellar keys generate "$id" --network "$NETWORK" --fund --overwrite >/dev/null
+  stellar keys generate "$id" --network "$NETWORK" --overwrite >/dev/null
+  fund "$(stellar keys address "$id")"
   printf '  %-14s %s\n' "$id" "$(stellar keys address "$id")"
 done
 
