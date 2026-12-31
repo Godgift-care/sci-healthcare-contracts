@@ -235,37 +235,6 @@
     ],
     [
       [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
-              "function_name": "schedule_service_price",
-              "args": [
-                {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
-                },
-                {
-                  "u32": 101
-                },
-                {
-                  "i128": "59999999"
-                },
-                {
-                  "u64": "1700086400"
-                },
-                {
-                  "bool": false
-                }
-              ]
-            }
-          },
-          "sub_invocations": []
-        }
-      ]
-    ],
-    [
-      [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
         {
           "function": {
@@ -312,7 +281,7 @@
                   "i128": "59999999"
                 },
                 {
-                  "u64": "1702678400"
+                  "u64": "1702592000"
                 }
               ]
             }
@@ -368,7 +337,7 @@
                   "i128": "60000000"
                 },
                 {
-                  "u64": "1702678400"
+                  "u64": "1702592000"
                 }
               ]
             }
@@ -449,12 +418,6 @@
                       "val": {
                         "bytes": "96a163bf62071f459dd86e4a8a461d8c7b8e59c749ccc08fb853b80c712b2279"
                       }
-                    },
-                    {
-                      "key": {
-                        "symbol": "purpose_tag"
-                      },
-                      "val": "void"
                     }
                   ]
                 }
@@ -516,7 +479,7 @@
   "ledger": {
     "protocol_version": 29,
     "sequence_number": 0,
-    "timestamp": 1700086400,
+    "timestamp": 1700000000,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -573,7 +536,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "115220454072064130"
+                  "nonce": "1194852393571756375"
                 }
               },
               "durability": "temporary",
@@ -653,27 +616,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "1301173170172112462"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
-              "key": {
-                "ledger_key_nonce": {
-                  "nonce": "2781962168096793370"
+                  "nonce": "115220454072064130"
                 }
               },
               "durability": "temporary",
@@ -694,6 +637,26 @@
               "key": {
                 "ledger_key_nonce": {
                   "nonce": "3126073502131104533"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "7270604957039011794"
                 }
               },
               "durability": "temporary",
@@ -733,26 +696,6 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "1194852393571756375"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
-              "key": {
-                "ledger_key_nonce": {
                   "nonce": "2032731177588607455"
                 }
               },
@@ -773,7 +716,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "2307661404550649928"
+                  "nonce": "2781962168096793370"
                 }
               },
               "durability": "temporary",
@@ -1194,7 +1137,7 @@
                       "symbol": "effective_at"
                     },
                     "val": {
-                      "u64": "1700086400"
+                      "u64": "0"
                     }
                   },
                   {
@@ -1216,7 +1159,7 @@
                       "symbol": "pending_price"
                     },
                     "val": {
-                      "i128": "59999999"
+                      "i128": "0"
                     }
                   },
                   {
@@ -1437,6 +1380,100 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "ClinicStatusAggregate"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  },
+                  {
+                    "u32": 0
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "count"
+                    },
+                    "val": {
+                      "u32": 2
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "total"
+                    },
+                    "val": {
+                      "i128": "119999999"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "ClinicStatusAggregate"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                  },
+                  {
+                    "u32": 1
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "count"
+                    },
+                    "val": {
+                      "u32": 1
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "total"
+                    },
+                    "val": {
+                      "i128": "60000001"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "Exposure"
                   },
                   {
@@ -1510,12 +1547,6 @@
                     "val": {
                       "bytes": "96a163bf62071f459dd86e4a8a461d8c7b8e59c749ccc08fb853b80c712b2279"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "purpose_tag"
-                    },
-                    "val": "void"
                   }
                 ]
               }
@@ -1652,10 +1683,10 @@
                     "u32": 0
                   },
                   {
-                    "u64": "1700086400"
+                    "u64": "1700000000"
                   },
                   {
-                    "u64": "1702678400"
+                    "u64": "1702592000"
                   },
                   {
                     "u64": "0"
@@ -1685,7 +1716,8 @@
                   },
                   {
                     "u32": 100
-                  }
+                  },
+                  "void"
                 ]
               }
             }
@@ -1733,10 +1765,10 @@
                     "u32": 0
                   },
                   {
-                    "u64": "1700086400"
+                    "u64": "1700000000"
                   },
                   {
-                    "u64": "1702678400"
+                    "u64": "1702592000"
                   },
                   {
                     "u64": "0"
@@ -1766,7 +1798,8 @@
                   },
                   {
                     "u32": 100
-                  }
+                  },
+                  "void"
                 ]
               }
             }
@@ -1814,13 +1847,13 @@
                     "u32": 1
                   },
                   {
-                    "u64": "1700086400"
+                    "u64": "1700000000"
                   },
                   {
                     "u64": "1702592000"
                   },
                   {
-                    "u64": "1700086400"
+                    "u64": "1700000000"
                   },
                   {
                     "u64": "0"
@@ -1847,7 +1880,8 @@
                   },
                   {
                     "u32": 100
-                  }
+                  },
+                  "void"
                 ]
               }
             }
@@ -2019,82 +2053,6 @@
                       },
                       "val": {
                         "i128": "60000000"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "StatusTotals"
-                          },
-                          {
-                            "u32": 0
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "count"
-                            },
-                            "val": {
-                              "u32": 2
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "value"
-                            },
-                            "val": {
-                              "i128": "119999999"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "StatusTotals"
-                          },
-                          {
-                            "u32": 1
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "count"
-                            },
-                            "val": {
-                              "u32": 1
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "value"
-                            },
-                            "val": {
-                              "i128": "60000001"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "UpgradeAuthority"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]

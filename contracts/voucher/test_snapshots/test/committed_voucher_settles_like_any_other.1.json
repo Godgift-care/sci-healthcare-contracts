@@ -230,12 +230,6 @@
                       "val": {
                         "bytes": "fad33a9d5b26b20b311d7cef30ca8cc31a3e59647022ab15d9f7958d42178e26"
                       }
-                    },
-                    {
-                      "key": {
-                        "symbol": "purpose_tag"
-                      },
-                      "val": "void"
                     }
                   ]
                 }
@@ -1476,12 +1470,6 @@
                     "val": {
                       "bytes": "fad33a9d5b26b20b311d7cef30ca8cc31a3e59647022ab15d9f7958d42178e26"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "purpose_tag"
-                    },
-                    "val": "void"
                   }
                 ]
               }
@@ -1741,7 +1729,8 @@
                   },
                   {
                     "u32": 100
-                  }
+                  },
+                  "void"
                 ]
               }
             }
@@ -1901,146 +1890,6 @@
                       },
                       "val": {
                         "i128": "0"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "StatusTotals"
-                          },
-                          {
-                            "u32": 0
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "count"
-                            },
-                            "val": {
-                              "u32": 0
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "value"
-                            },
-                            "val": {
-                              "i128": "0"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "StatusTotals"
-                          },
-                          {
-                            "u32": 1
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "count"
-                            },
-                            "val": {
-                              "u32": 0
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "value"
-                            },
-                            "val": {
-                              "i128": "0"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "StatusTotals"
-                          },
-                          {
-                            "u32": 2
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "count"
-                            },
-                            "val": {
-                              "u32": 0
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "value"
-                            },
-                            "val": {
-                              "i128": "0"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "StatusTotals"
-                          },
-                          {
-                            "u32": 3
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "count"
-                            },
-                            "val": {
-                              "u32": 1
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "value"
-                            },
-                            "val": {
-                              "i128": "30000000"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "UpgradeAuthority"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
                       }
                     }
                   ]
@@ -2248,12 +2097,52 @@
                   {
                     "i128": "29700000"
                   },
-                  "void",
                   {
                     "u64": "1700259201"
                   },
                   {
                     "u64": "1700000000"
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "ReceiptProof"
+                  },
+                  {
+                    "u64": "1"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u64": "0"
+                  },
+                  {
+                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  {
+                    "bytes": "72b9167833083b65b511338c825f570b47e29677062aa19cdf0a026f93ae8148"
                   }
                 ]
               }
@@ -2288,6 +2177,30 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ChainHead"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "bytes": "72b9167833083b65b511338c825f570b47e29677062aa19cdf0a026f93ae8148"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ChainLength"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u64": "1"
                       }
                     },
                     {

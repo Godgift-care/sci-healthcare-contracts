@@ -102,6 +102,7 @@ fn setup() -> Fixture {
         &CONSULT,
         &String::from_str(&env, "Outpatient consult"),
         &CONSULT_PRICE,
+        &None,
     );
     registry.add_attester(&admin, &attester);
 

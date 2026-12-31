@@ -126,8 +126,48 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     },
     ErrorCode {
         contract: "registry",
+        code: 21,
+        machine: "invalid_operator",
+    },
+    ErrorCode {
+        contract: "registry",
         code: 22,
         machine: "metadata_uri_too_long",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 23,
+        machine: "invalid_region",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 24,
+        machine: "rate_limit_exceeded",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 25,
+        machine: "invalid_new_owner",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 26,
+        machine: "no_pending_owner",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 27,
+        machine: "invalid_rating",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 28,
+        machine: "math_overflow",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 29,
+        machine: "batch_too_large",
     },
     ErrorCode {
         contract: "registry",
@@ -148,6 +188,31 @@ pub const ERROR_CODES: &[ErrorCode] = &[
         contract: "registry",
         code: 93,
         machine: "invalid_expiry_warning_window",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 94,
+        machine: "reentrant",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 95,
+        machine: "too_many_tags",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 96,
+        machine: "invalid_tag",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 97,
+        machine: "duplicate_tag",
+    },
+    ErrorCode {
+        contract: "registry",
+        code: 98,
+        machine: "tag_capacity_reached",
     },
     // ----- voucher -----
     ErrorCode {
@@ -412,8 +477,73 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     },
     ErrorCode {
         contract: "voucher",
+        code: 56,
+        machine: "transfers_disabled",
+    },
+    ErrorCode {
+        contract: "voucher",
         code: 57,
         machine: "invalid_rounding_policy",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 58,
+        machine: "no_pending_config",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 59,
+        machine: "config_change_not_ready",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 60,
+        machine: "batch_too_large",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 61,
+        machine: "memo_not_allowed",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 62,
+        machine: "address_sanctioned",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 63,
+        machine: "invalid_claim_grace_period",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 64,
+        machine: "invalid_recurring_voucher",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 65,
+        machine: "recurring_voucher_cancelled",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 66,
+        machine: "empty_batch",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 67,
+        machine: "settlement_delay_active",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 68,
+        machine: "service_at_capacity",
+    },
+    ErrorCode {
+        contract: "voucher",
+        code: 69,
+        machine: "invalid_rating",
     },
     // ----- receipt -----
     ErrorCode {
@@ -471,6 +601,31 @@ pub const ERROR_CODES: &[ErrorCode] = &[
         code: 11,
         machine: "batch_too_large",
     },
+    ErrorCode {
+        contract: "receipt",
+        code: 12,
+        machine: "reentrant",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 13,
+        machine: "empty_batch",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 14,
+        machine: "already_corrected",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 15,
+        machine: "invalid_correction",
+    },
+    ErrorCode {
+        contract: "receipt",
+        code: 16,
+        machine: "proof_not_found",
+    },
     // ----- faucet -----
     ErrorCode {
         contract: "faucet",
@@ -511,6 +666,11 @@ pub const ERROR_CODES: &[ErrorCode] = &[
         contract: "faucet",
         code: 8,
         machine: "lifetime_cap_reached",
+    },
+    ErrorCode {
+        contract: "faucet",
+        code: 9,
+        machine: "reentrant",
     },
     // ----- sponsor -----
     ErrorCode {
@@ -648,6 +808,86 @@ pub const ERROR_CODES: &[ErrorCode] = &[
         code: 27,
         machine: "no_pending_admin",
     },
+    ErrorCode {
+        contract: "sponsor",
+        code: 28,
+        machine: "region_not_eligible",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 29,
+        machine: "invalid_geo_rules",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 30,
+        machine: "invalid_epoch_config",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 31,
+        machine: "commitment_not_found",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 32,
+        machine: "invalid_schedule",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 33,
+        machine: "commitment_not_active",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 34,
+        machine: "too_many_commitments",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 35,
+        machine: "reentrant",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 36,
+        machine: "campaign_not_active",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 37,
+        machine: "match_exceeds_share_cap",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 38,
+        machine: "no_withdraw_request",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 39,
+        machine: "withdraw_amount_mismatch",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 40,
+        machine: "withdraw_notice_not_elapsed",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 41,
+        machine: "no_expiry_configured",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 42,
+        machine: "campaign_not_expired",
+    },
+    ErrorCode {
+        contract: "sponsor",
+        code: 43,
+        machine: "country_cap_exceeded",
+    },
 ];
 
 /// Look up the machine string for a contract error.
@@ -656,4 +896,29 @@ pub fn error_machine_string(contract: &str, code: u32) -> Option<&'static str> {
         .iter()
         .find(|e| e.contract == contract && e.code == code)
         .map(|e| e.machine)
+}
+
+#[cfg(test)]
+mod machine_string_tests {
+    use super::*;
+
+    #[test]
+    fn known_codes_resolve_to_their_machine_string() {
+        assert_eq!(
+            error_machine_string("registry", 1),
+            Some("already_initialized")
+        );
+        for row in ERROR_CODES {
+            assert_eq!(
+                error_machine_string(row.contract, row.code),
+                Some(row.machine)
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_contract_or_code_is_none() {
+        assert_eq!(error_machine_string("registry", u32::MAX), None);
+        assert_eq!(error_machine_string("no-such-contract", 1), None);
+    }
 }

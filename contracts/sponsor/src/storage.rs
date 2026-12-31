@@ -1,9 +1,9 @@
 use sci_common as common;
-use soroban_sdk::{Address, BytesN, Env};
+use soroban_sdk::{contracttype, Address, BytesN, Env, String, TryFromVal, Val, Vec};
 
 use crate::types::{
     Commitment, CommitmentEntry, Config, DataKey, EpochConfig, EpochStats, GeoRules, MatchRecord,
-    Rules, SponsorAccount, SponsorError, Totals,
+    Rules, SponsorAccount, SponsorError, Totals, WithdrawRequest,
 };
 
 pub(crate) fn extend_instance(env: &Env) {
@@ -70,6 +70,10 @@ impl OldSponsorAccount {
                 min_voucher_age_secs: self.rules.min_voucher_age_secs,
                 eligible_countries: self.rules.eligible_countries,
                 eligible_service_codes: self.rules.eligible_service_codes,
+                // `OldRules` predates both caps, so an account written by an
+                // older deployment migrates with neither in force.
+                cap_per_country: 0,
+                max_match_share_bps: 0,
                 starts_at: self.rules.starts_at,
                 ends_at: self.rules.ends_at,
                 cap_per_provider: self.rules.cap_per_provider,
@@ -77,6 +81,9 @@ impl OldSponsorAccount {
             },
             open_matches: self.open_matches,
             committed_per_provider: self.committed_per_provider,
+            // `OldSponsorAccount` predates the per-country cap, so nothing is
+            // counted against it until the next match writes one.
+            committed_per_country: Vec::new(env),
         }
     }
 }
@@ -122,6 +129,7 @@ pub(crate) fn empty_rules(env: &Env) -> Rules {
         eligible_countries: soroban_sdk::Vec::new(env),
         eligible_providers: soroban_sdk::Vec::new(env),
         eligible_service_codes: soroban_sdk::Vec::new(env),
+        max_match_share_bps: 0,
 
         starts_at: 0,
         ends_at: 0,
@@ -235,6 +243,74 @@ pub(crate) fn committed_for_provider(account: &SponsorAccount, provider: &Addres
         }
     }
     0
+}
+
+/// Return the committed value for a given country, if any.
+pub(crate) fn committed_for_country(account: &SponsorAccount, country: &String) -> i128 {
+    for (c, amount) in &account.committed_per_country {
+        if c.eq(country) {
+            return amount;
+        }
+    }
+    0
+}
+
+/// Add to the committed value for a country.
+pub(crate) fn add_committed_for_country(
+    account: &mut SponsorAccount,
+    env: &Env,
+    country: String,
+    amount: i128,
+) -> Result<(), SponsorError> {
+    let current = committed_for_country(account, &country);
+    let updated = current
+        .checked_add(amount)
+        .ok_or(SponsorError::MathOverflow)?;
+    let mut new_vec = soroban_sdk::Vec::new(env);
+    let mut replaced = false;
+    for entry in account.committed_per_country.iter() {
+        if entry.0 == country {
+            if !replaced {
+                new_vec.push_back((country.clone(), updated));
+                replaced = true;
+            }
+        } else {
+            new_vec.push_back(entry);
+        }
+    }
+    if !replaced {
+        new_vec.push_back((country, updated));
+    }
+    account.committed_per_country = new_vec;
+    Ok(())
+}
+
+/// Reduce the committed value for a country, clamping at zero and dropping
+/// the entry once nothing is left.
+pub(crate) fn reduce_committed_for_country(
+    account: &mut SponsorAccount,
+    env: &Env,
+    country: &String,
+    amount: i128,
+) -> Result<(), SponsorError> {
+    let current = committed_for_country(account, country);
+    let updated = current.checked_sub(amount).unwrap_or(0).max(0);
+    let mut new_vec = soroban_sdk::Vec::new(env);
+    let mut replaced = false;
+    for entry in account.committed_per_country.iter() {
+        if entry.0 == *country {
+            if !replaced {
+                if updated > 0 {
+                    new_vec.push_back((country.clone(), updated));
+                }
+                replaced = true;
+            }
+        } else {
+            new_vec.push_back(entry);
+        }
+    }
+    account.committed_per_country = new_vec;
+    Ok(())
 }
 
 /// Add to the committed value for a provider.
@@ -690,6 +766,7 @@ mod per_provider_cap_coverage {
                 eligible_countries: Vec::new(env),
                 eligible_service_codes: Vec::new(env),
                 eligible_providers: Vec::new(env),
+                max_match_share_bps: 0,
                 starts_at: 0,
                 ends_at: 0,
                 cap_per_provider: 0,
@@ -793,6 +870,7 @@ mod per_provider_cap_coverage {
     fn reduce_committed_for_provider_clamps_at_zero() {
         let env = Env::default();
         let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
         let mut account = blank_account(&env, sponsor);
         account.committed = 10;
         add_committed_for_provider(&mut account, &env, provider.clone(), 10).unwrap();
@@ -802,5 +880,82 @@ mod per_provider_cap_coverage {
         assert_eq!(committed_for_provider(&account, &provider), 0);
         assert_eq!(account.committed_per_provider.len(), 0);
         assert_eq!(account.committed, 10);
+    }
+}
+
+#[cfg(test)]
+mod legacy_account_layout {
+    use super::*;
+    use crate::SponsorDesk;
+    use soroban_sdk::testutils::Address as _;
+
+    #[test]
+    fn an_account_written_before_the_provider_and_country_caps_still_reads() {
+        let env = Env::default();
+        let id = env.register(SponsorDesk, ());
+        let sponsor = Address::generate(&env);
+        let provider = Address::generate(&env);
+        let old = OldSponsorAccount {
+            sponsor: sponsor.clone(),
+            deposited: 1_000,
+            committed: 300,
+            refunded: 50,
+            withdrawn: 25,
+            rules: OldRules {
+                match_bps: 5_000,
+                cap_per_voucher: 200,
+                min_voucher_amount: 10,
+                min_voucher_age_secs: 60,
+                eligible_countries: Vec::from_array(&env, [String::from_str(&env, "NG")]),
+                eligible_service_codes: Vec::from_array(&env, [101u32]),
+                starts_at: 1,
+                ends_at: 2,
+                cap_per_provider: 400,
+            },
+            open_matches: Vec::new(&env),
+            committed_per_provider: Vec::from_array(&env, [(provider.clone(), 300i128)]),
+        };
+
+        env.as_contract(&id, || {
+            env.storage()
+                .persistent()
+                .set(&DataKey::Sponsor(sponsor.clone()), &old);
+            let account = read_account(&env, &sponsor);
+
+            assert_eq!(account.sponsor, sponsor);
+            assert_eq!(
+                (
+                    account.deposited,
+                    account.committed,
+                    account.refunded,
+                    account.withdrawn
+                ),
+                (1_000, 300, 50, 25)
+            );
+            assert_eq!(account.rules.match_bps, 5_000);
+            assert_eq!(account.rules.cap_per_voucher, 200);
+            assert_eq!(account.rules.cap_per_provider, 400);
+            assert_eq!(account.rules.eligible_service_codes.len(), 1);
+            assert_eq!(account.rules.eligible_countries.len(), 1);
+            // Caps that did not exist when it was written migrate as off.
+            assert_eq!(account.rules.cap_per_country, 0);
+            assert_eq!(account.rules.max_match_share_bps, 0);
+            assert_eq!(account.rules.eligible_providers.len(), 0);
+            assert_eq!(account.committed_per_provider.len(), 1);
+            assert_eq!(account.committed_per_country.len(), 0);
+        });
+    }
+
+    #[test]
+    fn an_unknown_sponsor_reads_as_an_empty_account() {
+        let env = Env::default();
+        let id = env.register(SponsorDesk, ());
+        let sponsor = Address::generate(&env);
+        env.as_contract(&id, || {
+            let account = read_account(&env, &sponsor);
+            assert_eq!(account.sponsor, sponsor);
+            assert_eq!(account.deposited, 0);
+            assert_eq!(account.open_matches.len(), 0);
+        });
     }
 }

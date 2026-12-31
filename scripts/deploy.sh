@@ -74,7 +74,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "$ROOT/scripts/lib.sh"
 WASM_DIR="$ROOT/dist"
-OUT="$ROOT/deployments/$NETWORK.env"
+# DEPLOY_OUT lets scripts/demo.sh deploy a throwaway copy without touching
+# the committed deployments/<network>.env.
+OUT="${DEPLOY_OUT:-$ROOT/deployments/$NETWORK.env}"
 
 quote_cmd() {
   local out="" q=""

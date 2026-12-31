@@ -647,10 +647,16 @@
                   {
                     "i128": "9900000"
                   },
-                  "void",
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
                 ]
               }
             }
@@ -700,10 +706,16 @@
                   {
                     "i128": "9900000"
                   },
-                  "void",
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
                 ]
               }
             }
@@ -753,10 +765,16 @@
                   {
                     "i128": "9900000"
                   },
-                  "void",
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
                 ]
               }
             }
@@ -806,10 +824,16 @@
                   {
                     "i128": "9900000"
                   },
-                  "void",
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
                 ]
               }
             }
@@ -859,9 +883,200 @@
                   {
                     "i128": "9900000"
                   },
-                  "void",
                   {
                     "u64": "0"
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "ReceiptProof"
+                  },
+                  {
+                    "u64": "1"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u64": "0"
+                  },
+                  {
+                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  {
+                    "bytes": "75dbb6c1741c4fd456efdf30c67add048e3c93ae355a53fd1faf5a7811ba7049"
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "ReceiptProof"
+                  },
+                  {
+                    "u64": "2"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "bytes": "75dbb6c1741c4fd456efdf30c67add048e3c93ae355a53fd1faf5a7811ba7049"
+                  },
+                  {
+                    "bytes": "821024d7ea7a78d76d2868b9edba28b3a45e6efd2bb86ca2f5861f96b74c77c7"
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "ReceiptProof"
+                  },
+                  {
+                    "u64": "3"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u64": "2"
+                  },
+                  {
+                    "bytes": "821024d7ea7a78d76d2868b9edba28b3a45e6efd2bb86ca2f5861f96b74c77c7"
+                  },
+                  {
+                    "bytes": "70fa4d381a3bce1f111a6a618d7038a9a8734fedd513a6c179e53bce849789e1"
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "ReceiptProof"
+                  },
+                  {
+                    "u64": "4"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u64": "3"
+                  },
+                  {
+                    "bytes": "70fa4d381a3bce1f111a6a618d7038a9a8734fedd513a6c179e53bce849789e1"
+                  },
+                  {
+                    "bytes": "bc49b90f0e082c049727f60e659515ae9279f1cb12def9626b3383390b30cdcd"
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1555200
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "ReceiptProof"
+                  },
+                  {
+                    "u64": "5"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "u64": "4"
+                  },
+                  {
+                    "bytes": "bc49b90f0e082c049727f60e659515ae9279f1cb12def9626b3383390b30cdcd"
+                  },
+                  {
+                    "bytes": "5ca839a4b7b598457f064932657565169403f9b8cf6b078160bd554689fcba31"
                   }
                 ]
               }
@@ -896,6 +1111,59 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ChainHead"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "bytes": "5ca839a4b7b598457f064932657565169403f9b8cf6b078160bd554689fcba31"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ChainLength"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u64": "5"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ContractInfo"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "63"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
+                            }
+                          }
+                        ]
                       }
                     },
                     {

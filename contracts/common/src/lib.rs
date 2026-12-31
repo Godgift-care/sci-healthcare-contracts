@@ -1,6 +1,6 @@
 #![no_std]
 
- //! # SCI Healthcare — shared contract helpers
+//! # SCI Healthcare — shared contract helpers
 //!
 //! Storage policy and admin handover used by `registry`, `voucher` and
 //! `receipt`. These are the parts that were copied into every contract and
@@ -23,9 +23,23 @@ use soroban_sdk::{Address, String};
 
 mod admin;
 mod contract_info;
+mod error_codes;
 mod paging;
 mod pause;
+mod retry;
 mod ttl;
+
+// Golden-file XDR fixtures for emitted events (test support, every contract's
+// test suite). Lives in `test.rs` rather than here: the CI coverage job's
+// `--ignore-filename-regex '/(tests?/.*|src/test\.rs)$'` excludes that file,
+// and this is test infrastructure, not contract logic to hold to the
+// coverage bar.
+// Declared under the name `testutils` so it does not collide with this
+// crate's own `#[cfg(test)] mod test`, while keeping the `test.rs` file name
+// the coverage regex above excludes.
+#[cfg(feature = "testutils")]
+#[path = "test.rs"]
+pub mod testutils;
 
 use soroban_sdk::{Env, Symbol};
 
@@ -37,9 +51,12 @@ pub use contract_info::{
     pack_version, read_contract_info, write_contract_info, ContractInfo, ContractInfoKey,
     CONTRACT_VERSION, FEATURE_UPGRADE,
 };
+pub use error_codes::{error_machine_string, ErrorCode, ERROR_CODES};
 pub use paging::page_bounds;
-pub use pause::{
-    read_pause, write_pause, Paused, PausedChanged,
+pub use pause::{read_pause, write_pause, Paused, PausedChanged};
+pub use retry::{
+    emit_retry_hint, is_retryable_error, retry_delay_secs, RetryHint, RETRY_BASE_DELAY_SECS,
+    RETRY_MAX_DELAY_SECS,
 };
 pub use ttl::{
     extend_instance, extend_persistent, ATTESTATIONS_TTL, DAY_IN_LEDGERS, INSTANCE_TTL_EXTEND,

@@ -62,7 +62,7 @@
                   "i128": "170141183460469231731687303715884105727"
                 },
                 {
-                  "u64": "18446744073709551615"
+                  "u64": "2592000"
                 }
               ]
             }
@@ -285,7 +285,7 @@
                               "symbol": "cooldown"
                             },
                             "val": {
-                              "u64": "18446744073709551615"
+                              "u64": "2592000"
                             }
                           },
                           {
@@ -318,6 +318,35 @@
                             },
                             "val": {
                               "address": "CBUSYNQKASUYFWYC3M2GUEDMX4AIVWPALDBYJPNK6554BREHTGZ2IUNF"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ContractInfo"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "7"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
                             }
                           }
                         ]

@@ -462,14 +462,6 @@
                     "val": {
                       "u64": "0"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
                   }
                 ]
               }
@@ -582,14 +574,6 @@
                     "val": {
                       "u64": "0"
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
                   }
                 ]
               }
@@ -698,14 +682,6 @@
                   {
                     "key": {
                       "symbol": "verification_warned_for"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "verified_until"
                     },
                     "val": {
                       "u64": "0"

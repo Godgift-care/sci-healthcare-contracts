@@ -16,6 +16,30 @@ use crate::{DataKey, Receipt, ReceiptError, SettlementDuration};
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredReceipt(
+    pub(crate) u64,            // voucher_id
+    pub(crate) BytesN<32>,     // beneficiary_ref
+    pub(crate) Address,        // provider
+    pub(crate) u32,            // service_code
+    pub(crate) i128,           // amount
+    pub(crate) i128,           // fee
+    pub(crate) i128,           // net
+    pub(crate) u64,            // settled_at
+    pub(crate) u64,            // created_at
+    pub(crate) Option<String>, // external_ref
+    pub(crate) Option<u64>,    // superseded_by
+    pub(crate) Option<u64>,    // corrects
+    pub(crate) Option<String>, // correction_reason
+);
+
+/// The positional layout written before the external reference and the
+/// correction fields were recorded.
+///
+/// A receipt decoded from it carries no external reference and is neither
+/// corrected nor a correction. It is rewritten in the current layout the
+/// first time it is read.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredReceiptV3(
     pub(crate) u64,        // voucher_id
     pub(crate) BytesN<32>, // beneficiary_ref
     pub(crate) Address,    // provider
@@ -75,9 +99,12 @@ impl StoredReceipt {
             r.amount,
             r.fee,
             r.net,
-            r.external_ref.clone(),
             r.settled_at,
             r.created_at,
+            r.external_ref.clone(),
+            r.superseded_by,
+            r.corrects,
+            r.correction_reason.clone(),
         )
     }
 
@@ -90,13 +117,17 @@ impl StoredReceipt {
             amount: self.4,
             fee: self.5,
             net: self.6,
-            external_ref: self.7,
-            settled_at: self.8,
+            settled_at: self.7,
+            created_at: self.8,
+            external_ref: self.9,
+            superseded_by: self.10,
+            corrects: self.11,
+            correction_reason: self.12,
         }
     }
 }
 
-impl StoredReceiptV2 {
+impl StoredReceiptV3 {
     pub(crate) fn into_receipt(self) -> Receipt {
         Receipt {
             voucher_id: self.0,
@@ -106,9 +137,12 @@ impl StoredReceiptV2 {
             amount: self.4,
             fee: self.5,
             net: self.6,
-            external_ref: None,
             settled_at: self.7,
             created_at: self.8,
+            external_ref: None,
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         }
     }
 }
@@ -127,6 +161,10 @@ impl StoredReceiptV2 {
             // The voucher's creation time was not recorded on this receipt, so
             // its settlement duration is unknown, not zero.
             created_at: 0,
+            external_ref: None,
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         }
     }
 }
@@ -143,9 +181,12 @@ impl StoredReceiptV1 {
             // recorded, so the clinic's known net is the whole of it.
             fee: 0,
             net: self.amount,
-            external_ref: None,
             settled_at: self.settled_at,
             created_at: 0,
+            external_ref: None,
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         }
     }
 }
@@ -153,7 +194,7 @@ impl StoredReceiptV1 {
 /// Reads a receipt written by this or an earlier release.
 ///
 /// The stored value is inspected before it is decoded: an old receipt is a
-/// named map or a shorter positional vec, and a current one is a nine-value
+/// named map or a shorter positional vec, and a current one is a thirteen-value
 /// positional vec, so a conversion into the wrong layout would fail at best
 /// and trap inside the host at worst.
 pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, ReceiptError> {
@@ -166,9 +207,22 @@ pub(crate) fn read_receipt(env: &Env, voucher_id: u64) -> Result<Receipt, Receip
 
     if let Ok(fields) = Vec::<Val>::try_from_val(env, &raw) {
         return match fields.len() {
-            9 => StoredReceipt::try_from_val(env, &raw)
+            13 => StoredReceipt::try_from_val(env, &raw)
                 .map(|stored| stored.into_receipt())
                 .map_err(|_| ReceiptError::ReceiptNotFound),
+            9 => {
+                let old = StoredReceiptV3::try_from_val(env, &raw)
+                    .map_err(|_| ReceiptError::ReceiptNotFound)?;
+                let receipt = old.into_receipt();
+                // Migrate lazily: a receipt minted before the external
+                // reference and the correction fields were recorded is
+                // rewritten in the current layout the first time it is read.
+                env.storage()
+                    .persistent()
+                    .set(&key, &StoredReceipt::from_receipt(&receipt));
+                sci_common::extend_persistent(env, &key);
+                Ok(receipt)
+            }
             8 => {
                 let old = StoredReceiptV2::try_from_val(env, &raw)
                     .map_err(|_| ReceiptError::ReceiptNotFound)?;

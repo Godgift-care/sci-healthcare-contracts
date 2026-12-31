@@ -50,11 +50,23 @@ Source: `RegistryError` in `contracts/registry/src/types.rs`.
 | 19 | `TokenAmountMismatch` | The token moved a different amount than the deposit requested (fees or hooks). | Use a standard token such as USDC; the whole call reverted. |
 | 20 | `ValueTooLong` | A string value exceeded the maximum allowed length (`MAX_NAME_LEN` or `MAX_LABEL_LEN`). | Shorten the provider name or service label. |
 | 21 | `InvalidOperator` | The delegated operator is the provider itself. | Delegate a different address. |
+| 22 | `MetadataUriTooLong` | `upsert_service` was given a `metadata_uri` longer than `MAX_METADATA_URI_LEN` (256 bytes). | Shorten the URI, or leave it unset. |
+| 23 | `InvalidRegion` | A region is not a valid geohash prefix, or exceeds `MAX_REGION_LEN`. | Pass a valid geohash prefix, or `None` to clear the region. |
+| 24 | `RateLimitExceeded` | The address is still inside its `RegistrationCooldown` window. | Wait for the cooldown to pass, then register again. |
+| 25 | `InvalidNewOwner` | `propose_owner` was called with the current owner's own address. | Nominate a different address. |
+| 26 | `NoPendingOwner` | `accept_owner` found no live nomination for the caller. | Ask the current owner to call `propose_owner` for you first. |
+| 27 | `InvalidRating` | A provider feedback score was outside the allowed 1..=5 range. | Pass a score from 1 to 5. |
+| 28 | `MathOverflow` | A verification counter would overflow `u32`. | Report it; a counter this large means something is wrong upstream. |
+| 29 | `BatchTooLarge` | A provider batch exceeded `MAX_PROVIDERS_PER_BATCH`. | Split the batch into chunks of at most `MAX_PROVIDERS_PER_BATCH`. |
 | 90 | `UnknownCategory` | The provider category key has not been registered. | Add the category with `add_category`, or use a known key. |
 | 91 | `CategoryDeprecated` | The category has been deprecated and cannot take new providers. | Choose an active category. |
 | 92 | `CategoryExists` | `add_category` was called with a key that already exists. | Update the existing category instead. |
 | 93 | `InvalidExpiryWarningWindow` | The verification expiry warning window is zero. | Pass a positive window in seconds. |
 | 94 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
+| 95 | `TooManyTags` | A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags. | Pass at most `MAX_TAGS_PER_PROVIDER` tags. |
+| 96 | `InvalidTag` | A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters. | Use short lower-case tags of letters, digits and `-`. |
+| 97 | `DuplicateTag` | Two tags in the same list normalized to the same value. | Remove the repeated tag. |
+| 98 | `TagCapacityReached` | The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`. | Pick a more specific tag; this one is full. |
 
 ## voucher
 
@@ -115,6 +127,19 @@ Source: `VoucherError` in `contracts/voucher/src/types.rs`.
 | 54 | `InvalidExpiryWarningInterval` | An expiry warning interval was zero. | Pass positive intervals in seconds, or an empty list to disable warnings. |
 | 55 | `InvalidEscrowCapWarnBps` | `set_escrow_cap_warn_bps` was given a value above 10_000 (100%). | Pass 0 to 10_000 basis points. |
 | 56 | `TransfersDisabled` | Beneficiary transfers are disabled by the admin. | Ask the admin to call `set_transfer_enabled`. |
+| 57 | `Reentrant` | A shared helper refused a re-entrant call (sci-common's guard). | Do not call back into the voucher contract from a token or hook. |
+| 58 | `NoPendingConfig` | `apply_config` ran with no configuration change proposed. | Call `propose_config` first. |
+| 59 | `ConfigChangeNotReady` | A proposed configuration change has not reached its effective time. | Wait until the change's effective time, then apply it. |
+| 60 | `BatchTooLarge` | `settle_batch` was given more vouchers than `MAX_SETTLE_BATCH`. | Split the batch into chunks of at most `MAX_SETTLE_BATCH`. |
+| 61 | `MemoNotAllowed` | The memo can only be set or cleared while the voucher is still `Funded`: once the clinic has claimed it, the terms are fixed. | Set the memo before the clinic claims the voucher. |
+| 62 | `AddressSanctioned` | The address is blocked by the optional sanctioned-address hook. | Do not transact with this address. |
+| 63 | `InvalidClaimGracePeriod` | The configured claim grace period is outside the allowed bounds. | Pass a period between `MIN_CLAIM_GRACE_SECS` and `MAX_CLAIM_GRACE_SECS`. |
+| 64 | `InvalidRecurringVoucher` | The recurring template or its remaining instalments are invalid. | Check the template's amount, interval and instalment count. |
+| 65 | `RecurringVoucherCancelled` | The recurring template is cancelled or no longer has instalments. | Create a new recurring template. |
+| 66 | `EmptyBatch` | `resolve_stale_disputes` was called with an empty list of ids. | Pass at least one id. |
+| 67 | `SettlementDelayActive` | `settle` was called during the admin-configured hold period after the dispute window closed, while the admin still has time to review. | Wait for the hold period to end, then settle. |
+| 68 | `ServiceAtCapacity` | The clinic already has as many active vouchers for this service as the per-service capacity it declared in the registry. | Wait for an active voucher to settle, or ask the clinic to raise its capacity. |
+| 69 | `InvalidRating` | A provider rating given to `attest_with_rating` is outside 1..=5. | Pass a score from 1 to 5. |
 
 ## receipt
 
@@ -134,6 +159,10 @@ Source: `ReceiptError` in `contracts/receipt/src/lib.rs`.
 | 10 | `AmountSplitMismatch` | `fee + net` did not equal `amount`. | The receipt would misstate what the clinic received; mint again with the split the settlement paid. |
 | 11 | `BatchTooLarge` | A `bump` batch exceeded `MAX_RECEIPTS_PER_BUMP`. | Split the voucher ids into smaller batches. |
 | 12 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the same contract from a token or contract hook. |
+| 13 | `EmptyBatch` | `issue_receipts_batch` was called with an empty item list. | Pass at least one item. |
+| 14 | `AlreadyCorrected` | This receipt has already been superseded by a correction; it cannot be corrected a second time. Correct the receipt that superseded it. | Correct the receipt that superseded this one. |
+| 15 | `InvalidCorrection` | A correction must name a different voucher id than the receipt it corrects; re-using the original id would overwrite the audit trail. | Use a new voucher id for the correction. |
+| 16 | `ProofNotFound` | The receipt exists but was minted before hash-chain proofs, so it has no proof and none is fabricated for it. | Verify the receipt by its record alone; it predates proofs. |
 
 ## faucet (testnet only)
 
@@ -191,3 +220,12 @@ Source: `SponsorError` in `contracts/sponsor/src/types.rs`.
 | 32 | `InvalidSchedule` | The commitment schedule starts in the past, ends before it starts, or spans outside the allowed limits. | Provide a future start, a later end, and a span within the allowed limits. |
 | 33 | `CommitmentNotActive` | The commitment is cancelled or finished, so it cannot be used. | Use an active commitment. |
 | 34 | `TooManyCommitments` | The sponsor has as many commitments as one account may hold. | Wait for a commitment to finish or be cancelled before adding another. |
+| 35 | `Reentrant` | A state-mutating entry point was re-entered before the outer call finished. | Do not call back into the sponsor contract from a token or hook. |
+| 36 | `CampaignNotActive` | The match falls outside the campaign's `starts_at`/`ends_at` window. | Match only between the campaign's `starts_at` and `ends_at`. |
+| 37 | `MatchExceedsShareCap` | The match would exceed `max_match_share_bps` of the matched voucher's own amount. | Match a smaller amount. |
+| 38 | `NoWithdrawRequest` | `withdraw` was called during a notice period with no live request, or `cancel_withdraw_request` with nothing to cancel. | Call `request_withdraw` first and wait out the notice. |
+| 39 | `WithdrawAmountMismatch` | The amount withdrawn does not match the amount requested. | Withdraw exactly the requested amount. |
+| 40 | `WithdrawNoticeNotElapsed` | The withdrawal's notice period has not elapsed yet. | Wait until the notice period has passed. |
+| 41 | `NoExpiryConfigured` | `reclaim_budget` was called on a campaign with no `ends_at`. | Set an `ends_at` on the campaign, or withdraw instead. |
+| 42 | `CampaignNotExpired` | `reclaim_budget` was called before the campaign's `ends_at`. | Wait until after `ends_at`. |
+| 43 | `CountryCapExceeded` | The sponsor has exceeded the per-country cap set in rules. | Fund vouchers in another country, or raise the cap. |

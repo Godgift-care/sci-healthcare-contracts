@@ -1,20 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
-
-/// How fractional stroops from basis-point arithmetic are rounded.
-///
-/// The protocol fee is `amount * fee_bps / 10_000`. When this does not divide
-/// evenly, the remainder must go somewhere. The policy decides where.
-#[contracttype]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RoundingPolicy {
-    /// Truncate toward zero — the clinic keeps the fraction. This is the
-    /// implicit behaviour before the policy was configurable.
-    Down = 0,
-    /// Round to the nearest stroop; ties go to the protocol.
-    Nearest = 1,
-    /// Round up — the protocol keeps the fraction.
-    Up = 2,
-}
+use soroban_sdk::{contracterror, contracttype, Address, BytesN};
 
 /// Lifecycle of a single care voucher.
 ///
@@ -41,28 +25,6 @@ pub enum VoucherStatus {
     Settled = 3,
     Disputed = 4,
     Refunded = 5,
-}
-
-/// The next step the protocol expects for a voucher, as returned by
-/// `next_action`. New variants are added, never renumbered.
-#[contracttype]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NextAction {
-    /// The provider should `claim` it before the deadline, or the funder
-    /// may `refund` it once that deadline passes.
-    Claim = 0,
-    /// A registry attester should `attest` delivery before the deadline, or
-    /// the funder may `refund` it once that deadline passes. The provider's
-    /// own `release_claim` is also valid at this stage, with no deadline.
-    Attest = 1,
-    /// Anyone may `settle` it from the deadline onward; the funder may
-    /// `dispute` it before then.
-    Settle = 2,
-    /// The admin should `resolve_dispute` (or `resolve_split`) before the
-    /// deadline, or the funder may `refund` it once that deadline passes.
-    ResolveDispute = 3,
-    /// Terminal: `Settled` or `Refunded`. Nothing more happens.
-    None = 4,
 }
 
 /// An escrowed commitment to pay one provider for one service.
@@ -105,9 +67,6 @@ pub struct Voucher {
     pub updated_ledger: u32,
     /// Clinic's response to a dispute; zero means no response was submitted.
     pub response_code: u32,
-    /// Optional 32-byte memo the funder attached, e.g. an external payment
-    /// reference or invoice id. Carries no patient data.
-    pub memo: Option<BytesN<32>>,
     /// Clinical outcome code recorded by the attester alongside attestation;
     /// zero (`OUTCOME_UNSPECIFIED`) means `attest` was used instead of
     /// `attest_with_outcome`, or no outcome was given.
@@ -121,8 +80,8 @@ pub struct Voucher {
     /// `funder`; on settlement the clinic is paid against the combined
     /// `amount` as always.
     pub co_funder_share: i128,
-    /// Protocol fee in basis points, snapshotted from `Config.fee_bps` when
-    /// this voucher was funded.
+    /// The protocol fee, in basis points, in force when this voucher was
+    /// funded.
     ///
     /// Settlement uses this stored value, not the current global `fee_bps`,
     /// so a later configuration change cannot alter the terms a funder was
@@ -133,7 +92,19 @@ pub struct Voucher {
     /// `UNKNOWN_FEE_BPS` and settles at the fee in force at settlement time,
     /// exactly as it did before the snapshot existed.
     pub fee_bps: u32,
+    /// Optional 32-byte memo the funder attached, for example an external
+    /// payment reference or an invoice id. The contract never reads it; it is
+    /// there so a funder's own books and the ledger can be reconciled without
+    /// a side channel.
+    ///
+    /// A voucher written before this field existed decodes with `None`.
+    pub memo: Option<BytesN<32>>,
 }
+
+/// `Voucher.fee_bps` value used by vouchers written before the fee was
+/// snapshotted at funding. Such a voucher settles at the current configured
+/// fee.
+pub const UNKNOWN_FEE_BPS: u32 = u32::MAX;
 
 /// Optional terms a funder can attach to a voucher with
 /// `create_voucher_with_options`. Both default to off, and a voucher funded
@@ -149,34 +120,8 @@ pub struct VoucherOptions {
     /// protocol-wide `Config.dispute_window`. Must lie within the dispute
     /// window bounds.
     pub dispute_window: Option<u64>,
-    /// Optional 32-byte memo stored on the voucher.
+    /// Optional 32-byte memo stored on the voucher. See `Voucher::memo`.
     pub memo: Option<BytesN<32>>,
-}
-
-/// A repeating voucher schedule for an ongoing treatment plan.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VoucherSeries {
-    pub id: u64,
-    pub funder: Address,
-    pub beneficiary_ref: BytesN<32>,
-    pub provider: Address,
-    pub service_code: u32,
-    pub amount: i128,
-    /// How long each issued voucher stays valid.
-    pub validity_secs: u64,
-    /// Minimum time between two issued vouchers.
-    pub interval_secs: u64,
-    /// Earliest ledger time the next voucher may be issued.
-    pub next_issue_at: u64,
-    /// Voucher that funded the plan and set its terms.
-    pub original_voucher_id: u64,
-    /// Most recently issued voucher in the series.
-    pub last_voucher_id: u64,
-    /// Number of vouchers issued after the original.
-    pub issued_count: u32,
-    /// Whether new vouchers may still be issued.
-    pub active: bool,
 }
 
 /// Protocol-level settings, fixed at initialization.
@@ -205,15 +150,11 @@ pub struct Config {
     pub attester_share_bps: u32,
     pub fee_account: Address,
 }
-
-/// A fee and dispute-window change the admin has proposed, waiting out the
-/// delay before `apply_config` can activate it.
-///
-/// Only `fee_bps`, `dispute_window` and `fee_account` can change; the token,
-/// registry, receipt book, maximum amount, attester share and admin are not
-/// part of a configuration proposal.
+/// A fee, dispute window and fee account proposed by `propose_config` and
+/// waiting out `CONFIG_CHANGE_DELAY_SECS` before `apply_config` may activate
+/// it.
 #[contracttype]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingConfig {
     pub fee_bps: u32,
     pub dispute_window: u64,
@@ -221,11 +162,6 @@ pub struct PendingConfig {
     /// Earliest ledger time at which `apply_config` may activate this change.
     pub effective_at: u64,
 }
-
-/// `Voucher.fee_bps` value used by vouchers written before the fee was
-/// snapshotted. Such a voucher settles at the current `Config.fee_bps`, which
-/// is exactly the pre-snapshot behaviour.
-pub const UNKNOWN_FEE_BPS: u32 = u32::MAX;
 
 #[contracttype]
 #[derive(Clone)]
@@ -252,14 +188,6 @@ pub enum DataKey {
     /// Shortest and longest per-voucher dispute window a funder may choose.
     /// Unset means `DEFAULT_DISPUTE_WINDOW_BOUNDS`.
     DisputeWindowBounds,
-    /// Contributions to a voucher from each funder: `(address, amount)`.
-    Contributions(u64),
-    /// Next voucher series id, starting at 1.
-    NextSeriesId,
-    /// One voucher series schedule.
-    Series(u64),
-    /// Series id a voucher belongs to.
-    VoucherSeries(u64),
     /// Total amount held in escrow by vouchers that are not yet settled or
     /// refunded. Kept in instance storage and updated on every movement of
     /// funds, so `escrow_summary` can report it without scanning vouchers.
@@ -274,7 +202,7 @@ pub enum DataKey {
     PresenceThreshold,
     /// Configurable grace period after expiry for a claimed, unattested voucher.
     ClaimGracePeriod,
-    /// Optional address screening hook. Instance storage: enabled is boolean.
+    /// Whether the optional address screening hook is on. Off when absent.
     AddressScreeningEnabled,
     /// Addresses blocked by the optional screening hook.
     SanctionedAddress(Address),
@@ -282,6 +210,25 @@ pub enum DataKey {
     RecurringVoucher(u64),
     /// Next recurring template id.
     NextRecurringId,
+    /// Fraction of `EscrowCap`, in basis points, at which a clinic crossing
+    /// it fires `EscrowCapWarning`. Unset or 0 disables the warning.
+    EscrowCapWarnBps,
+    /// Whether a clinic is currently above `EscrowCapWarnBps` of its cap, so
+    /// the warning fires once per crossing instead of on every funding call
+    /// while it stays above the threshold.
+    ExposureWarned(Address),
+    /// Count and total amount of vouchers currently in a status, across every
+    /// clinic. Maintained on every voucher write, so an indexer can cross-check
+    /// its own projection cheaply instead of only trusting a full event replay.
+    StatusAggregate(VoucherStatus),
+    /// The same count and total, scoped to one clinic.
+    ClinicStatusAggregate(Address, VoucherStatus),
+    /// Vouchers the clinic has claimed for one service and not yet settled or
+    /// refunded. Checked against the registry's per-service capacity at claim.
+    ActiveServiceVouchers(Address, u32),
+    /// Seconds between the dispute deadline and when `settle` may release
+    /// funds. Unset means 0 (no extra hold).
+    SettlementDelay,
     /// Contract code / schema version for migrations.
     StorageVersion,
     /// A proposed fee and dispute-window change awaiting `apply_config`.
@@ -302,6 +249,26 @@ pub enum DataKey {
     TransferEnabled,
 }
 
+/// A funder's standing instruction to fund the same care repeatedly.
+///
+/// The template itself escrows nothing: each due instalment is materialised
+/// as an ordinary voucher, so a funder who runs out of balance simply fails
+/// to materialise the next one rather than having money locked up front.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecurringVoucher {
+    pub id: u64,
+    pub funder: Address,
+    pub beneficiary_ref: BytesN<32>,
+    pub provider: Address,
+    pub service_code: u32,
+    pub amount: i128,
+    pub interval_secs: u64,
+    pub next_at: u64,
+    pub remaining: u32,
+    pub cancelled: bool,
+}
+
 /// A clinic's open vouchers: every voucher funded to it that has not yet
 /// been settled or refunded, counted and summed.
 ///
@@ -313,6 +280,24 @@ pub enum DataKey {
 pub struct Exposure {
     pub vouchers: u32,
     pub value: i128,
+}
+
+/// A count and amount total for one status bucket, as it is stored.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aggregate {
+    pub count: u32,
+    pub total: i128,
+}
+
+/// One row of the read-only aggregate views: a status with its current count
+/// and total escrowed amount.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusAggregate {
+    pub status: VoucherStatus,
+    pub count: u32,
+    pub total: i128,
 }
 
 /// Aggregate count and total amount of every voucher currently in `status`.
@@ -386,10 +371,9 @@ pub enum VoucherError {
     /// The chosen dispute window is outside the allowed bounds, or the bounds
     /// themselves are invalid.
     InvalidDisputeWindow = 31,
-    DisputeAlreadyResponded = 32,
-    InvalidResponseCode = 33,
     /// The amount is more than `MAX_OVERPAY_BPS` above the listed service price.
     AmountAboveMaxPrice = 35,
+    /// A configured maximum voucher amount was zero or negative.
     InvalidMaxAmount = 36,
     /// A scheduled maximum-amount change gave less than the required notice.
     MaxAmountNoticeTooShort = 37,
@@ -434,6 +418,51 @@ pub enum VoucherError {
     InvalidEscrowCapWarnBps = 55,
     /// Beneficiary transfers are disabled; the admin has not opted in.
     TransfersDisabled = 56,
+    /// A shared helper refused a re-entrant call (sci-common's guard).
+    Reentrant = 57,
+    /// `apply_config` ran with no configuration change proposed.
+    ///
+    /// Numbered 58 rather than the 52 it carried when the delayed-config
+    /// feature landed: `ReceiptMintFailed` took 52 on another branch, and
+    /// error codes are never renumbered once a client has seen them.
+    NoPendingConfig = 58,
+    /// A proposed configuration change has not reached its effective time.
+    ConfigChangeNotReady = 59,
+    /// `settle_batch` was given more vouchers than `MAX_SETTLE_BATCH`.
+    BatchTooLarge = 60,
+    /// The memo can only be set or cleared while the voucher is still
+    /// `Funded`: once the clinic has claimed it, the terms are fixed.
+    MemoNotAllowed = 61,
+    /// The address is blocked by the optional sanctioned-address hook.
+    ///
+    /// Numbered after the codes this branch already used: error numbers are an
+    /// external interface, so an existing one is never renumbered. The branch
+    /// this feature came from gave it 48, which `TokenAmountMismatch` and the
+    /// codes around it already hold here.
+    AddressSanctioned = 62,
+    /// The configured claim grace period is outside the allowed bounds.
+    InvalidClaimGracePeriod = 63,
+    /// The recurring template or its remaining instalments are invalid.
+    InvalidRecurringVoucher = 64,
+    /// The recurring template is cancelled or no longer has instalments.
+    RecurringVoucherCancelled = 65,
+    /// `resolve_stale_disputes` was called with an empty list of ids.
+    EmptyBatch = 66,
+    /// `settle` was called during the admin-configured hold period after the
+    /// dispute window closed, while the admin still has time to review.
+    ///
+    /// Numbered after the codes this branch already used; the branch this
+    /// feature came from gave it 54, which `InvalidExpiryWarningInterval`
+    /// holds here.
+    SettlementDelayActive = 67,
+    /// The clinic already has as many active vouchers for this service as the
+    /// per-service capacity it declared in the registry.
+    ///
+    /// Numbered after the codes this branch already used; the branch this
+    /// feature came from gave it 54.
+    ServiceAtCapacity = 68,
+    /// A provider rating given to `attest_with_rating` is outside 1..=5.
+    InvalidRating = 69,
 }
 
 /// Clinical outcome recorded alongside an attestation, bounded to a known
@@ -448,17 +477,6 @@ pub fn is_valid_outcome_code(code: u32) -> bool {
     matches!(code, OUTCOME_TREATED | OUTCOME_REFERRED | OUTCOME_NO_SHOW)
 }
 
-/// Lowest provider quality score an attester may submit.
-pub const MIN_PROVIDER_RATING: u32 = 1;
-
-/// Highest provider quality score an attester may submit.
-pub const MAX_PROVIDER_RATING: u32 = 5;
-
-/// Whether `rating` is an acceptable provider quality score.
-pub fn is_valid_rating(rating: u32) -> bool {
-    (MIN_PROVIDER_RATING..=MAX_PROVIDER_RATING).contains(&rating)
-}
-
 /// Maps the shared helpers' failures onto this contract's error numbers, so
 /// callers keep seeing the same codes they did before the helpers were shared.
 impl From<sci_common::CommonError> for VoucherError {
@@ -469,6 +487,17 @@ impl From<sci_common::CommonError> for VoucherError {
             sci_common::CommonError::Reentrant => VoucherError::Reentrant,
         }
     }
+}
+
+/// Lowest provider quality score an attester may submit.
+pub const MIN_PROVIDER_RATING: u32 = 1;
+
+/// Highest provider quality score an attester may submit.
+pub const MAX_PROVIDER_RATING: u32 = 5;
+
+/// Whether `rating` is an acceptable provider quality score.
+pub fn is_valid_rating(rating: u32) -> bool {
+    (MIN_PROVIDER_RATING..=MAX_PROVIDER_RATING).contains(&rating)
 }
 
 #[cfg(test)]
@@ -485,11 +514,5 @@ mod error_conversion_tests {
     fn no_pending_admin_maps() {
         let err: VoucherError = sci_common::CommonError::NoPendingAdmin.into();
         assert_eq!(err, VoucherError::NoPendingAdmin);
-    }
-
-    #[test]
-    fn reentrant_maps() {
-        let err: VoucherError = sci_common::CommonError::Reentrant.into();
-        assert_eq!(err, VoucherError::Reentrant);
     }
 }

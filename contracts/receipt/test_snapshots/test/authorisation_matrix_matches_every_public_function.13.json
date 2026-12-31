@@ -39,7 +39,8 @@
                 },
                 {
                   "i128": "30000000"
-                }
+                },
+                "void"
               ]
             }
           },
@@ -213,7 +214,14 @@
                   },
                   {
                     "u64": "0"
-                  }
+                  },
+                  {
+                    "u64": "0"
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
                 ]
               }
             }
@@ -284,6 +292,30 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ChainHead"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "bytes": "a95b2f38c167591abe4857520dae7932d30dd4060a62eebcf0f34530f890179f"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ChainLength"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u64": "1"
                       }
                     },
                     {

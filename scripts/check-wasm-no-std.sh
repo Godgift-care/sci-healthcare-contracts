@@ -3,9 +3,10 @@ set -euo pipefail
 
 for manifest in contracts/*/Cargo.toml; do
   crate_dir="${manifest%/Cargo.toml}"
-  if rg -q '^(#!\[no_std\]|#!\[cfg_attr\(.*no_std)' "$crate_dir/src"; then
-    :
-  elif [ -f "$crate_dir/src/lib.rs" ] && grep -q '#!\\[no_std\\]' "$crate_dir/src/lib.rs"; then
+  # grep, not rg: the CI runners do not ship ripgrep, and a missing tool
+  # must not read as a missing attribute.
+  if [ -f "$crate_dir/src/lib.rs" ] &&
+    grep -Eq '^(#!\[no_std\]|#!\[cfg_attr\(.*no_std)' "$crate_dir/src/lib.rs"; then
     :
   else
     echo "::error::${crate_dir} is missing #![no_std]"

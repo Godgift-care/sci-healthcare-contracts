@@ -52,24 +52,31 @@ use soroban_sdk::{
 };
 
 pub use events::{
-    AdminChanged, AdminProposed, BudgetDeposited, BudgetWithdrawn, CategoriesSet, Initialized,
-    MatchCreated, MatchRefunded, MatchSettled, RulesSet,
+    AdminChanged, AdminProposed, BudgetDeposited, BudgetReclaimed, BudgetWithdrawn, CategoriesSet,
+    CommitmentCancelled, CommitmentCompleted, CommitmentCreated, CommitmentEpochReleased,
+    EpochConfigSet, GeoRulesSet, Initialized, MatchCreated, MatchRefunded, MatchSettled, RulesSet,
+    WithdrawNoticeChanged, WithdrawRequestCancelled, WithdrawRequested,
 };
 pub use types::{
-    Config, DataKey, MatchRecord, OpenMatch, Rules, SponsorAccount, SponsorDashboard, SponsorError,
-    Totals,
+    Commitment, CommitmentEntry, Config, DataKey, EpochConfig, EpochStats, GeoRules, MatchRecord,
+    OpenMatch, RegionTarget, Rules, SponsorAccount, SponsorDashboard, SponsorError, SponsorRank,
+    Totals, WithdrawRequest, COMMITMENT_ENTRY_CANCELLED, COMMITMENT_ENTRY_COMPLETED,
+    COMMITMENT_ENTRY_CREATED, COMMITMENT_ENTRY_EPOCH,
 };
 
 use interfaces::{RegistryClient, VoucherClient, VoucherError};
 use storage::{
-    append_ledger, available_of, extend_instance, has_config, read_account, read_commitment,
-    read_commitment_count, read_config, read_epoch_beneficiary, read_epoch_config,
-    read_epoch_ranking, read_epoch_stats, read_geo_rules, read_ledger_count, read_ledger_entry,
-    read_match, read_original_of, read_reserved, read_reserved_total, read_sponsor_commitments,
-    read_totals, record_movement, reduce_committed_for_provider, write_account, write_commitment,
-    write_commitment_count, write_config, write_epoch_beneficiary, write_epoch_config,
-    write_epoch_ranking, write_epoch_stats, write_geo_rules, write_match, write_original_of,
-    write_reserved, write_reserved_total, write_sponsor_commitments, write_totals,
+    append_ledger, available_of, committed_for_country, committed_for_provider, extend_instance,
+    has_config, read_account, read_commitment, read_commitment_count, read_config,
+    read_epoch_beneficiary, read_epoch_config, read_epoch_ranking, read_epoch_stats,
+    read_geo_rules, read_ledger_count, read_ledger_entry, read_match, read_original_of,
+    read_reserved, read_reserved_total, read_sponsor_commitments, read_totals,
+    read_withdraw_notice, read_withdraw_request, record_movement, reduce_committed_for_country,
+    reduce_committed_for_provider, write_account, write_commitment, write_commitment_count,
+    write_config, write_epoch_beneficiary, write_epoch_config, write_epoch_ranking,
+    write_epoch_stats, write_geo_rules, write_match, write_original_of, write_reserved,
+    write_reserved_total, write_sponsor_commitments, write_totals, write_withdraw_notice,
+    write_withdraw_request,
 };
 
 /// Basis points in one hundred per cent.
@@ -229,6 +236,7 @@ impl SponsorDesk {
             ends_at: rules.ends_at,
             cap_per_provider: rules.cap_per_provider,
             cap_per_country: rules.cap_per_country,
+            max_match_share_bps: rules.max_match_share_bps,
         }
         .publish(&env);
         Ok(())
@@ -456,9 +464,27 @@ impl SponsorDesk {
                 return Err(SponsorError::CapExceeded);
             }
         }
-        // Track the committed value per provider.
+        if rules.cap_per_country > 0 {
+            let mut committed = storage::committed_for_country(&account, &country);
+            let over_cap = match committed.checked_add(match_amount) {
+                Some(total) => total > rules.cap_per_country,
+                None => true,
+            };
+            if over_cap {
+                Self::reconcile(&env, &config, &mut account, &mut totals)?;
+                committed = storage::committed_for_country(&account, &country);
+            }
+            let next = committed
+                .checked_add(match_amount)
+                .ok_or(SponsorError::MathOverflow)?;
+            if next > rules.cap_per_country {
+                return Err(SponsorError::CountryCapExceeded);
+            }
+        }
+        // Track the committed value per provider and per country.
         // The total `account.committed` is increased by `record_movement` below.
         storage::add_committed_for_provider(&mut account, &env, provider.clone(), match_amount)?;
+        storage::add_committed_for_country(&mut account, &env, country.clone(), match_amount)?;
 
         // The matching voucher, funded by this contract and escrowed by the
         // voucher contract.
@@ -504,6 +530,10 @@ impl SponsorDesk {
             storage::write_beneficiaries(&env, &sponsor, &beneficiaries);
         }
 
+        // Epoch stats and leaderboard: counted once the books are written, so
+        // a match that failed above is never ranked.
+        Self::record_epoch_match(&env, &sponsor, &beneficiary_ref, match_amount, now)?;
+
         MatchCreated {
             sponsor,
             original_voucher_id: voucher_id,
@@ -542,12 +572,12 @@ impl SponsorDesk {
         }
         let mut account = read_account(&env, &sponsor);
         let mut totals = read_totals(&env);
-        let mut available = available_of(&account)?;
+        let mut available = available_of(&env, &account)?;
         if amount > available {
             Self::reconcile(&env, &config, &mut account, &mut totals)?;
             write_account(&env, &account);
             write_totals(&env, &totals);
-            available = available_of(&account)?;
+            available = available_of(&env, &account)?;
         }
         if amount > available {
             return Err(SponsorError::WithdrawExceedsBudget);
@@ -672,7 +702,7 @@ impl SponsorDesk {
         }
 
         Self::reconcile(&env, &config, &mut account, &mut totals)?;
-        let available = available_of(&account)?;
+        let available = available_of(&env, &account)?;
         if available <= 0 {
             return Ok(0);
         }
@@ -1084,7 +1114,7 @@ impl SponsorDesk {
     ) -> Result<SponsorDashboard, SponsorError> {
         Self::read_config(&env)?;
         let account = read_account(&env, &sponsor);
-        let remaining_budget = available_of(&account)?;
+        let remaining_budget = available_of(&env, &account)?;
         let beneficiaries = storage::read_beneficiaries(&env, &sponsor);
         Ok(SponsorDashboard {
             total_matched: storage::read_total_matched(&env, &sponsor),
@@ -1191,6 +1221,116 @@ impl SponsorDesk {
         read_withdraw_request(&env, &sponsor)
     }
 
+    /// One sponsor's matched total and unique beneficiary count for an epoch.
+    ///
+    /// A sponsor that matched nothing in the epoch reads zero for both, so a
+    /// caller never has to tell "no stats" from "no matches".
+    pub fn epoch_stats(env: Env, epoch: u32, sponsor: Address) -> Result<EpochStats, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_epoch_stats(&env, epoch, &sponsor))
+    }
+
+    /// The epoch the current ledger time falls in.
+    pub fn current_epoch(env: Env) -> u32 {
+        let now = env.ledger().timestamp();
+        read_epoch_config(&env).epoch_of(now)
+    }
+
+    /// The configured epoch length and the time epoch 0 began.
+    pub fn get_epoch_config(env: Env) -> EpochConfig {
+        read_epoch_config(&env)
+    }
+
+    /// A sponsor's geographic targets, if it set any.
+    pub fn get_geo_rules(env: Env, sponsor: Address) -> Option<GeoRules> {
+        read_geo_rules(&env, &sponsor)
+    }
+
+    /// One commitment, by id.
+    pub fn get_commitment(env: Env, id: u64) -> Option<Commitment> {
+        read_commitment(&env, id)
+    }
+
+    /// The commitment ids a sponsor holds, oldest first.
+    pub fn commitments_of(env: Env, sponsor: Address) -> Vec<u64> {
+        read_sponsor_commitments(&env, &sponsor)
+    }
+
+    /// Budget a sponsor has reserved for its commitments and not yet
+    /// released. It can be neither withdrawn nor matched away.
+    pub fn reserved_budget(env: Env, sponsor: Address) -> i128 {
+        read_reserved(&env, &sponsor)
+    }
+
+    /// The ranked sponsors for one epoch, best first, paged by `start` and
+    /// `limit`.
+    ///
+    /// `limit` is capped at `MAX_LEADERBOARD_PAGE` so one read cannot exceed
+    /// host limits. Only the first `MAX_LEADERBOARD_ENTRIES` sponsors of an
+    /// epoch are ranked; one that joined after that still reads its own
+    /// numbers from `epoch_stats`.
+    pub fn leaderboard(
+        env: Env,
+        epoch: u32,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<SponsorRank>, SponsorError> {
+        Self::read_config(&env)?;
+        let ranking = read_epoch_ranking(&env, epoch);
+        let total = ranking.len();
+        let mut rows = Vec::new(&env);
+        if start >= total {
+            return Ok(rows);
+        }
+        let capped = limit.min(MAX_LEADERBOARD_PAGE);
+        let end = start.saturating_add(capped).min(total);
+        for index in start..end {
+            let sponsor = ranking.get_unchecked(index);
+            let stats = read_epoch_stats(&env, epoch, &sponsor);
+            rows.push_back(SponsorRank {
+                rank: index.saturating_add(1),
+                sponsor,
+                matched: stats.matched,
+                beneficiaries: stats.beneficiaries,
+            });
+        }
+        Ok(rows)
+    }
+
+    /// One sponsor's commitment ledger, oldest first, paged by `start` and
+    /// `limit`.
+    ///
+    /// Every reservation, epoch release, cancellation and completion is
+    /// recorded, so a sponsor can account for its committed budget without
+    /// trusting an indexer. `limit` is capped at `MAX_LEDGER_PAGE`.
+    pub fn commitment_ledger(
+        env: Env,
+        sponsor: Address,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<CommitmentEntry>, SponsorError> {
+        Self::read_config(&env)?;
+        let total = read_ledger_count(&env, &sponsor);
+        let mut entries = Vec::new(&env);
+        if start >= total {
+            return Ok(entries);
+        }
+        let capped = limit.min(MAX_LEDGER_PAGE);
+        let end = start.saturating_add(capped).min(total);
+        for index in start..end {
+            if let Some(entry) = read_ledger_entry(&env, &sponsor, index) {
+                entries.push_back(entry);
+            }
+        }
+        Ok(entries)
+    }
+
+    /// How many entries one sponsor's commitment ledger holds.
+    pub fn commitment_ledger_count(env: Env, sponsor: Address) -> Result<u32, SponsorError> {
+        Self::read_config(&env)?;
+        Ok(read_ledger_count(&env, &sponsor))
+    }
+
     /// Crate version this contract was built from, e.g. `"0.2.0"`.
     ///
     /// Lets integrators and the indexer tell deployments apart without
@@ -1229,6 +1369,11 @@ impl SponsorDesk {
             return Err(SponsorError::InvalidRules);
         }
         if rules.cap_per_voucher <= 0 {
+            return Err(SponsorError::InvalidRules);
+        }
+        // A share cap above `MAX_MATCH_BPS` could never bind, so it is a
+        // mistake rather than a permissive setting.
+        if rules.max_match_share_bps > MAX_MATCH_BPS {
             return Err(SponsorError::InvalidRules);
         }
         if rules.cap_per_provider < 0 {
@@ -1570,7 +1715,11 @@ impl SponsorDesk {
         let mut refunded = 0i128;
 
         for open in account.open_matches.iter() {
+            // A voucher the voucher contract cannot answer for is kept open.
+            // Dropping it here would lose the match -- and the escrowed money
+            // with it -- on nothing more than an unavailable read.
             let Some(summary) = vouchers.voucher_summary(&open.matched_voucher_id) else {
+                still_open.push_back(open.clone());
                 continue;
             };
             let provider = summary.2;

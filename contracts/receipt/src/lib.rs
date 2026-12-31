@@ -68,6 +68,19 @@ pub struct ReceiptMinted {
     pub settled_at: u64,
 }
 
+/// Summary event emitted once when `issue_receipts_batch` mints receipts for
+/// a group treatment session. Each minted receipt still emits `ReceiptMinted`
+/// so existing indexers continue working without changes.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchReceiptsIssued {
+    #[topic]
+    pub provider: Address,
+    pub service_code: u32,
+    pub count: u32,
+    pub total_amount: i128,
+}
+
 /// A receipt issued in error was superseded by a correction. `voucher_id` is
 /// the original, now flagged `superseded_by`; `new_voucher_id` is the
 /// correction, which carries the right amounts and a `reason`.
@@ -173,6 +186,16 @@ pub struct Receipt {
     /// contract that predates `mint_with_created_at`. Such a receipt is left
     /// out of the average rather than counted as settling instantly.
     pub created_at: u64,
+    /// Set once this receipt has been corrected: the voucher id of the
+    /// receipt that supersedes it. `None` on every receipt not corrected.
+    /// A superseded receipt is kept, never deleted, so the audit trail is
+    /// complete; callers that want the current figures follow this link.
+    pub superseded_by: Option<u64>,
+    /// Set only on a correction receipt: the voucher id of the receipt it
+    /// supersedes. `None` on an ordinary receipt.
+    pub corrects: Option<u64>,
+    /// Set only on a correction receipt: why the original was wrong.
+    pub correction_reason: Option<String>,
 }
 
 /// A provider's settlement-duration accumulator.
@@ -276,6 +299,13 @@ pub enum DataKey {
     TotalCount,
     /// Running total of the amounts of all receipts minted.
     TotalAmount,
+    /// Hash-chain proof for one receipt, keyed by voucher id.
+    ReceiptProof(u64),
+    /// Hash of the most recently minted receipt proof; absent before the
+    /// first proof, which reads as 32 zero bytes.
+    ChainHead,
+    /// Number of proofs in the hash chain; also the next `chain_index`.
+    ChainLength,
     /// A provider's settlement-duration sum and count, for
     /// `provider_settlement_stats`.
     ProviderDuration(Address),
@@ -309,6 +339,17 @@ pub enum ReceiptError {
     /// A state-mutating entry point was re-entered before the outer call
     /// finished.
     Reentrant = 12,
+    /// `issue_receipts_batch` was called with an empty item list.
+    EmptyBatch = 13,
+    /// This receipt has already been superseded by a correction; it cannot
+    /// be corrected a second time. Correct the receipt that superseded it.
+    AlreadyCorrected = 14,
+    /// A correction must name a different voucher id than the receipt it
+    /// corrects; re-using the original id would overwrite the audit trail.
+    InvalidCorrection = 15,
+    /// The receipt exists but was minted before hash-chain proofs, so it
+    /// has no proof and none is fabricated for it.
+    ProofNotFound = 16,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -428,6 +469,7 @@ impl ReceiptBook {
             amount,
             fee,
             net,
+            external_ref,
             0,
         )
     }
@@ -469,6 +511,7 @@ impl ReceiptBook {
             amount,
             fee,
             net,
+            None,
             created_at,
         )
     }
@@ -484,6 +527,7 @@ impl ReceiptBook {
         amount: i128,
         fee: i128,
         net: i128,
+        external_ref: Option<String>,
         created_at: u64,
     ) -> Result<(), ReceiptError> {
         let stored: Address = env
@@ -496,6 +540,9 @@ impl ReceiptBook {
         }
         minter.require_auth();
 
+        let (mut total_count, mut total_amount, mut provider_count, mut provider_total) =
+            Self::read_counters(&env, &provider);
+        let settled_at = env.ledger().timestamp();
         Self::mint_one_with_counters(
             &env,
             voucher_id,
@@ -507,11 +554,22 @@ impl ReceiptBook {
             net,
             external_ref,
             settled_at,
-            superseded_by: None,
-            corrects: None,
-            correction_reason: None,
-        };
-        storage::write_receipt(&env, &receipt);
+            created_at,
+            &mut total_count,
+            &mut total_amount,
+            &mut provider_count,
+            &mut provider_total,
+        )?;
+        Self::write_counters(
+            &env,
+            &provider,
+            total_count,
+            total_amount,
+            provider_count,
+            provider_total,
+        );
+        Ok(())
+    }
 
     /// Issues multiple receipts in one atomic transaction for a group
     /// treatment session sharing one `provider` and `service_code`.
@@ -558,6 +616,7 @@ impl ReceiptBook {
                 item.net,
                 None,
                 settled_at,
+                0,
                 &mut total_count,
                 &mut total_amount,
                 &mut provider_count,
@@ -643,38 +702,6 @@ impl ReceiptBook {
             return Err(ReceiptError::ReceiptExists);
         }
 
-        let total_count: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TotalCount)
-            .unwrap_or(0);
-        let next_total_count = total_count
-            .checked_add(1)
-            .ok_or(ReceiptError::MathOverflow)?;
-        let total_amount: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TotalAmount)
-            .unwrap_or(0);
-        let next_total_amount = total_amount
-            .checked_add(amount)
-            .ok_or(ReceiptError::MathOverflow)?;
-
-        let count_key = DataKey::Count(beneficiary_ref.clone());
-        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
-        let next_count = count.checked_add(1).ok_or(ReceiptError::MathOverflow)?;
-
-        let provider_total_key = DataKey::ProviderTotal(provider);
-        let provider_total: i128 = env
-            .storage()
-            .persistent()
-            .get(&provider_total_key)
-            .unwrap_or(0);
-        let adjusted_provider_total = provider_total
-            .checked_sub(original_amount)
-            .and_then(|value| value.checked_add(amount))
-            .ok_or(ReceiptError::MathOverflow)?;
-
         let chain_index: u64 = env
             .storage()
             .instance()
@@ -689,60 +716,52 @@ impl ReceiptBook {
             .get(&DataKey::ChainHead)
             .unwrap_or_else(|| BytesN::from_array(&env, &[0u8; 32]));
 
+        // The correction keeps the original's beneficiary, provider, service
+        // code and timings; only the amounts and the reason are new.
         let settled_at = env.ledger().timestamp();
-        let receipt = Receipt {
-            voucher_id,
-            beneficiary_ref: beneficiary_ref.clone(),
-            provider: provider.clone(),
-            service_code,
+        let correction = Receipt {
+            voucher_id: new_voucher_id,
+            beneficiary_ref: original.beneficiary_ref.clone(),
+            provider: original.provider.clone(),
+            service_code: original.service_code,
             amount,
             fee,
             net,
+            external_ref: original.external_ref.clone(),
             settled_at,
-            // A creation time in the future is not believable, and taking it
-            // would understate the clinic's time to payment. It is recorded as
-            // unknown instead.
-            created_at: if created_at > 0 && created_at <= settled_at {
-                created_at
-            } else {
-                0
-            },
+            created_at: original.created_at,
+            superseded_by: None,
+            corrects: Some(voucher_id),
+            correction_reason: Some(reason.clone()),
         };
-        let receipt_hash = Self::receipt_hash(&env, &receipt, chain_index, &previous_hash);
+        let receipt_hash = Self::receipt_hash(&env, &correction, chain_index, &previous_hash);
+        storage::write_receipt(&env, &correction);
 
-        storage::write_receipt(&env, &receipt);
-        let proof_key = DataKey::ReceiptProof(voucher_id);
+        let proof_key = DataKey::ReceiptProof(new_voucher_id);
         env.storage().persistent().set(
             &proof_key,
             &StoredReceiptProof(chain_index, previous_hash, receipt_hash.clone()),
         );
         common::extend_persistent(&env, &proof_key);
 
-        // The settlement duration, when it is known, is added to the
-        // provider's accumulator before the receipt is announced. Both
-        // counters are checked, so a clinic's history can never wrap.
-        if receipt.created_at > 0 {
-            let elapsed = settled_at
-                .checked_sub(receipt.created_at)
-                .ok_or(ReceiptError::MathOverflow)?;
-            let mut duration = storage::read_settlement_duration(&env, &provider);
-            duration.total_secs = duration
-                .total_secs
-                .checked_add(elapsed as i128)
-                .ok_or(ReceiptError::MathOverflow)?;
-            duration.counted = duration
-                .counted
-                .checked_add(1)
-                .ok_or(ReceiptError::MathOverflow)?;
-            storage::write_settlement_duration(&env, &provider, &duration);
-        }
+        // The original is flagged, never deleted, so the audit trail is whole.
+        let original_amount = original.amount;
+        let provider = original.provider.clone();
+        original.superseded_by = Some(new_voucher_id);
+        storage::write_receipt(&env, &original);
 
-        let count_key = DataKey::Count(beneficiary_ref.clone());
-        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
-        env.storage().persistent().set(&count_key, &(count + 1));
-        common::extend_persistent(&env, &count_key);
-
-        let provider_entry_key = DataKey::ProviderReceipt(provider.clone(), provider_count);
+        // A correction supersedes rather than adds, so the totals replace the
+        // original's amount instead of counting a further receipt.
+        let provider_total_key = DataKey::ProviderTotal(provider);
+        let provider_total: i128 = env
+            .storage()
+            .persistent()
+            .get(&provider_total_key)
+            .unwrap_or(0);
+        let adjusted_provider_total = provider_total
+            .checked_sub(original_amount)
+            .and_then(|value| value.checked_add(amount))
+            .ok_or(ReceiptError::MathOverflow)?;
         env.storage()
             .persistent()
             .set(&provider_total_key, &adjusted_provider_total);
@@ -759,10 +778,7 @@ impl ReceiptBook {
             .ok_or(ReceiptError::MathOverflow)?;
         env.storage()
             .instance()
-            .set(&DataKey::TotalCount, &next_total_count);
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalAmount, &next_total_amount);
+            .set(&DataKey::TotalAmount, &adjusted_total_amount);
         env.storage()
             .instance()
             .set(&DataKey::ChainHead, &receipt_hash);
@@ -1243,6 +1259,40 @@ impl ReceiptBook {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Hashes a receipt into the tamper-evident chain.
+    ///
+    /// The preimage is versioned and length-prefixed where a field is
+    /// variable width, so two different receipts cannot hash alike.
+    fn receipt_hash(
+        env: &Env,
+        receipt: &Receipt,
+        chain_index: u64,
+        previous_hash: &BytesN<32>,
+    ) -> BytesN<32> {
+        let mut preimage = alloc::vec::Vec::new();
+        preimage.extend_from_slice(b"SCI-RECEIPT-PROOF-V1");
+        preimage.extend_from_slice(&chain_index.to_be_bytes());
+        preimage.extend_from_slice(&receipt.voucher_id.to_be_bytes());
+        preimage.extend_from_slice(&receipt.beneficiary_ref.to_array());
+        let provider = receipt.provider.to_string();
+        let provider_bytes = provider.to_bytes();
+        // `Bytes::len` is already `u32`, so the proof preimage is unchanged.
+        let provider_len = provider_bytes.len();
+        preimage.extend_from_slice(&provider_len.to_be_bytes());
+        for byte in provider_bytes.iter() {
+            preimage.push(byte);
+        }
+        preimage.extend_from_slice(&receipt.service_code.to_be_bytes());
+        preimage.extend_from_slice(&receipt.amount.to_be_bytes());
+        preimage.extend_from_slice(&receipt.fee.to_be_bytes());
+        preimage.extend_from_slice(&receipt.net.to_be_bytes());
+        preimage.extend_from_slice(&receipt.settled_at.to_be_bytes());
+        preimage.extend_from_slice(&previous_hash.to_array());
+        env.crypto()
+            .sha256(&Bytes::from_slice(env, &preimage))
+            .into()
+    }
+
     fn mint_one_with_counters(
         env: &Env,
         voucher_id: u64,
@@ -1254,6 +1304,7 @@ impl ReceiptBook {
         net: i128,
         external_ref: Option<String>,
         settled_at: u64,
+        created_at: u64,
         total_count: &mut u32,
         total_amount: &mut i128,
         provider_count: &mut u32,
@@ -1284,6 +1335,20 @@ impl ReceiptBook {
             .checked_add(amount)
             .ok_or(ReceiptError::MathOverflow)?;
 
+        let chain_index: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::ChainLength)
+            .unwrap_or(0);
+        let next_chain_length = chain_index
+            .checked_add(1)
+            .ok_or(ReceiptError::MathOverflow)?;
+        let previous_hash: BytesN<32> = env
+            .storage()
+            .instance()
+            .get(&DataKey::ChainHead)
+            .unwrap_or_else(|| BytesN::from_array(env, &[0u8; 32]));
+
         let receipt = Receipt {
             voucher_id,
             beneficiary_ref: beneficiary_ref.clone(),
@@ -1294,8 +1359,53 @@ impl ReceiptBook {
             net,
             external_ref,
             settled_at,
+            // A creation time in the future is not believable, and taking it
+            // would understate the clinic's time to payment. It is recorded as
+            // unknown instead.
+            created_at: if created_at > 0 && created_at <= settled_at {
+                created_at
+            } else {
+                0
+            },
+            superseded_by: None,
+            corrects: None,
+            correction_reason: None,
         };
+        let receipt_hash = Self::receipt_hash(env, &receipt, chain_index, &previous_hash);
         storage::write_receipt(env, &receipt);
+
+        let proof_key = DataKey::ReceiptProof(voucher_id);
+        env.storage().persistent().set(
+            &proof_key,
+            &StoredReceiptProof(chain_index, previous_hash, receipt_hash.clone()),
+        );
+        common::extend_persistent(env, &proof_key);
+        env.storage()
+            .instance()
+            .set(&DataKey::ChainHead, &receipt_hash);
+        env.storage()
+            .instance()
+            .set(&DataKey::ChainLength, &next_chain_length);
+        common::extend_instance(env);
+
+        // The settlement duration, when it is known, is added to the
+        // provider's accumulator. Both counters are checked, so a clinic's
+        // history can never wrap.
+        if receipt.created_at > 0 {
+            let elapsed = settled_at
+                .checked_sub(receipt.created_at)
+                .ok_or(ReceiptError::MathOverflow)?;
+            let mut duration = storage::read_settlement_duration(env, provider);
+            duration.total_secs = duration
+                .total_secs
+                .checked_add(elapsed as i128)
+                .ok_or(ReceiptError::MathOverflow)?;
+            duration.counted = duration
+                .counted
+                .checked_add(1)
+                .ok_or(ReceiptError::MathOverflow)?;
+            storage::write_settlement_duration(env, provider, &duration);
+        }
 
         let count_key = DataKey::Count(beneficiary_ref.clone());
         let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);

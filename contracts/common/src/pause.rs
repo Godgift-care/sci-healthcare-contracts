@@ -1,5 +1,5 @@
- //!
- //! A shared pausable helper used by registry, voucher, sponsor and faucet.
+//!
+//! A shared pausable helper used by registry, voucher, sponsor and faucet.
 //!
 //! Each contract provides its own `DataKey`, error type and events, but the
 //! storage mechanics and admin checks are consistent.
@@ -17,9 +17,8 @@
 //!
 //! ## Admin check
 //!
-//! `require_pause_admin` checks that the caller is the stored admin address.
-//! Each contract stores its own admin and calls this (or an equivalent check)
-//! before toggling the pause state.
+//! Checking the caller is left to each contract: they store their own admin
+//! and verify it before toggling the pause state.
 //!
 //! ## Usage
 //!
@@ -27,10 +26,9 @@
 //!    and `#[contractevent]`.
 //! 2. Use `write_pause`/`read_pause` to persist/read the boolean.
 //! 3. Call `common::extend_pause_ttl` after each write to extend the TTL.
-//! 4. Use `require_pause_admin` (or a contract‑specific check) before
-//!    writing a new value.
+//! 4. Verify the caller is the contract admin before writing a new value.
 
-use soroban_sdk::{contracterror, contracttype, Address, Env, String as SorobanString};
+use soroban_sdk::{contracttype, Env, String as SorobanString};
 
 /// Wrapper around a boolean stored in persistent storage, indicating whether
 /// the contract is currently paused.
@@ -64,31 +62,51 @@ pub fn read_pause(env: &Env, key: &str) -> Paused {
 /// After calling this, the caller must call `common::extend_pause_ttl` to
 /// prevent the entry from being archived.
 pub fn write_pause(env: &Env, key: &str, paused: bool) {
+    // Stored as the bare bool `read_pause` decodes. Storing the `Paused`
+    // wrapper (a one-field tuple, so a vector on chain) made every read
+    // after a write fail to decode and trap.
     env.storage()
         .persistent()
-        .set(&SorobanString::from_str(env, key), &Paused(paused));
+        .set(&SorobanString::from_str(env, key), &paused);
 }
 
-/// Emits a `PausedChanged` event.
-pub fn emit_paused_changed(env: &Env, paused: bool) {
-    // Event publishing is handled by the contract using this module.
-    // The `PausedChanged` struct is marked with `#[contractevent]` in the
-    // calling contract.
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::{contract, Env};
 
-/// Requires that the caller is the contract admin.
-///
-/// Each contract must provide its own admin-checking logic, but this function
-/// gives a consistent pattern.  The default implementation always fails;
-/// contracts override it or provide their own check.
-#[contracterror]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PauseError {
-    NotAuthorized = 1,
-}
+    #[contract]
+    struct PauseProbe;
 
-/// Default admin check that always fails.  Contracts should override this
-/// with their own admin verification.
-pub fn require_pause_admin(_env: &Env, _admin: &Address) -> Result<(), PauseError> {
-    Err(PauseError::NotAuthorized)
+    #[test]
+    fn unpaused_until_written() {
+        let env = Env::default();
+        let id = env.register(PauseProbe, ());
+        env.as_contract(&id, || {
+            assert_eq!(read_pause(&env, "paused"), Paused(false));
+        });
+    }
+
+    #[test]
+    fn a_written_state_reads_back() {
+        let env = Env::default();
+        let id = env.register(PauseProbe, ());
+        env.as_contract(&id, || {
+            write_pause(&env, "paused", true);
+            assert_eq!(read_pause(&env, "paused"), Paused(true));
+            write_pause(&env, "paused", false);
+            assert_eq!(read_pause(&env, "paused"), Paused(false));
+        });
+    }
+
+    #[test]
+    fn keys_are_independent() {
+        let env = Env::default();
+        let id = env.register(PauseProbe, ());
+        env.as_contract(&id, || {
+            write_pause(&env, "registry_paused", true);
+            assert_eq!(read_pause(&env, "registry_paused"), Paused(true));
+            assert_eq!(read_pause(&env, "voucher_paused"), Paused(false));
+        });
+    }
 }

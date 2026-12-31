@@ -84,13 +84,16 @@
                   {
                     "i128": "30000000"
                   },
-                  "void",
                   {
                     "u64": "1700000000"
                   },
                   {
                     "u64": "0"
-                  }
+                  },
+                  "void",
+                  "void",
+                  "void",
+                  "void"
                 ]
               }
             }
@@ -124,6 +127,35 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ContractInfo"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "features"
+                            },
+                            "val": {
+                              "u64": "63"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "version"
+                            },
+                            "val": {
+                              "u32": 512
+                            }
+                          }
+                        ]
                       }
                     },
                     {

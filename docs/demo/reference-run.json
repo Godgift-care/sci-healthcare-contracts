@@ -1,0 +1,26 @@
+{
+  "network": "testnet",
+  "run": "20261230-213328",
+  "commit": "a90f86ca7d95a0e620e0d102c1a9735292166fb9",
+  "contracts": {"registry": "CADYZPBUTLL3CHMZN2PBXD5L6DAV3GSU6JB7RZNZC4TSMLJWUZYMYRPE", "voucher": "CBDDBO4TZQ4ZY6PYJIF7BZ4HO45IWNJPNFSKYHSTTLJGHALHG72XYFUV", "receipt": "CCEHONV2VS6DNEWI5SH4BSE4QKP3ZE6XLYAM7D4S2WZ7O3LQOUOL4PBG", "sponsor": "CAT2DXRX6W7MQT3DTXEQ6JXJYDQQ7BUIO6KEY254TTSAHF2HPOOYAXIE", "usdc": "CD3NBW4AYBTA3EJXO63EFCKRVU3COILXWC4Q4AXINFXWIH5D5I6RQYFU"},
+  "accounts": {"admin": "GCXU7Y25UB3ULMY6FU6LHIRY72TEDHQDDWYYRT23APBELMZFNRC4BCVB", "clinic": "GDV6W4V27G4OYAX4OFZL4KMMAXGXVSWTVDUPZCX6CNQHEMGWA64WMDKZ", "attester": "GBW73Z56HWUKFFFLOPXUXGBGTQ6BPRAZ2LFPF6A7MGE4CNR4V3UGECKY", "funder": "GBC5X4TQE7O2TDOSKMPXCNXHHWQNIOK6GVN37XUXYJ2BD2UXEX64AQAQ"},
+  "story1": {"voucher": 1, "status": "Settled", "clinic_paid": 29700000, "attester_paid": 150000, "fee": 150000},
+  "story2": {"voucher": 2, "status": "Refunded", "refunded": 10000000},
+  "transactions": [
+    {"step": "issuer mints 10 USDC to the funder", "hash": "164bbeff945c86cc6a69de971cb19cbc06ef3564a14edc9a300fb55a88253f93"},
+    {"step": "clinic registers (pending)", "hash": "3e87f2565cc27c01f9fc1805c8a4d2290f75db47fc497a55d2e048cf26bf62a2"},
+    {"step": "admin verifies the clinic (active)", "hash": "a7d6f6f297b3391a6289ec9fd1bb65e6582d38c021bb1106c7310fad50f6030f"},
+    {"step": "clinic lists service 101 at 3 USDC", "hash": "108fe40557f2ed29c0ec61153b05c66a85c7b567f62ae35ef933bc2a3486744a"},
+    {"step": "clinic lists service 202 at 1 USDC", "hash": "e54ba352d1a633f62e22cf18592e6e81e87afcf31d9e7b2e3fc47d734b7c9345"},
+    {"step": "admin authorises an independent attester", "hash": "7f049b05fa9592d649a41ae3c16c4b128cb0f1b489a426d398278f2fc40d9827"},
+    {"step": "funder escrows 3 USDC for service 101", "hash": "3f16c86bb882241d3d5c4f8b63b71e309529c81363ec83ebe65db87fdd3c24ee"},
+    {"step": "clinic claims voucher #1", "hash": "1299f71c53720000686716d8992ee3959334382da1953183f972b0385827a5f2"},
+    {"step": "attester confirms the consult happened", "hash": "23a503a641f370e451d8743ef4d33f7f9f4d444cc0667b5c48dd49bae0d9d80d"},
+    {"step": "anyone settles voucher #1", "hash": "6595331c8c8f3068bc91b116e3c1dc041b4ab61034c002e77f6db2d02089b0f7"},
+    {"step": "funder escrows 1 USDC for service 202", "hash": "8309fce96d0e99550d35b4c3c3c5e50734f2874cb3efb4c1252e6e24900cb0cb"},
+    {"step": "clinic claims voucher #2", "hash": "4164d14780da7dc695ccca20725b278f0d306694c3f75dafd2bc242a4b9272c6"},
+    {"step": "attester attests voucher #2", "hash": "405b432c742e1fab40c6fd2af275de2cf983b972a756ae69f517dd473c60ba04"},
+    {"step": "funder disputes inside the window", "hash": "aef97f8146cc96931e7a822794bfda4531d65dd25f7a1d2ae57a16a8422ea851"},
+    {"step": "admin upholds it: escrow back to funder", "hash": "3a38177f2444931e8c92119f929cf7a6615328e274d09a35e20be4802e6938c2"}
+  ]
+}

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -59,7 +60,21 @@ def text(doc: object) -> str:
         return ""
     # The specs carry the source line breaks as the two characters `\n`.
     value = doc.replace("\\n", "\n").strip()
+    # The contract spec keeps at most SPEC_DOC_LIMIT bytes of a doc comment
+    # and cuts the rest mid-word. Show where it was cut instead of printing
+    # half a word.
+    if spec_doc_bytes(doc) >= SPEC_DOC_LIMIT:
+        value = value[: max(value.rfind(" "), value.rfind("\n"))].rstrip() + " …"
+        value += "\n\n*(Truncated by the contract spec; see the source for the rest.)*"
     return value
+
+
+SPEC_DOC_LIMIT = 1024
+
+
+def spec_doc_bytes(doc: str) -> int:
+    """Length in bytes of a doc as stored in the spec, before escaping."""
+    return len(re.sub(r"\\(x[0-9a-fA-F]{2}|.)", "x", doc))
 
 
 def one_line(doc: object) -> str:

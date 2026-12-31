@@ -80,9 +80,6 @@ pub struct Provider {
     /// for, so `check_verification_expiry` warns at most once per cycle.
     /// Zero means no warning has fired for the current expiry.
     pub verification_warned_for: u64,
-    /// After a failed or cancelled registration, the address must wait until
-    /// this ledger time before it may register again. Zero means unlimited.
-    pub cooldown_until: u64,
 }
 
 /// Category of a care provider in the registry.
@@ -199,8 +196,27 @@ pub enum DataKey {
     VoucherContract,
     /// An attester's `AttesterStats`.
     AttesterStats(Address),
+    /// A provider's aggregated `ProviderRating`.
+    ProviderRating(Address),
     /// Cooldown until which an address may re-register, to resist spam.
     RegistrationCooldown(Address),
+    /// Ledger time at which a provider was deactivated, so its outstanding
+    /// vouchers stay claimable for `DEACTIVATION_GRACE_SECS` afterwards.
+    /// Absent while the provider is active.
+    DeactivatedAt(Address),
+    /// Geohash prefix a provider declared, stored outside the
+    /// `Provider` record so adding one does not rewrite the stored type.
+    ProviderRegion(Address),
+    /// Normalized specialisation tags for a provider (up to `MAX_TAGS_PER_PROVIDER`).
+    ProviderTags(Address),
+    /// Number of providers indexed under a normalized tag.
+    TagCount(String),
+    /// Provider address at `index` in a normalized tag's list (swap-and-pop on removal).
+    TagProviderAt(String, u32),
+    /// Index of a provider inside a normalized tag's list for O(1) removal.
+    TagProviderIndex(String, Address),
+    /// Attestation/dispute history and tier for one provider.
+    VerificationStats(Address),
 }
 
 /// An attester's track record, counted from voucher outcomes.
@@ -250,6 +266,68 @@ pub struct Category {
     pub active: bool,
 }
 /// Token and destination used for refundable provider registration deposits.
+/// One provider entry in an admin `register_providers_batch` call.
+///
+/// Carries the same fields as `register_provider`, without requiring each
+/// owner's signature: the admin signs the whole batch.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderRegistration {
+    pub owner: Address,
+    pub name: String,
+    pub country: String,
+    pub category: ProviderCategory,
+}
+
+/// Tiered provider verification level.
+///
+/// Every registered provider starts at `Bronze`. `Silver` and `Gold` are
+/// earned from the attestation and dispute history recorded in
+/// `ProviderVerificationStats`; see `Registry::record_provider_outcome` for
+/// the thresholds. New tiers are added, never renumbered.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProviderVerificationTier {
+    Bronze = 0,
+    Silver = 1,
+    Gold = 2,
+}
+
+/// One recorded verification outcome for a provider.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderOutcome {
+    /// Care was attested as delivered.
+    Attested = 0,
+    /// A funder dispute was recorded against the provider.
+    Disputed = 1,
+}
+
+/// Attestation/dispute history behind a provider's verification tier.
+///
+/// Stored separately from `Provider` so adding tiers does not change the
+/// provider record layout. A provider with no recorded outcomes reads as
+/// zero counts, `Bronze`, and `updated_at = 0`.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProviderVerificationStats {
+    pub attestation_count: u32,
+    pub dispute_count: u32,
+    pub tier: ProviderVerificationTier,
+    pub updated_at: u64,
+}
+
+impl Default for ProviderVerificationStats {
+    fn default() -> Self {
+        Self {
+            attestation_count: 0,
+            dispute_count: 0,
+            tier: ProviderVerificationTier::Bronze,
+            updated_at: 0,
+        }
+    }
+}
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegistrationDepositConfig {
@@ -296,6 +374,35 @@ pub enum RegistryError {
     ValueTooLong = 20,
     /// The delegated operator address must differ from the provider.
     InvalidOperator = 21,
+    /// A service's `metadata_uri` exceeds `MAX_METADATA_URI_LEN`.
+    MetadataUriTooLong = 22,
+    /// A region is not a valid ISO 3166-2 subdivision code, or exceeds
+    /// `MAX_REGION_LEN`.
+    ///
+    /// Numbered 23 rather than the 21 it carried before the operator feature
+    /// landed: `InvalidOperator` took 21 on the other branch and codes are
+    /// never renumbered once a client has seen them.
+    InvalidRegion = 23,
+    /// `propose_owner` was called with the current owner's own address.
+    ///
+    /// Numbered 25 rather than the 21 it carried on the ownership branch:
+    /// `InvalidOperator` and `MetadataUriTooLong` took 21 and 22 on the other
+    /// two branches, and codes are never renumbered once a client has seen
+    /// them.
+    InvalidNewOwner = 25,
+    /// `accept_owner` found no live nomination for the caller.
+    NoPendingOwner = 26,
+    /// A provider feedback score was outside the allowed 1..=5 range.
+    ///
+    /// Numbered after the codes this branch already used; the branch this
+    /// feature came from gave it 94.
+    InvalidRating = 27,
+    /// A verification counter would overflow `u32`.
+    MathOverflow = 28,
+    /// A provider batch exceeded `MAX_PROVIDERS_PER_BATCH`.
+    BatchTooLarge = 29,
+    /// The address is still inside its `RegistrationCooldown` window.
+    RateLimitExceeded = 24,
     UnknownCategory = 90,
     CategoryDeprecated = 91,
     CategoryExists = 92,
@@ -304,6 +411,17 @@ pub enum RegistryError {
     /// A state-mutating entry point was re-entered before the outer call
     /// finished.
     Reentrant = 94,
+    /// A provider attempted to set more than `MAX_TAGS_PER_PROVIDER` tags.
+    ///
+    /// The tags branch (#520) numbered these 94-97; 94 was already
+    /// `Reentrant` on main, so they follow it instead.
+    TooManyTags = 95,
+    /// A tag was empty, longer than `MAX_TAG_LEN`, or contained invalid characters.
+    InvalidTag = 96,
+    /// Two tags in the same list normalized to the same value.
+    DuplicateTag = 97,
+    /// The per-tag provider search index reached `MAX_PROVIDERS_PER_TAG`.
+    TagCapacityReached = 98,
 }
 
 /// Maps the shared helpers' failures onto this contract's error numbers, so
@@ -374,6 +492,22 @@ mod tests {
             ProviderStatus::Active => 1,
             ProviderStatus::Suspended => 2,
             ProviderStatus::Retired => 3,
+        }
+    }
+
+    #[test]
+    fn provider_status_transition_table_is_exhaustive() {
+        for from in ALL_STATUSES {
+            for to in ALL_STATUSES {
+                let expected = ALLOWED[status_index(from)][status_index(to)];
+                assert_eq!(
+                    ProviderStatus::is_transition_allowed(from, to),
+                    expected,
+                    "is_transition_allowed({from:?}, {to:?}) disagrees with the table in \
+                     docs/developers/contracts.md. A status pair that is not written down \
+                     here is a pair nobody has agreed on",
+                );
+            }
         }
     }
 

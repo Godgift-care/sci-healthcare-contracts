@@ -22,12 +22,14 @@ fn register_with_services(f: &Fixture, provider: &Address) -> (u32, u32) {
         &first,
         &String::from_str(&f.env, "Consult"),
         &PRICE,
+        &None,
     );
     f.client.upsert_service(
         provider,
         &second,
         &String::from_str(&f.env, "Lab test"),
         &(PRICE / 2),
+        &None,
     );
     (first, second)
 }
@@ -110,7 +112,13 @@ fn ownership_transfer_moves_the_provider_services_and_status() {
     assert_eq!(err, RegistryError::ProviderNotFound);
     let err = f
         .client
-        .try_upsert_service(&old_owner, &first, &String::from_str(&f.env, "X"), &PRICE)
+        .try_upsert_service(
+            &old_owner,
+            &first,
+            &String::from_str(&f.env, "X"),
+            &PRICE,
+            &None,
+        )
         .err()
         .unwrap()
         .unwrap();
@@ -282,6 +290,7 @@ fn chained_transfers_resolve_to_the_latest_owner() {
         &CONSULT,
         &String::from_str(&f.env, "Consult"),
         &PRICE,
+        &None,
     );
 
     f.client.propose_owner(&first, &second);
